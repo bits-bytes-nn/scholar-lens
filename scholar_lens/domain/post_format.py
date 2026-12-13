@@ -218,16 +218,6 @@ def cut_title(title: str, limit: int) -> str:
     return (cut or title)[:limit]
 
 
-# A seo_title shorter than this says too little in a search result (a bare
-# paper name, "GEPA", "ReWOO"); a short Korean title is still longer.
-SEO_TITLE_MIN_CHARS = 12
-
-
-def seo_title_too_thin(seo_title: str) -> bool:
-    """Whether a model's ``seo_title`` is too short to describe the post."""
-    return len(seo_title.strip()) < SEO_TITLE_MIN_CHARS
-
-
 def shorten_title(title: str, limit: int) -> str | None:
     """A paper's ``seo_title`` for a title over ``limit``: the part before
     the colon when it is at least a third of ``limit`` (a name with its
@@ -273,7 +263,7 @@ def build_post_meta(
     seo = (proposed_seo_title or "").strip() or None
     if len(title) <= limit:
         seo = None
-    elif not seo or len(seo) > limit or seo_title_too_thin(seo):
+    elif not seo or len(seo) > limit or spec.seo_title_too_thin(seo):
         seo = shorten_title(title, limit)
     return PostMeta(
         topic=topic,

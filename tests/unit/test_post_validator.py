@@ -762,6 +762,13 @@ def test_seo_title_limit_is_exact(extra: int) -> None:
     assert ("seo-title" in found) == bool(extra)
 
 
+@pytest.mark.parametrize("short", [0, 1])
+def test_seo_title_floor_is_exact(short: int) -> None:
+    seo = "S" * (SPEC.seo_title_min_length - short)
+    found = rules(make_post(front={"seo_title": f'"{seo}"'}))
+    assert ("seo-title" in found) == bool(short)
+
+
 @pytest.mark.parametrize("extra", [0, 1])
 def test_specific_tag_count_is_exact(extra: int) -> None:
     count = SPEC.tags.max_specific + extra
