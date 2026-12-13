@@ -137,6 +137,8 @@ async def prepare_paper_data(
         category_options=list(context.require_conventions().topics),
         controlled_tags=context.require_conventions().tags.controlled,
         existing_keywords=context.blog_tag_hints(MAX_TAG_HINTS),
+        # The <title> adds the type's suffix (" 논문 리뷰"): leave room for it.
+        title_max_length=context.require_conventions().title_room(),
     )
     if inputs.citations:
         # The review planner reads the whole paper itself, so only citations

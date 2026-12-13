@@ -1031,7 +1031,9 @@ _VERIFICATION_HEDGE = re.compile(
 # where a particle or a nominalized verb shows it ("에 있어서는", "학습함에
 # 있어"). A bare "에 있어서" (also "in" in Korean) and patterns that are normal
 # Korean in moderation ("에 대한", "~라는 점") are left to the LLM checkers.
-TRANSLATIONESE = re.compile(  # as lint-posts.rb
+# The conventions' `prose` patterns (the blog's lint compiles them from
+# there); tests/unit/test_markdown_lint.py holds these to the bundled copy.
+TRANSLATIONESE = re.compile(
     r"되어[지진져집]|보여[지진져]|에 있어(?:서[는도의](?! 안)|[는의])|[음함]에 있어(?![야요])"
 )
 # A sentence ending glued to a colon ("다음과 같습니다:"): end the sentence.
@@ -1340,6 +1342,23 @@ def _bare_fence_info(markdown: str) -> str:
     return "\n".join(lines)
 
 
+# A curly quote right after ``=``, ``(``, ``,`` or ``[``: where code opens a
+# string. The blog's lint rejects it (CURLY_DELIMITER in script/lint-posts.rb).
+_CURLY_DELIMITER = re.compile(r"[=(,\[]\s*[‘’“”]")
+_STRAIGHT = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
+
+
+def _straighten_code_quotes(markdown: str) -> str:
+    """Straight quotes on a code line whose strings open with curly ones, as
+    code copied out of a PDF has them (``print(’Best score:’, x)``), which no
+    language reads as a string."""
+    lines = markdown.split("\n")
+    for i, role in enumerate(fence_roles(lines)):
+        if role == "code" and _CURLY_DELIMITER.search(lines[i]):
+            lines[i] = lines[i].translate(_STRAIGHT)
+    return "\n".join(lines)
+
+
 _RAW_TAG = re.compile(r"(\{%-?\s*(?:end)?raw\s*-?%\})")
 _LIQUID = re.compile(r"\{\{.*?\}\}|\{%.*?%\}|\{\{|\{%")
 
@@ -1507,12 +1526,15 @@ def publish_body(
     callouts over the cap unboxed (before the math pass, so a display left in
     an unboxed callout is isolated too), the blog math rules applied, then the
     other auto-fixes of :func:`lint_markdown`, indented code blocks fenced,
-    fence info strings cut to the language and Liquid-looking text wrapped
+    fence info strings cut to the language, curly string quotes in code
+    straightened and Liquid-looking text wrapped
     in ``{% raw %}``. Idempotent. ``defined_macros``: the math macros the
     blog defines (the run's conventions)."""
     fenced = _fence_indented_code(close_open_fence(close_quoted_fences(markdown)))
     linted = lint_markdown(
-        normalize_math(limit_callouts(_bare_fence_info(fenced))),
+        normalize_math(
+            limit_callouts(_straighten_code_quotes(_bare_fence_info(fenced)))
+        ),
         warn=warn,
         defined_macros=defined_macros,
     )

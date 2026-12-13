@@ -749,17 +749,26 @@ def test_a_thin_seo_title_falls_back_to_the_title_cut_at_a_word() -> None:
 
 @pytest.mark.parametrize("extra", [0, 1])
 def test_a_title_over_the_limit_needs_a_seo_title(extra: int) -> None:
-    title = "T" * (SPEC.seo_title_max_length + extra)
+    # The <title> holds the type's suffix too (" 논문 리뷰", a Korean review).
+    suffix = len(SPEC.page_title("", "Paper Reviews", None))
+    title = "T" * (SPEC.seo_title_max_length - suffix + extra)
     found = rules(make_post(front={"title": f'"{title}"'}, drop=("seo_title",)))
     assert ("seo-title" in found) == bool(extra)
 
 
 @pytest.mark.parametrize("extra", [0, 1])
 def test_seo_title_limit_is_exact(extra: int) -> None:
-    limit = SPEC.seo_title_max_length
+    limit = SPEC.seo_title_max_length - len(SPEC.page_title("", "Paper Reviews", None))
     seo = "S" * (limit + extra)
     found = rules(make_post(front={"seo_title": f'"{seo}"'}))
     assert ("seo-title" in found) == bool(extra)
+
+
+@pytest.mark.parametrize("short", [0, 1])
+def test_seo_title_floor_is_exact(short: int) -> None:
+    seo = "S" * (SPEC.seo_title_min_length - short)
+    found = rules(make_post(front={"seo_title": f'"{seo}"'}))
+    assert ("seo-title" in found) == bool(short)
 
 
 @pytest.mark.parametrize("extra", [0, 1])
@@ -803,6 +812,81 @@ def test_a_thin_model_seo_title_is_replaced_but_a_short_korean_one_kept() -> Non
     assert (
         seo("반성적 프롬프트 진화로 강화학습 넘기")
         == "반성적 프롬프트 진화로 강화학습 넘기"
+    )
+
+
+def test_the_page_title_adds_the_type_suffix_in_its_language() -> None:
+    assert (
+        SPEC.page_title("Mistral 7B", "Paper Reviews", None) == "Mistral 7B 논문 리뷰"
+    )
+    assert (
+        SPEC.page_title("Mistral 7B", "Paper Summaries", "ko") == "Mistral 7B 논문 요약"
+    )
+    assert SPEC.page_title("Mistral 7B", "Paper Reviews", "en") == "Mistral 7B"
+    assert SPEC.page_title("A Guide", "Tech Guides", None) == "A Guide"
+
+
+def test_a_generated_seo_title_leaves_room_for_the_suffix() -> None:
+    from scholar_lens.domain.post_format import build_post_meta
+
+    # 66 characters: under the limit alone, over it with " 논문 리뷰".
+    title = "DeepSeek LLM: Scaling Open-Source Language Models with Longtermism"
+    meta = build_post_meta(
+        title=title,
+        category_type="Paper Reviews",
+        proposed_topic="Language-Models",
+        specific_tags=[],
+        controlled_tags=[],
+        proposed_seo_title=None,
+        spec=SPEC,
+    )
+    assert meta.seo_title
+    shown = SPEC.page_title(meta.seo_title, "Paper Reviews", None)
+    assert len(shown) <= SPEC.seo_title_max_length
+
+
+def test_a_replaced_post_is_modified_today_and_a_new_one_not() -> None:
+    from datetime import UTC, date, datetime
+
+    from scholar_lens.domain.conventions import BlogPost
+    from scholar_lens.domain.post_format import build_post_meta, render_front_matter
+
+    def meta(published: BlogPost | None) -> date | None:
+        return build_post_meta(
+            title="Mistral 7B",
+            category_type="Paper Reviews",
+            proposed_topic="Language-Models",
+            specific_tags=[],
+            controlled_tags=[],
+            proposed_seo_title=None,
+            spec=SPEC,
+            published=published,
+            today=date(2026, 12, 13),
+        ).modified
+
+    published = BlogPost(path="_posts/2025-02-27-mistral-7b.md")
+    assert meta(published) == date(2026, 12, 13)
+    assert meta(None) is None
+    # Replaced on the day it went up: no modified day, which the blog would
+    # date before the post's own publishing time.
+    assert meta(BlogPost(path="_posts/2026-12-13-mistral-7b.md")) is None
+    front = render_front_matter(
+        title="T",
+        date=datetime(2023, 10, 10, tzinfo=UTC),
+        categories=["Paper Reviews"],
+        tags=[],
+        cover="/assets/images/x.jpg",
+        use_math=False,
+        modified=date(2026, 12, 13),
+    )
+    assert "date: 2023-10-10 00:00:00\nmodified: 2026-12-13\n" in front
+    assert "modified" not in render_front_matter(
+        title="T",
+        date=datetime(2023, 10, 10, tzinfo=UTC),
+        categories=["Paper Reviews"],
+        tags=[],
+        cover="/assets/images/x.jpg",
+        use_math=False,
     )
 
 
@@ -855,7 +939,8 @@ def test_a_title_at_the_limit_once_normalized_is_not_cut() -> None:
 @pytest.mark.parametrize(
     ("seo_title", "warned"),
     [
-        ("Optimizing Instructions and Demonstrations for Multi-Stage Language", True),
+        # Within the limit with " 논문 리뷰", and still cut mid-phrase.
+        ("Optimizing Instructions and Demonstrations for Multi-Stage", True),
         ("Optimizing Instructions", False),  # the part before the colon
         ("프롬프트 최적화로 다단계 LM 프로그램 개선", False),  # written, not cut
     ],
@@ -873,3 +958,13 @@ def test_a_seo_title_cut_from_the_title_is_flagged(
     post = make_post(front={"title": f'"{title}"', "seo_title": f'"{seo_title}"'})
     assert ("seo-title" in rules(post, level="warning")) == warned
     assert "seo-title" not in rules(post)
+
+
+def test_the_engines_title_suffix_is_the_longest_in_the_conventions() -> None:
+    # The writing engines' early description check runs without the
+    # conventions; it must not count less than the validator does.
+    from scholar_lens.domain.validation import paper_page_title
+
+    longest = max(len(SPEC.page_title("", t, None)) for t in SPEC.types)
+    assert len(paper_page_title("", korean=True)) == longest
+    assert SPEC.title_room() == SPEC.seo_title_max_length - longest

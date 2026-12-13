@@ -31,11 +31,14 @@ GENERATED_SPECIFIC_TAGS = 5
 
 
 class TypeSpec(BaseModel):
-    """A ``categories[0]`` value. ``paper`` posts must name ``paper_author``."""
+    """A ``categories[0]`` value. ``paper`` posts must name ``paper_author``;
+    ``title_suffix`` is what the blog's ``<title>`` adds after the title on a
+    post in that language ("논문 리뷰")."""
 
     model_config = ConfigDict(extra="ignore")
     paper: bool = False
     cover: str | None = None
+    title_suffix: dict[str, str] = Field(default_factory=dict)
 
 
 class TagSpec(BaseModel):
@@ -76,8 +79,37 @@ class PostConventions(BaseModel):
     math: MathSpec = Field(default_factory=MathSpec)
     # Titles longer than this need a shorter ``seo_title``.
     seo_title_max_length: int = 70
+    # A ``seo_title`` shorter than this names the paper and nothing else.
+    seo_title_min_length: int = 12
     # A translation is one post in each of these ``lang`` values.
     languages: list[str] = Field(default_factory=lambda: ["ko", "en"])
+
+    def page_title(self, title: str, category_type: str, lang: str | None) -> str:
+        """The ``<title>`` the blog gives a post titled ``title`` (or by its
+        ``seo_title``): with its type's ``title_suffix`` for ``lang``, a post
+        without one being in the site's language, the first of ``languages``."""
+        spec = self.types.get(category_type)
+        suffix = spec.title_suffix.get(lang or self.languages[0]) if spec else None
+        return f"{title} {suffix}" if suffix else title
+
+    def title_room(
+        self, category_type: str | None = None, lang: str | None = None
+    ) -> int:
+        """How long a title (or ``seo_title``) may be: ``seo_title_max_length``
+        less its type's suffix for ``lang``; with no type, less the longest
+        suffix any type adds, so the room fits every post."""
+        if category_type is not None:
+            suffix = len(self.page_title("", category_type, lang))
+        else:
+            suffix = max(
+                (len(self.page_title("", t, lang)) for t in self.types), default=0
+            )
+        return self.seo_title_max_length - suffix
+
+    def seo_title_too_thin(self, seo_title: str) -> bool:
+        """Whether ``seo_title`` is too short to describe the post: under
+        ``seo_title_min_length`` (a bare paper name, "GEPA")."""
+        return len(" ".join(seo_title.split())) < self.seo_title_min_length
 
     def is_paper_type(self, category_type: str) -> bool:
         spec = self.types.get(category_type)

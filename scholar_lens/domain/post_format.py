@@ -16,6 +16,7 @@ import html
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from datetime import date as date_type
 from typing import Protocol
 
 from scholar_lens.domain.conventions import BlogPost, PostConventions
@@ -84,15 +85,19 @@ def render_front_matter(
     description: str | None = None,
     lang: str | None = None,
     translation_id: str | None = None,
+    modified: date_type | None = None,
 ) -> str:
     """Render Jekyll front matter; every scalar is YAML-escaped and optional
-    keys are omitted when empty."""
+    keys are omitted when empty. ``modified`` is the day a published post
+    was replaced (the blog's ``<lastmod>`` and ``dateModified``)."""
     lines = ["---", "layout: post", f"title: {_quoted(title)}"]
     if seo_title:
         lines.append(f"seo_title: {_quoted(seo_title)}")
     if subtitle:
         lines.append(f"subtitle: {_quoted(subtitle)}")
     lines.append(f"date: {date.strftime('%Y-%m-%d %H:%M:%S')}")
+    if modified:
+        lines.append(f"modified: {modified.isoformat()}")
     if paper_author:
         lines.append(f"paper_author: {_quoted(paper_author)}")
     if paper_doi:
@@ -143,7 +148,8 @@ def _paper_doi(paper: Paper) -> str | None:
 class PostMeta:
     """Taxonomy decided in code from the model's proposals and the spec;
     ``date``, ``lang`` and ``translation_id`` are set when the post replaces
-    a published one (its values: a translated post keeps its pair)."""
+    a published one (its values: a translated post keeps its pair), and
+    ``modified`` to the day it does."""
 
     topic: str | None
     cover: str
@@ -152,6 +158,7 @@ class PostMeta:
     date: datetime | None = None
     lang: str | None = None
     translation_id: str | None = None
+    modified: date_type | None = None
 
 
 _COVER_LINE = re.compile(r"^cover: .*$", re.MULTILINE)
@@ -218,16 +225,6 @@ def cut_title(title: str, limit: int) -> str:
     return (cut or title)[:limit]
 
 
-# A seo_title shorter than this says too little in a search result (a bare
-# paper name, "GEPA", "ReWOO"); a short Korean title is still longer.
-SEO_TITLE_MIN_CHARS = 12
-
-
-def seo_title_too_thin(seo_title: str) -> bool:
-    """Whether a model's ``seo_title`` is too short to describe the post."""
-    return len(seo_title.strip()) < SEO_TITLE_MIN_CHARS
-
-
 def shorten_title(title: str, limit: int) -> str | None:
     """A paper's ``seo_title`` for a title over ``limit``: the part before
     the colon when it is at least a third of ``limit`` (a name with its
@@ -255,12 +252,15 @@ def build_post_meta(
     spec: PostConventions,
     known_tags: list[str] | None = None,
     published: BlogPost | None = None,
+    today: date_type | None = None,
 ) -> PostMeta:
     """Normalize tags, resolve the topic/cover and pick a ``seo_title``.
 
     A post that replaces the ``published`` one keeps its topic and date (the
     post's URL is built from both) and its ``lang``/``translation_id`` (the
-    blog pairs translations by them), whatever the model proposes now.
+    blog pairs translations by them), whatever the model proposes now, and
+    is ``modified`` on ``today`` (UTC by default), so the blog tells search
+    engines it changed.
 
     Anything that still breaks a convention (an unknown topic, a retired tag)
     is left for the post validator to reject, never silently patched.
@@ -269,11 +269,13 @@ def build_post_meta(
     selection = normalize_tags(
         specific_tags, controlled_tags, title=title, spec=spec, known_tags=known_tags
     )
-    limit = spec.seo_title_max_length
+    # What the <title> may hold besides its suffix (" 논문 리뷰" on a Korean
+    # paper post, the conventions' title_suffix).
+    limit = spec.title_room(category_type, published.lang if published else None)
     seo = (proposed_seo_title or "").strip() or None
     if len(title) <= limit:
         seo = None
-    elif not seo or len(seo) > limit or seo_title_too_thin(seo):
+    elif not seo or len(seo) > limit or spec.seo_title_too_thin(seo):
         seo = shorten_title(title, limit)
     return PostMeta(
         topic=topic,
@@ -283,7 +285,22 @@ def build_post_meta(
         date=published.date if published else None,
         lang=published.lang if published else None,
         translation_id=published.translation_id if published else None,
+        modified=_modified(published, today or datetime.now(UTC).date()),
     )
+
+
+def _modified(published: BlogPost | None, today: date_type) -> date_type | None:
+    """The ``modified`` day of a post that replaces ``published``: today,
+    unless that is the day it went up (its file name's date), which the blog
+    would date before the publishing time."""
+    if published is None:
+        return None
+    name = published.path.rsplit("/", 1)[-1]
+    try:
+        posted = date_type.fromisoformat(name[:10])
+    except ValueError:
+        return today
+    return today if today > posted else None
 
 
 def paper_post_meta(
@@ -336,6 +353,7 @@ def paper_front_matter(
         use_math=has_math(body),
         lang=meta.lang,
         translation_id=meta.translation_id,
+        modified=meta.modified,
     )
 
 
@@ -529,6 +547,7 @@ def format_guide(
         use_math=has_math(content),
         lang=meta.lang,
         translation_id=meta.translation_id,
+        modified=meta.modified,
     )
     titles = guide.source_titles
     sources = link_list((titles.get(url), url) for url in guide.source_urls)
