@@ -141,9 +141,10 @@ _DESCRIPTION_MARKUP = re.compile(r"\$\$|\*\S[^*]*\*|`|\]\(|<[a-zA-Z/]|\{[{%]")
 # characters (post_description.rb META_LIMIT); the hand-written ones on the
 # blog run 120-160.
 DESCRIPTION_LENGTH = range(120, 161)
-# What head.html appends to a Korean paper post's <title> ("… 논문 리뷰" or
-# "… 논문 요약", the same length); the blog fails a description no longer
-# than the page title.
+# The length of what head.html appends to a Korean paper post's <title> (the
+# conventions' title_suffix, "논문 리뷰" or "논문 요약"): the writing engines'
+# early description check, which runs without the conventions. The post
+# validator measures the spec's own (PostConventions.page_title).
 _PAPER_TITLE_SUFFIX = " 논문 리뷰"
 
 
@@ -476,10 +477,16 @@ def _check_front_matter(
 
     seo_title = front.get("seo_title")
     limit = spec.seo_title_max_length
-    if len(title) > limit and not seo_title:
+    # The limit is the page's <title>: the title, or seo_title, and the
+    # type's title_suffix (the blog's head.html and lint measure the same).
+    kind_of = str((front.get("categories") or [""])[0])
+    page_lang = front.get("lang")
+    if len(spec.page_title(title, kind_of, page_lang)) > limit and not seo_title:
         add("error", "seo-title", 1, f"title is over {limit} characters; add seo_title")
-    if seo_title and len(str(seo_title)) > limit:
-        add("error", "seo-title", 1, f"seo_title is over {limit} characters")
+    if seo_title:
+        shown = spec.page_title(" ".join(str(seo_title).split()), kind_of, page_lang)
+        if len(shown) > limit:
+            add("error", "seo-title", 1, f"seo_title is over {limit} characters")
     if seo_title and spec.seo_title_too_thin(str(seo_title)):
         add(
             "error",
@@ -538,17 +545,14 @@ def _check_description_field(
             1,
             "description is plain text; no $$, *emphasis*, backticks, links or tags",
         )
-    # head.html (lines 47 and 56-62) gives every post its seo_title, when set, for
-    # the plain title, and a paper post in the site's language (Korean) the
-    # suffix after it.
-    title = str(front.get("seo_title") or front.get("title") or "")
+    # head.html gives every post its seo_title, when set, for the plain title,
+    # and the type's title_suffix for the post's language after it.
     categories = front.get("categories") or [""]
-    if (
-        front.get("paper_author")
-        and front.get("lang", "ko") == "ko"
-        and spec.is_paper_type(str(categories[0]))
-    ):
-        title = paper_page_title(title, korean=True)
+    title = spec.page_title(
+        str(front.get("seo_title") or front.get("title") or ""),
+        str(categories[0]),
+        front.get("lang"),
+    )
     if len(text) <= len(title):
         add(
             "error",

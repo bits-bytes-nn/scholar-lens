@@ -1031,7 +1031,9 @@ _VERIFICATION_HEDGE = re.compile(
 # where a particle or a nominalized verb shows it ("에 있어서는", "학습함에
 # 있어"). A bare "에 있어서" (also "in" in Korean) and patterns that are normal
 # Korean in moderation ("에 대한", "~라는 점") are left to the LLM checkers.
-TRANSLATIONESE = re.compile(  # as lint-posts.rb
+# The conventions' `prose` patterns (the blog's lint compiles them from
+# there); tests/unit/test_markdown_lint.py holds these to the bundled copy.
+TRANSLATIONESE = re.compile(
     r"되어[지진져집]|보여[지진져]|에 있어(?:서[는도의](?! 안)|[는의])|[음함]에 있어(?![야요])"
 )
 # A sentence ending glued to a colon ("다음과 같습니다:"): end the sentence.
