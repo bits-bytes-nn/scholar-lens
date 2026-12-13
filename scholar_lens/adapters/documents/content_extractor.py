@@ -111,6 +111,7 @@ class ContentExtractor(RetryableBase):
         category_options: list[str] | None = None,
         controlled_tags: list[str] | None = None,
         existing_keywords: list[str] | None = None,
+        title_max_length: int | None = None,
         arxiv_handler: ArxivHandler | None = None,
         llm_factory: BedrockLanguageModelFactory | None = None,
     ) -> None:
@@ -122,6 +123,8 @@ class ContentExtractor(RetryableBase):
             self._taxonomy["category_options"] = ", ".join(category_options)
         if controlled_tags:
             self._taxonomy["controlled_tags"] = ", ".join(controlled_tags)
+        if title_max_length:
+            self._taxonomy["title_max_length"] = str(title_max_length)
         self.boto_session = boto_session
         # Wire the run's TokenUsageTracker (passed as a callback) into every model
         # so the full-text citation/attributes extraction — among the largest
@@ -184,6 +187,7 @@ class ContentExtractor(RetryableBase):
         category_options: list[str] | None = None,
         controlled_tags: list[str] | None = None,
         existing_keywords: list[str] | None = None,
+        title_max_length: int | None = None,
     ) -> "ContentExtractor":
         extractor = cls(
             citation_extraction_model_id=citation_extraction_model_id,
@@ -193,6 +197,7 @@ class ContentExtractor(RetryableBase):
             category_options=category_options,
             controlled_tags=controlled_tags,
             existing_keywords=existing_keywords,
+            title_max_length=title_max_length,
         )
         return extractor
 

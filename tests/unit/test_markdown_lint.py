@@ -865,3 +865,15 @@ def test_publish_body_straightens_curly_string_quotes_in_code() -> None:
     assert (
         publish_body("인용(“예시”)입니다.\n", warn=False) == "인용(“예시”)입니다.\n"
     )  # prose
+
+
+def test_the_prose_patterns_are_the_conventions() -> None:
+    # The blog's lint compiles the same strings from post_conventions.yml.
+    import yaml
+
+    from scholar_lens.domain.markdown.lint import SENTENCE_COLON, TRANSLATIONESE
+    from tests.unit.conventions import BUNDLED
+
+    prose = yaml.safe_load(BUNDLED.read_text(encoding="utf-8"))["prose"]
+    assert TRANSLATIONESE.pattern == prose["translationese"]
+    assert SENTENCE_COLON.pattern == prose["sentence_colon"]
