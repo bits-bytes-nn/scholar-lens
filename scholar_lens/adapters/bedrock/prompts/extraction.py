@@ -18,6 +18,7 @@ class AttributesExtractionPrompt(BasePrompt):
         "existing_keywords",
         "category_options",
         "controlled_tags",
+        "title_max_length",
     ]
     output_variables: list[str] = [
         "title",
@@ -45,8 +46,8 @@ class AttributesExtractionPrompt(BasePrompt):
     </existing_keywords>
 
     1. TITLE: the exact title as printed on the first page, or "N/A".
-    2. SEO_TITLE: only when the title is longer than 70 characters, a version of
-       at most 70 characters that keeps the model or method name first (e.g.
+    2. SEO_TITLE: only when the title is longer than {title_max_length} characters, a version of
+       at most {title_max_length} characters that keeps the model or method name first (e.g.
        "DeepSeek-Coder: The Rise of Code Intelligence"); otherwise empty.
     3. AUTHORS: author names in order, comma-separated, names only; or "N/A".
     4. AFFILIATION: the ONE organization that published the paper — a company
@@ -82,8 +83,9 @@ class AttributesExtractionPrompt(BasePrompt):
     @classmethod
     def get_prompt(cls) -> ChatPromptTemplate:
         """The prompt, its vocabularies defaulting to the bundled conventions'
-        topics and controlled tags (callers pass the run's blog conventions
-        as ``category_options`` / ``controlled_tags`` at invoke time)."""
+        topics, controlled tags and title room (callers pass the run's blog
+        conventions as ``category_options`` / ``controlled_tags`` /
+        ``title_max_length`` at invoke time)."""
         bundled = load_local_conventions()
         return (
             super()
@@ -91,6 +93,7 @@ class AttributesExtractionPrompt(BasePrompt):
             .partial(
                 category_options=", ".join(bundled.topics),
                 controlled_tags=", ".join(bundled.tags.controlled),
+                title_max_length=str(bundled.title_room()),
             )
         )
 

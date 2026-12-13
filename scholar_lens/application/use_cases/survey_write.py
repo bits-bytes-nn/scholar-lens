@@ -388,6 +388,7 @@ async def run_survey_write(
         description=description or None,
         lang=meta.lang,
         translation_id=meta.translation_id,
+        modified=meta.modified,
     )
     document = (
         f"{front_matter}{body}\n\n{reference_list(survey.plan.papers)}"
