@@ -480,6 +480,13 @@ def _check_front_matter(
         add("error", "seo-title", 1, f"title is over {limit} characters; add seo_title")
     if seo_title and len(str(seo_title)) > limit:
         add("error", "seo-title", 1, f"seo_title is over {limit} characters")
+    if seo_title and spec.seo_title_too_thin(str(seo_title)):
+        add(
+            "error",
+            "seo-title",
+            1,
+            f"seo_title is under {spec.seo_title_min_length} characters",
+        )
     if seo_title and _cut_mid_title(str(seo_title), title):
         add(
             "warning",

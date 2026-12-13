@@ -76,8 +76,15 @@ class PostConventions(BaseModel):
     math: MathSpec = Field(default_factory=MathSpec)
     # Titles longer than this need a shorter ``seo_title``.
     seo_title_max_length: int = 70
+    # A ``seo_title`` shorter than this names the paper and nothing else.
+    seo_title_min_length: int = 12
     # A translation is one post in each of these ``lang`` values.
     languages: list[str] = Field(default_factory=lambda: ["ko", "en"])
+
+    def seo_title_too_thin(self, seo_title: str) -> bool:
+        """Whether ``seo_title`` is too short to describe the post: under
+        ``seo_title_min_length`` (a bare paper name, "GEPA")."""
+        return len(" ".join(seo_title.split())) < self.seo_title_min_length
 
     def is_paper_type(self, category_type: str) -> bool:
         spec = self.types.get(category_type)

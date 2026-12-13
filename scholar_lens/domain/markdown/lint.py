@@ -1340,6 +1340,23 @@ def _bare_fence_info(markdown: str) -> str:
     return "\n".join(lines)
 
 
+# A curly quote right after ``=``, ``(``, ``,`` or ``[``: where code opens a
+# string. The blog's lint rejects it (CURLY_DELIMITER in script/lint-posts.rb).
+_CURLY_DELIMITER = re.compile(r"[=(,\[]\s*[‘’“”]")
+_STRAIGHT = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
+
+
+def _straighten_code_quotes(markdown: str) -> str:
+    """Straight quotes on a code line whose strings open with curly ones, as
+    code copied out of a PDF has them (``print(’Best score:’, x)``), which no
+    language reads as a string."""
+    lines = markdown.split("\n")
+    for i, role in enumerate(fence_roles(lines)):
+        if role == "code" and _CURLY_DELIMITER.search(lines[i]):
+            lines[i] = lines[i].translate(_STRAIGHT)
+    return "\n".join(lines)
+
+
 _RAW_TAG = re.compile(r"(\{%-?\s*(?:end)?raw\s*-?%\})")
 _LIQUID = re.compile(r"\{\{.*?\}\}|\{%.*?%\}|\{\{|\{%")
 
@@ -1507,12 +1524,15 @@ def publish_body(
     callouts over the cap unboxed (before the math pass, so a display left in
     an unboxed callout is isolated too), the blog math rules applied, then the
     other auto-fixes of :func:`lint_markdown`, indented code blocks fenced,
-    fence info strings cut to the language and Liquid-looking text wrapped
+    fence info strings cut to the language, curly string quotes in code
+    straightened and Liquid-looking text wrapped
     in ``{% raw %}``. Idempotent. ``defined_macros``: the math macros the
     blog defines (the run's conventions)."""
     fenced = _fence_indented_code(close_open_fence(close_quoted_fences(markdown)))
     linted = lint_markdown(
-        normalize_math(limit_callouts(_bare_fence_info(fenced))),
+        normalize_math(
+            limit_callouts(_straighten_code_quotes(_bare_fence_info(fenced)))
+        ),
         warn=warn,
         defined_macros=defined_macros,
     )
