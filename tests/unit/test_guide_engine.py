@@ -1350,19 +1350,24 @@ def test_code_another_fix_changes_is_run_again() -> None:
     assert [n for n in engine.notes if n.startswith("Code that fails when run")]
 
 
-def test_a_review_the_sandbox_could_not_check_is_not_saved() -> None:
+def test_a_review_the_sandbox_could_not_check_is_saved_with_its_note() -> None:
+    """A sandbox that did not run is often a lasting cause (permissions, a
+    quota): the review is saved with its note, so a rerun loads it (and the
+    note) instead of re-spending the review and every stage after it."""
     store = _DictStore()
     engine = _run_engine(_TypoFix(), _LocalRunner(down=True))
     engine.checkpoints = Checkpoints(store, engine.spec.name)  # type: ignore[arg-type]
     ledger = _ledger()
     written = _typo_post(engine, ledger)
-    asyncio.run(engine.reviewed(_outline(), ledger, written))
-    assert not [k for k in store.blobs if "review" in k]
-    engine = _run_engine(_TypoFix(), _LocalRunner())
+    first = asyncio.run(engine.reviewed(_outline(), ledger, written))
+    assert [k for k in store.blobs if "review" in k]
+    model, runner = _TypoFix(), _LocalRunner()
+    engine = _run_engine(model, runner)
     engine.checkpoints = Checkpoints(store, engine.spec.name)  # type: ignore[arg-type]
     written = _typo_post(engine, ledger)
-    asyncio.run(engine.reviewed(_outline(), ledger, written))
-    assert [k for k in store.blobs if "review" in k]
+    again = asyncio.run(engine.reviewed(_outline(), ledger, written))
+    assert again == first and runner.programs == [] and model.fixes == []
+    assert [n for n in engine.notes if "were not run" in n]
 
 
 class _NameFix(_TypoFix):
