@@ -579,3 +579,30 @@ def test_a_failing_usage_listener_never_fails_the_call() -> None:
     tracker = TokenUsageTracker(listener=broken)
     tracker.record(UsageEvent(stage="write", model_id="m", input_tokens=1))
     assert tracker.call_count == 1
+
+
+async def test_an_async_langchain_call_stops_at_the_trackers_ceiling() -> None:
+    """``ainvoke`` (what the guide research chains use) raises the ceiling
+    through LangChain's async callback manager too."""
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+    from scholar_lens.adapters.bedrock.usage import TokenUsageTracker
+    from scholar_lens.domain.usage import TokenBudgetExceeded, UsageEvent
+
+    class Priced(TokenUsageTracker):
+        def on_llm_end(self, response, **kwargs):  # type: ignore[no-untyped-def]
+            self.record(
+                UsageEvent(
+                    stage="research",
+                    model_id="global.anthropic.claude-opus-5-5",
+                    input_tokens=1_000_000,
+                )
+            )
+
+    tracker = Priced()
+    model = FakeListChatModel(responses=["a", "b"], callbacks=[tracker])
+    await model.ainvoke("hi")  # no ceiling yet
+    tracker.limit_cost(1.0)
+    with pytest.raises(TokenBudgetExceeded):
+        await model.ainvoke("hi")
+    assert tracker.call_count == 2

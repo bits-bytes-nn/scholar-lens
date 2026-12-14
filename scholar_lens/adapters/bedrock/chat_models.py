@@ -394,9 +394,11 @@ class BedrockLanguageModelFactory(
         the longest prefix whose exact token count is within budget. A genuine
         "prompt too long" from the counter shrinks the search. Any other error
         (the client already retried a transient one) falls back to the
-        conservative character estimate (``_FALLBACK_CHARS_PER_TOKEN``): text
-        within it is kept whole, longer text is cut to it, so a counter outage
-        neither sends an overflowing prompt nor guts one that fits."""
+        character estimate (``_FALLBACK_CHARS_PER_TOKEN``), within what the
+        search already proved: never shorter than a prefix counted to fit,
+        never longer than one counted too long. Text within the estimate is
+        kept whole and longer text is cut to it; for text denser than the
+        estimate (many tokens per character) the cut may still overflow."""
         if not text:
             return text
         reserve = (
@@ -411,10 +413,12 @@ class BedrockLanguageModelFactory(
             # and the 5.x family) emit up to ~1.35x as many tokens for the same
             # text, so shrink the budget instead of risking an overflow.
             budget = int(budget / self.PROXY_COUNT_SAFETY_FACTOR)
+        # The search's bounds: text[:best] was counted to fit, anything
+        # longer than text[:hi] was counted too long.
+        lo, hi, best = 0, len(text), 0
         try:
             if self._within_budget(model_id, text, budget):
                 return text
-            lo, hi, best = 0, len(text), 0
             while lo <= hi:
                 mid = (lo + hi) // 2
                 if mid > 0 and self._within_budget(model_id, text[:mid], budget):
@@ -425,7 +429,7 @@ class BedrockLanguageModelFactory(
         except (
             Exception
         ) as e:  # noqa: BLE001 - never fail the pipeline on a counter error
-            limit = int(budget * self._FALLBACK_CHARS_PER_TOKEN)
+            limit = max(best, min(int(budget * self._FALLBACK_CHARS_PER_TOKEN), hi))
             logger.warning(
                 "CountTokens failed while fitting %s for '%s' (%s); estimating "
                 "%.1f chars per token: %d -> %d chars.",
