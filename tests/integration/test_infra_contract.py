@@ -628,6 +628,11 @@ class TestSourceRevision:
             assert dockerfile.index(line) > last_run, line
         assert "ENV SCHOLAR_LENS_REVISION=${SOURCE_REVISION}" in dockerfile
 
+    def test_the_image_logs_in_utc(self) -> None:
+        # No deployer's local zone: logs read the same as the UTC post dates.
+        dockerfile = (Path(__file__).parents[2] / "Dockerfile").read_text()
+        assert "ENV TZ=UTC " in dockerfile
+
 
 def test_ci_and_the_image_install_the_same_poetry() -> None:
     """The lock is resolved by one Poetry: CI's and the image's are pinned

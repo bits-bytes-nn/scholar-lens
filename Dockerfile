@@ -16,12 +16,13 @@ COPY pyproject.toml poetry.lock ./
 RUN /opt/venv-poetry/bin/poetry install --only main --no-root --no-interaction
 
 FROM ${PYTHON_IMAGE}
-# git: repository cloning for code-grounded reviews. tzdata: post timestamps.
+# git: repository cloning for code-grounded reviews. tzdata: zone data for TZ
+# (UTC: log timestamps; post dates are computed in UTC regardless).
 # fonts-dejavu-core: text in SVG figures rasterized for the blog.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git tzdata fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
-ENV TZ=Asia/Seoul \
+ENV TZ=UTC \
     LANG=C.UTF-8 \
     NLTK_DATA=/opt/nltk_data \
     PYTHONUNBUFFERED=1 \
