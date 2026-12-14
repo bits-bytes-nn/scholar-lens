@@ -6,7 +6,6 @@ incur zero cost. AWS is faked with ``moto``; HTTP with ``responses``.
 
 from __future__ import annotations
 
-import logging
 import os
 import socket
 from collections.abc import Iterator
@@ -27,6 +26,9 @@ os.environ["AWS_SECRET_ACCESS_KEY"] = "testing"
 os.environ["AWS_SECURITY_TOKEN"] = "testing"
 os.environ["AWS_SESSION_TOKEN"] = "testing"
 os.environ["AWS_DEFAULT_REGION"] = "us-east-1"
+# Test output must not land in the repository's logs/ directory: no logger
+# (the scripts build theirs on import) gets a log file.
+os.environ["SCHOLAR_LENS_LOG_FILE"] = "0"
 # Child processes (git, sandboxed programs) do not inherit the socket guard
 # below: git may use only local repositories, and HTTP from a child goes to a
 # closed local port instead of the network.
@@ -38,15 +40,10 @@ for _name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_pro
     os.environ[_name] = f"http://{FENCE[0]}:{FENCE[1]}"
 os.environ["NO_PROXY"] = os.environ["no_proxy"] = "127.0.0.1,localhost,::1"
 
-# Test output must not land in the repository's logs/ directory. The app's file
-# handler opens its file lazily, so dropping it here leaves no file behind.
+# The package's logger as a run configures it (console only, see above).
 from scholar_lens.entrypoints.logs import configure_logging  # noqa: E402
 
-_app_logger = configure_logging()
-
-for _handler in [h for h in _app_logger.handlers if isinstance(h, logging.FileHandler)]:
-    _app_logger.removeHandler(_handler)
-    _handler.close()
+configure_logging()
 
 # A minimal valid PDF: header + EOF marker. ``%PDF-`` magic bytes make the
 # PdfUrlSource validation pass; PyMuPDF can open it.
@@ -174,5 +171,5 @@ def _no_developer_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     from scholar_lens.domain.constants import EnvVars
 
     for name in [*(v.value for v in EnvVars), CONFIG_PATH_ENV]:
-        if name not in ("LOG_LEVEL", "AWS_PROFILE_NAME"):
+        if name not in ("LOG_LEVEL", "AWS_PROFILE_NAME", "SCHOLAR_LENS_LOG_FILE"):
             monkeypatch.delenv(name, raising=False)
