@@ -25,8 +25,8 @@ from scholar_lens.domain.verifiers import (
     VerifierSet,
     item_problems,
     messages,
-    no_checks,
 )
+from tests.fakes import no_checks
 
 CUT = Limits().max_prose_cut
 CODE = "```python\nclient = Client(retries=3)\n```"

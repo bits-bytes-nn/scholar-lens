@@ -312,10 +312,13 @@ async def test_the_evidence_engine_gets_the_request_and_failures_keep_the_notes(
     class Generator:
         def __init__(self, *args, **kwargs) -> None:  # type: ignore[no-untyped-def]
             seen["generator_kwargs"] = kwargs
+            # The research chains spend under the run's ceiling.
+            seen["limited_before_research"] = tracker.limit_cost.call_args
             self.notes: list[str] = []
 
     researcher = MagicMock()
     researcher.search_notes.return_value = ["Search fell back to Brave"]
+    tracker = MagicMock()
     monkeypatch.setattr(guide_pipeline, "write_guide_with_evidence", evidence)
     monkeypatch.setattr(bootstrap, "TechGuideGenerator", Generator)
     monkeypatch.setattr(bootstrap, "WebResearcher", lambda **_: researcher)
@@ -336,8 +339,9 @@ async def test_the_evidence_engine_gets_the_request_and_failures_keep_the_notes(
     )
     with pytest.raises(Stop) as failed:
         await guide_pipeline.run_guide(
-            context, request, MagicMock(), bootstrap.GuideToolkit(context)
+            context, request, tracker, bootstrap.GuideToolkit(context)
         )
+    assert seen["limited_before_research"] == ((Config().tech_guide.max_cost_usd,),)
     assert seen["urls"] == [DOCS]
     assert seen["reference_urls"] == ["https://blog.x.io/a"]
     assert seen["search_queries"] == ["vllm paged attention"]

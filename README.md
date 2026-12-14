@@ -92,7 +92,7 @@ Any agent that can run shell commands can drive the same CLI (one JSON result pe
 
 - `resources`: AWS profile, Bedrock region, S3 bucket, notification email
 - `resources.github`: blog repository, branch prefix, `author_email` (needed to regenerate a published post in place). The blog needs its own `_data/post_conventions.yml` ([getting started](./docs/getting-started.md#4-prepare-your-blog))
-- Model ids, thinking effort and a cost ceiling per artifact (`max_cost_usd`)
+- Model ids, thinking effort and the cost caps: a ceiling on each run's estimated cost, checked after every call of an evidence-engine run and before each writing call of a sections-engine run, whose paper reading runs before the first check (`explanation.max_cost_usd` $40, `summary.max_cost_usd` $12, `tech_guide.max_cost_usd` $60, `survey.write_max_cost_usd` $60; `--max-cost-usd` for one run) and token caps (`max_total_tokens`: sections-engine reviews 8M and summaries 1M; `survey.max_total_tokens` 0.3M for a survey plan, which skips its repair round past it and stops past 1.5x). Details: [usage.md](./docs/usage.md#configuration)
 - `explanation.engine`, `summary.engine`: `sections` (default) or `evidence`
 - `output_language` (default `Korean`)
 

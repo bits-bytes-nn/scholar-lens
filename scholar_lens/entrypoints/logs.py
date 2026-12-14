@@ -20,17 +20,24 @@ def _log_file() -> Path:
     return logs_dir / f"{name}_{datetime.now():%Y-%m-%d}.{ext}"
 
 
+def _wants_log_file() -> bool:
+    """Outside AWS, unless ``SCHOLAR_LENS_LOG_FILE`` is ``0`` (the tests
+    set it, so they never write to the repository's logs directory)."""
+    return not is_running_in_aws() and os.getenv(EnvVars.LOG_FILE.value) != "0"
+
+
 def get_default_logger(name: str = "app") -> logging.Logger:
     """``name``'s logger writing to the console and, outside AWS, the day's
-    log file, at the level of ``LOG_LEVEL`` (default INFO); its handlers
-    are replaced, so a second call does not duplicate records."""
+    log file (``SCHOLAR_LENS_LOG_FILE=0``: none), at the level of
+    ``LOG_LEVEL`` (default INFO); its handlers are replaced, so a second
+    call does not duplicate records."""
     logger = logging.getLogger(name)
     level = os.getenv(EnvVars.LOG_LEVEL.value, "INFO").upper()
     logger.setLevel(getattr(logging, level, logging.INFO))
     formatter = logging.Formatter(_FORMAT)
     logger.handlers.clear()
     handlers: list[logging.Handler] = [logging.StreamHandler()]
-    if not is_running_in_aws():
+    if _wants_log_file():
         handlers.append(logging.FileHandler(_log_file(), encoding="utf-8", delay=True))
     for handler in handlers:
         handler.setFormatter(formatter)

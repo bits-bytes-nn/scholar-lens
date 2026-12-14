@@ -87,6 +87,8 @@ def load_secrets_from_ssm(
             logger.info("SSM secret for '%s' is not set.", env_var.value)
 
 
+# The subject's project when the config cannot be read (a run that could
+# not start); otherwise ``resources.project_name``.
 PROJECT = "scholar-lens"
 
 
@@ -375,7 +377,9 @@ def _finish(
     )
     topic_arn = os.getenv(EnvVars.TOPIC_ARN.value)
     if notify and in_aws and topic_arn:
-        subject, message = format_result_notification(result)
+        subject, message = format_result_notification(
+            result, project=context.config.resources.project_name
+        )
         result.notification_failed = not publish_sns(
             context.default_boto_session, topic_arn, subject=subject, message=message
         )
@@ -406,9 +410,11 @@ def record_unstarted_run(result: JobResult) -> bool:
     except Exception as e:  # noqa: BLE001 - e.g. the AWS profile that broke startup
         logger.warning("No AWS session to report the failed start: %s", e)
         return not due
+    project = PROJECT
     if result.job_id:  # set only inside a Batch job
         try:
             resources = Config.load().resources
+            project = resources.project_name
             if resources.s3_bucket_name:
                 write_result_manifest(
                     S3Handler(session, resources.s3_bucket_name),
@@ -419,7 +425,7 @@ def record_unstarted_run(result: JobResult) -> bool:
             logger.warning("Failed to store the result manifest: %s", e)
     if not (due and topic_arn):
         return True
-    subject, message = format_result_notification(result)
+    subject, message = format_result_notification(result, project=project)
     return publish_sns(session, topic_arn, subject=subject, message=message)
 
 
@@ -432,8 +438,11 @@ _KIND_LABELS = {
 }
 
 
-def format_result_notification(result: JobResult) -> tuple[str, str]:
-    """SNS subject/body for a finished run (success or failure)."""
+def format_result_notification(
+    result: JobResult, *, project: str = PROJECT
+) -> tuple[str, str]:
+    """SNS subject/body for a finished run (success or failure); the
+    subject names ``project`` (``resources.project_name``)."""
     fields = {"Input": result.input}
     if result.title:
         fields["Title"] = result.title
@@ -453,7 +462,9 @@ def format_result_notification(result: JobResult) -> tuple[str, str]:
     if result.error:
         fields["Error"] = result.error
     label = _KIND_LABELS.get(result.kind or "", "Scholar Lens Job")
-    return format_alarm(event=label, status=result.status.upper(), fields=fields)
+    return format_alarm(
+        event=label, status=result.status.upper(), fields=fields, project=project
+    )
 
 
 def run_publish(target: str, *, create_pr: bool, resolved: bool = False) -> JobResult:

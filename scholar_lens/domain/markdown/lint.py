@@ -418,13 +418,6 @@ def _active(name: str, attrs: list[tuple[str, str | None]]) -> bool:
     return False
 
 
-def active_html(tag: str) -> bool:
-    """Whether the HTML ``tag`` runs code or loads a document: an active
-    element, an event handler or srcdoc attribute, or a URL attribute whose
-    value is no safe URL (:func:`safe_url`)."""
-    return any(_active(name, attrs) for name, attrs, _, _ in _read_tags(tag))
-
-
 def _read_tags(
     text: str,
 ) -> list[tuple[str, list[tuple[str, str | None]], tuple[int, int], str]]:

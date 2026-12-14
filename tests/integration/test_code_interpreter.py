@@ -187,6 +187,18 @@ def test_refused_credentials_end_the_run_instead_of_skipping_the_examples(
     assert client.calls[-1][0] == "stop"
 
 
+def test_an_access_denied_stream_event_ends_the_run() -> None:
+    """Refused access mid-stream is a refusal like any other: the run stops
+    (``stops_the_run``) instead of noting the examples as not run."""
+    from scholar_lens.adapters.retry import stops_the_run
+
+    client = _Client([{"accessDeniedException": {"message": "not allowed"}}])
+    with pytest.raises(ClientError) as raised:
+        asyncio.run(_runner(client).run("p", requirements=[], timeout_s=30))
+    assert stops_the_run(raised.value)
+    assert client.calls[-1][0] == "stop"
+
+
 def test_a_refused_session_start_ends_the_run() -> None:
     class _Refusing(_Client):
         def start_code_interpreter_session(self, **kw: Any) -> dict[str, Any]:
@@ -197,3 +209,23 @@ def test_a_refused_session_start_ends_the_run() -> None:
 
     with pytest.raises(ClientError):
         asyncio.run(_runner(_Refusing([])).run("p", requirements=[], timeout_s=30))
+
+
+def test_an_access_denied_event_stops_the_guide_review_not_a_note() -> None:
+    """End to end through the engine: the whole-post review's sandbox run
+    raises the refusal instead of noting the examples as not run."""
+    from tests.unit.test_guide_engine import (
+        _ledger,
+        _outline,
+        _run_engine,
+        _typo_post,
+        _TypoFix,
+    )
+
+    client = _Client([{"accessDeniedException": {"message": "not allowed"}}])
+    engine = _run_engine(_TypoFix(), _runner(client))
+    ledger = _ledger()
+    written = _typo_post(engine, ledger)
+    with pytest.raises(ClientError):
+        asyncio.run(engine.review_post(_outline(), ledger, written))
+    assert not [n for n in engine.notes if "were not run" in n]

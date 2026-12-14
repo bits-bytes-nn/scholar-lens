@@ -118,7 +118,9 @@ def with_review_checklist(
     body: str, warnings: Sequence[str], *, blocking: Sequence[str] = ()
 ) -> str:
     """Append the blocking problems, then the post-validation warnings, to a
-    PR body as unchecked items."""
+    PR body as unchecked items, as they are: a note built from an error
+    message is redacted where it is built (:func:`public_text`); the
+    others quote the post and its sources."""
     parts = [body]
     if blocking:
         items = "\n".join(f"- [ ] {b}" for b in blocking)

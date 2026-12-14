@@ -89,7 +89,7 @@ from scholar_lens.domain.sources import (
     TagLookup,
     search_exclusions,
 )
-from scholar_lens.domain.text import is_affirmative, is_placeholder
+from scholar_lens.domain.text import is_affirmative, is_placeholder, public_error
 from scholar_lens.domain.usage import TokenBudgetExceeded
 from scholar_lens.domain.usage_context import staged
 from scholar_lens.domain.validation import description_markup, description_problems
@@ -357,7 +357,8 @@ class TechGuideGenerator(RetryableBase):
             # The snapshot's release was the latest when it was saved
             # (within its TTL); whether a newer one exists is unknown.
             self.notes.append(
-                f"The package index could not be reached ({e}): the saved "
+                f"The package index could not be reached ({public_error(e)}): "
+                "the saved "
                 f"corpus targets {snapshot.package} "
                 f"{snapshot.sources.target.release}, not checked against the "
                 "latest release."
@@ -663,7 +664,7 @@ class TechGuideGenerator(RetryableBase):
                 raise
             logger.warning("Research planning failed; using seed URLs only: %s", e)
             self._gap(
-                f"Research planning failed ({type(e).__name__}: {str(e)[:160]}); "
+                f"Research planning failed ({public_error(e)}); "
                 "the corpus is the seed pages only."
             )
             return None, []
@@ -776,7 +777,8 @@ class TechGuideGenerator(RetryableBase):
                 except IndexUnreachable as e:
                     self._gap(
                         f"The package index could not be reached for {name} "
-                        f"({e}): the target version is not its latest release, "
+                        f"({public_error(e)}): the target version is not its "
+                        "latest release, "
                         "and pages are not marked by version against it."
                     )
                     continue

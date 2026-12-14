@@ -92,6 +92,14 @@ async def run_paper(
         paper_dir = context.papers_dir / source.source_id
         # Arbitrary PDF-URL sources have no arXiv HTML rendering.
         parse_pdf = request.parse_pdf or source.arxiv_html_id is None
+        post: Literal["review", "summary"] = (
+            "summary" if request.kind == "summarize" else "review"
+        )
+        if tools.engine(post) == "evidence":
+            # The ceiling covers the paper's reading (figures, attributes)
+            # before the engine too. The sections engine checks its own
+            # before each of its calls.
+            tracker.limit_cost(tools.writing(post).max_cost_usd)
         paper, code_retriever, citation_summarizer = await tools.read(
             paper_dir,
             source,
@@ -132,9 +140,6 @@ async def run_paper(
                 tracker,
                 published,
             )
-        post: Literal["review", "summary"] = (
-            "summary" if request.kind == "summarize" else "review"
-        )
         if context.fresh and tools.engine(post) == "sections":
             # The sections engine saves no stages: there is nothing to skip.
             figure_notes = [

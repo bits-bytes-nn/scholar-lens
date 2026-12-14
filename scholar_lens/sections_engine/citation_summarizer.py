@@ -220,13 +220,21 @@ class CitationSummarizer(RetryableBase):
             if not self.prefer_full_text:
                 return abstract
         # A resolved arXiv DOI names the paper; otherwise search arXiv by title.
-        found_arxiv_id = arxiv_id_from_doi(
-            metadata.url if metadata else None
-        ) or await asyncio.to_thread(
-            self.arxiv_handler.search_by_title,
-            identifier,
-            DEFAULT_SEARCH_RESULTS_LIMIT,
-        )
+        found_arxiv_id = arxiv_id_from_doi(metadata.url if metadata else None)
+        if not found_arxiv_id:
+            try:
+                found_arxiv_id = await asyncio.to_thread(
+                    self.arxiv_handler.search_by_title,
+                    identifier,
+                    DEFAULT_SEARCH_RESULTS_LIMIT,
+                )
+            except ArxivPaperError:
+                # arXiv is failing: the abstract still grounds a summary;
+                # without one the reference failed (it is not "unsourced").
+                if abstract is None:
+                    raise
+                logger.warning("arXiv title search failed for '%s'", identifier)
+                return abstract
         if found_arxiv_id:
             logger.info(
                 "Found 'arxiv_id' '%s' for title: '%s'", found_arxiv_id, identifier

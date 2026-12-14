@@ -87,6 +87,7 @@ from scholar_lens.domain.text import (
     is_affirmative,
     parse_lines,
     parse_quality_score,
+    public_error,
     tag_body,
 )
 from scholar_lens.domain.usage import TokenBudgetExceeded
@@ -541,6 +542,11 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 logger.warning(
                     "Citation summaries failed for '%s': %s", section.title, e
                 )
+                self.notes.append(
+                    f"Section '{section.title}': its prerequisites' citation "
+                    f"summaries could not be made ({public_error(e)}); it was "
+                    "written without them."
+                )
         if section.needs_code and self.code_retriever is not None:
             try:
                 enrichment.code = await self.code_retriever.search_similar_code(
@@ -551,6 +557,11 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 if is_access_error(e) or isinstance(e, TokenBudgetExceeded):
                     raise
                 logger.warning("Code search failed for '%s': %s", section.title, e)
+                self.notes.append(
+                    f"Section '{section.title}': the code search failed "
+                    f"({public_error(e)}); it was written "
+                    "without the repositories' code."
+                )
         return enrichment
 
     @staged("draft")

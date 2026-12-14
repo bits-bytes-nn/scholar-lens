@@ -11,7 +11,6 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from typing import Any
 
 from scholar_lens.domain.evidence import Evidence, EvidenceLedger, near_duplicate
 from scholar_lens.domain.markdown.lint import drop_empty_headings
@@ -541,11 +540,6 @@ def section_problems(
         "",
     )
     return problems
-
-
-def draft_problems(markdown: str, **checks: Any) -> list[str]:
-    """The messages of :func:`section_problems` (same arguments)."""
-    return [p.text for p in section_problems(markdown, **checks)]
 
 
 def section_heading(markdown: str) -> str:

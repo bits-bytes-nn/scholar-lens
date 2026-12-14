@@ -26,9 +26,7 @@ from scholar_lens.application.ports import (
 from scholar_lens.domain.constants import LanguageModelId
 from scholar_lens.domain.model_registry import model_info_for_invoked_id
 from scholar_lens.domain.usage import (
-    TokenBudgetExceeded,
     UsageEvent,
-    cost_ceiling_message,
 )
 
 logger = logging.getLogger(__name__)
@@ -68,14 +66,8 @@ def budgeted(
     stages it loads nor credited for them. A run stopped at the ceiling and
     resumed may spend up to the ceiling once more on the stages left."""
 
-    def record(event: UsageEvent) -> None:
-        tracker.record(event)
-        if max_cost_usd and tracker.cost_usd > max_cost_usd:
-            raise TokenBudgetExceeded(
-                cost_ceiling_message(tracker.cost_usd, tracker.call_count, max_cost_usd)
-            )
-
-    return record
+    tracker.limit_cost(max_cost_usd)
+    return tracker.record
 
 
 class BedrockEvidenceModels:

@@ -75,6 +75,7 @@ from scholar_lens.domain.sources import (
     normalize_url,
 )
 from scholar_lens.domain.tags import controlled_tag_notes
+from scholar_lens.domain.text import public_error
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +121,8 @@ async def run_guide(
             "tech_guide.web_search, or set TAVILY_API_KEY or BRAVE_API_KEY (in "
             "Batch, the SSM parameters tavily-api-key or brave-api-key)."
         )
+    # The ceiling covers the research chains before the engine too.
+    tracker.limit_cost(tools.writing.max_cost_usd)
     generator = tools.research(
         researcher, tracker, title_max_length=spec.seo_title_max_length
     )
@@ -419,7 +422,8 @@ class ReadOnce:
 
 def _release_note(name: str, release: str, error: Exception, check: str) -> str:
     return (
-        f"The package index has no usable {name} {release} ({error}): the "
+        f"The package index has no usable {name} {release} "
+        f"({public_error(error)}): the "
         f"{check} is skipped rather than run against another release."
     )
 

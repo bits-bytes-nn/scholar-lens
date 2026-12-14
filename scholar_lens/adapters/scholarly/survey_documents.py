@@ -25,6 +25,7 @@ from scholar_lens.domain.constants import S3Paths
 from scholar_lens.domain.evidence import SourceDocument
 from scholar_lens.domain.research import ResearchCorpus, SourceFetchError
 from scholar_lens.domain.survey.plan import PlanPaper, unversioned_arxiv_id
+from scholar_lens.domain.text import public_error
 
 logger = logging.getLogger(__name__)
 
@@ -174,7 +175,7 @@ def _reason(error: BaseException) -> str:
     response = getattr(cause, "response", None)
     if (status := getattr(response, "status_code", None)) is not None:
         return f"HTTP {status}"
-    return str(cause or error)[:160]
+    return public_error(cause or error)
 
 
 class EvidenceTextStore:

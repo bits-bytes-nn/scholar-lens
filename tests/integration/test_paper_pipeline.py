@@ -164,6 +164,7 @@ async def test_code_analysis_failure_degrades_to_no_codebase(  # type: ignore[no
 
     monkeypatch.setattr(paper_pipeline, "LanguageModelId", lambda value: value)
     monkeypatch.setattr(paper_pipeline, "CodeRetriever", BrokenRetriever)
+    notes: list[str] = []
     result = await paper_pipeline._process_code(
         _context(),  # type: ignore[arg-type]
         tmp_path,
@@ -171,8 +172,14 @@ async def test_code_analysis_failure_degrades_to_no_codebase(  # type: ignore[no
         [],
         index=True,
         index_factory=BrokenRetriever,  # type: ignore[arg-type]
+        notes=notes,
     )
     assert result == (None, None)
+    # The PR checklist says the post was written without the code.
+    assert notes == [
+        "The repositories' code could not be analysed (RuntimeError: clone "
+        "failed); the post was written without it."
+    ]
 
 
 async def test_a_failed_code_index_keeps_the_codebase_summary(  # type: ignore[no-untyped-def]
@@ -195,6 +202,7 @@ async def test_a_failed_code_index_keeps_the_codebase_summary(  # type: ignore[n
 
     monkeypatch.setattr(paper_pipeline, "LanguageModelId", lambda value: value)
     monkeypatch.setattr(paper_pipeline, "CodeRetriever", Retriever)
+    notes: list[str] = []
     result = await paper_pipeline._process_code(
         _context(),  # type: ignore[arg-type]
         tmp_path,
@@ -202,8 +210,13 @@ async def test_a_failed_code_index_keeps_the_codebase_summary(  # type: ignore[n
         [],
         index=True,
         index_factory=Retriever,  # type: ignore[arg-type]
+        notes=notes,
     )
     assert result == ("a LoRA trainer", None)
+    assert notes == [
+        "The code index could not be built (RuntimeError: embedding model not "
+        "enabled); the review was written without code search."
+    ]
 
 
 async def test_refused_credentials_stop_code_analysis(  # type: ignore[no-untyped-def]

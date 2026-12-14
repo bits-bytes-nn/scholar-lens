@@ -28,6 +28,7 @@ from scholar_lens.domain.publishing import (
     verify_post_links,
 )
 from scholar_lens.domain.tags import format_tag
+from scholar_lens.domain.text import public_error
 from scholar_lens.domain.validation import PAPER_KINDS
 
 logger = logging.getLogger(__name__)
@@ -77,7 +78,7 @@ class RunContext:
                 self.blog_posts = self.blog.posts()
             except Exception as e:  # noqa: BLE001 - hints and a CI-backed check only
                 logger.warning("Could not list the blog's posts: %s", e)
-                self.blog_posts, self.blog_listing_error = [], str(e)
+                self.blog_posts, self.blog_listing_error = [], public_error(e)
         return self.blog_posts
 
     def require_blog_tags(self) -> list[str]:
@@ -245,7 +246,7 @@ async def find_published_post(
         return None, [
             *notes,
             f"Could not read which post an earlier run of this artifact published "
-            f"({e}); check the blog has no older copy of this post.",
+            f"({public_error(e)}); check the blog has no older copy of this post.",
         ]
 
 

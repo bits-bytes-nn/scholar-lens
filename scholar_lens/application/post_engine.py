@@ -141,6 +141,7 @@ from scholar_lens.domain.prompts.rules import (
     for_language,
     repetition_system,
 )
+from scholar_lens.domain.text import public_error, public_text
 from scholar_lens.domain.usage_context import usage_stage
 from scholar_lens.domain.verifiers import Problem, VerifierSet, as_problems
 
@@ -266,6 +267,11 @@ def _with_title(markdown: str, title: str) -> str:
     )
 
 
+# The review is saved with this note: a rerun loads it instead of running
+# the examples again.
+_RERUN_NOTE = "(a rerun reuses this; --fresh regenerates the whole post)"
+
+
 class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](EvidenceWriter):
     """The generic flow over a ``PostSpec``; a kind's engine supplies its
     prompts and overrides the hooks it needs."""
@@ -297,8 +303,6 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
         # Running the post's code in a sandbox (with the spec's code trace;
         # None: the code is read, not run).
         self.program_runs = program_runs
-        # Why the stage being computed must not be saved ("" to save it).
-        self._unsaved = ""
         # The model each role runs on (id, effort, thinking, fallback): part
         # of the key of every stage the role produces.
         self.roles: Mapping[ModelRole, RoleSpec] = dict(roles or {})
@@ -387,15 +391,12 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
                 logger.info("Stage %s loaded from its checkpoint %s.", stage, key)
                 return value
         mark = self.state_mark()
-        self._unsaved = ""
         value = await compute()
         data = dump(value)
-        if self._unsaved:
-            # A stage that could not do all it should (a sandbox that did
-            # not run) runs again on the next attempt.
-            logger.info("Stage %s not saved: %s.", stage, self._unsaved)
-            self._upstream = input_hash(key, json.loads(json.dumps(data)))
-            return value
+        # Saved even when a check or the code sandbox could not run (its note
+        # or blocking problem is in the state): not saving it would make the
+        # next run regenerate it, change its output and miss every later
+        # checkpoint, at full cost, as long as the cause lasts.
         self.checkpoints.save(
             key,
             Checkpoint(
@@ -1334,17 +1335,20 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
             )
         except SandboxUnavailable as e:
             logger.warning("The code sandbox is unavailable: %s", e)
-            self._unsaved = "the code sandbox was unavailable"
-            self._note_once(f"The code examples were not run: {e}")
+            self._note_once(
+                f"The code examples were not run: {public_error(e)} {_RERUN_NOTE}"
+            )
             return None
         if result.failure:
             logger.warning("The code sandbox did not run the code: %s", result.failure)
-            self._unsaved = "the code sandbox did not run the code"
-            self._note_once(f"The code examples were not run: {result.failure}")
+            self._note_once(
+                "The code examples were not run: "
+                f"{public_text(result.failure, 300)} {_RERUN_NOTE}"
+            )
             return None
         if result.warning:
             logger.warning("Code sandbox: %s", result.warning)
-            self._note_once(f"Code sandbox: {result.warning}")
+            self._note_once(f"Code sandbox: {public_text(result.warning, 300)}")
         ran = judge_run(
             blocks,
             read_outcomes(result.stdout, mark),

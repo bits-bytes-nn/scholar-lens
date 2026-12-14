@@ -331,6 +331,8 @@ async def run_survey_write(
     index = tools.index()
     plan, plan_notes = await asyncio.to_thread(load_plan, text, index)
     guideline = await load_translation_guideline(context)
+    # The ceiling covers the finalization chain after the engine too.
+    tracker.limit_cost(tools.writing.max_cost_usd)
     writer = tools.finalizer(tracker)
     reader = tools.reader()
     papers_dir = context.papers_dir

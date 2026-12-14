@@ -358,10 +358,18 @@ class ArxivHandler:
         )
 
     def search_by_title(self, title: str, max_results: int = 10) -> str | None:
+        """The arXiv id of the paper titled ``title`` (the closest passing
+        title), or None when no query found one.
+
+        Raises:
+            ArxivPaperError: Every query failed, so "no match" is unknown
+                (as :meth:`search` raises).
+        """
         queries_to_try = [f'ti:"{title}"']
         if "-" in title:
             queries_to_try.append(f'ti:"{title.replace("-", " ")}"')
 
+        errors: list[Exception] = []
         for query in queries_to_try:
             try:
                 self._limiter.acquire()
@@ -381,8 +389,13 @@ class ArxivHandler:
             except Exception as e:
                 self._limiter.penalize(arxiv_retry_after_seconds(e))
                 logger.warning("Search query '%s' failed: %s", query, e)
+                errors.append(e)
                 continue
 
+        if len(errors) == len(queries_to_try):
+            raise ArxivPaperError(
+                f"arXiv title search for '{title}' failed: {errors[-1]}"
+            ) from errors[-1]
         logger.warning("No confident title match found for: '%s'", title)
         return None
 

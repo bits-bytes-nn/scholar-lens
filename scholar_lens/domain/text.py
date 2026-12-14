@@ -122,3 +122,135 @@ def clip(text: str, limit: int = 300) -> str:
         return head[: cut + 1].rstrip() + " …"
     space = head.rfind(" ")
     return (head[:space] if space >= limit // 2 else head).rstrip() + "…"
+
+
+# What an error message may carry that a public PR must not show, in the
+# order they are replaced: credentials in a URL, secret parameters and
+# headers, keys and tokens, bucket names, ARNs, account ids, and paths that
+# name a user. Placeholders are bracketed, not <tags>, so GitHub's Markdown
+# shows them. Every run is bounded, so no input backtracks for long.
+_SECRET_NAMES = (
+    r"api[_-]?key|access[_-]?key|key|token|access[_-]?token|refresh[_-]?token|"
+    r"id[_-]?token|private[_-]?token|client[_-]?secret|auth|signature|sig|"
+    r"secret|password|credential|x-amz-[a-z-]{1,40}"
+)
+_JSON_SECRETS = (
+    r"SecretAccessKey|SessionToken|secret_access_key|password|token|"
+    r"access_token|refresh_token|id_token|client_secret|api_key"
+)
+# The start of a path that names a user (after a quote, a space or a colon).
+_USER_PATH = r"(?:/(?:Users|home|root)/|~/|[A-Za-z]:[\\/]Users[\\/]|\\\\)"
+# A path runs to whitespace, a quote, a backtick or a closing bracket, so a
+# code span or a parenthesis around it survives.
+_PATH_CHARS = r"[^\s'\"`<>|()\[\]{}]{0,512}"
+_TRAILING = ".,;:!?"
+_REDACTIONS: tuple[tuple[re.Pattern[str], str], ...] = (
+    # scheme://user:password@host
+    (
+        re.compile(
+            r"\b([a-z][a-z0-9+.-]{0,20}://)[^/\s:@]{1,256}:[^/\s@]{1,256}@", re.I
+        ),
+        r"\1[credentials]@",
+    ),
+    (
+        re.compile(rf"([?&](?:{_SECRET_NAMES})=)[^&\s#'\"`]{{1,1024}}", re.I),
+        r"\1[redacted]",
+    ),
+    (
+        re.compile(
+            rf"(\"(?:{_JSON_SECRETS})\"\s{{0,4}}:\s{{0,4}}\")[^\"]{{1,2048}}",
+            re.I,
+        ),
+        r"\1[redacted]",
+    ),
+    (
+        re.compile(r"\b(x-amz-security-token\s{0,4}:\s{0,4})\S{1,4096}", re.I),
+        r"\1[redacted]",
+    ),
+    (
+        re.compile(r"\b(aws_secret_access_key\s{0,4}[=:]\s{0,4})\S{1,256}", re.I),
+        r"\1[redacted]",
+    ),
+    (
+        re.compile(
+            r"\b(Authorization\s{0,4}:\s{0,4}(?:token|Basic)\s{1,4})\S{1,4096}", re.I
+        ),
+        r"\1[redacted]",
+    ),
+    (re.compile(r"\b(Bearer\s{1,4})[A-Za-z0-9._~+/=-]{20,4096}"), r"\1[redacted]"),
+    (re.compile(r"\b(?:gh[pousr]_\w{20,255}|github_pat_\w{20,255})"), "[token]"),
+    (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), "[access-key]"),
+    (re.compile(rf"\bfile://{_PATH_CHARS}", re.I), "[path]"),
+    (re.compile(r"\bs3://[^/\s'\"`<>()]{1,255}", re.I), "s3://[bucket]"),
+    # <bucket>.s3.amazonaws.com, <bucket>.s3.<region>.amazonaws.com, -s3-
+    (
+        re.compile(
+            r"\b[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](\.s3[.-](?:[a-z0-9-]{1,30}\.){0,3}"
+            r"amazonaws\.com)",
+            re.I,
+        ),
+        r"[bucket]\1",
+    ),
+    # Path-style: https://s3[.<region>].amazonaws.com/<bucket>/key
+    (
+        re.compile(
+            r"(//s3(?:[.-][a-z0-9-]{1,30}){0,3}\.amazonaws\.com/)[^/\s?#'\"`<>()]{1,255}",
+            re.I,
+        ),
+        r"\1[bucket]",
+    ),
+    (re.compile(r"\barn:aws[\w-]{0,20}:[^\s'\"`()<>,\[\]]{1,512}"), "[arn]"),
+    (re.compile(r"(?<!\d)\d{12}(?!\d)"), "[account]"),
+    # Paths that name a user: /Users/x, /home/x, /root, ~/x, C:\Users\x, UNC.
+    # Quoted, a path may hold spaces: it runs to the closing quote.
+    (re.compile(rf"(['\"])({_USER_PATH}[^'\"\n]{{0,512}})(?=\1)", re.I), r"\1[path]"),
+    (re.compile(rf"(?<![\w/\\])[A-Za-z]:[\\/]Users[\\/]{_PATH_CHARS}", re.I), "[path]"),
+    (re.compile(rf"(?<![\w./~])/(?:Users|home|root)/{_PATH_CHARS}"), "[path]"),
+    (re.compile(rf"(?<![\w/])~/{_PATH_CHARS}"), "[path]"),
+    (re.compile(rf"(?<![\w\\])\\\\[\w.$-]{{1,255}}\\{_PATH_CHARS}"), "[path]"),
+)
+_PLACEHOLDERS = ("[path]", "[arn]")
+
+
+def _redact(pattern: re.Pattern[str], repl: str, text: str) -> str:
+    def one(m: re.Match[str]) -> str:
+        found = m.group(0)
+        if repl in _PLACEHOLDERS:
+            # Punctuation after a path or an ARN is the sentence's ("in /x:").
+            kept = len(found) - len(found.rstrip(_TRAILING))
+            return repl + found[len(found) - kept :]
+        return m.expand(repl)
+
+    return pattern.sub(one, text)
+
+
+# "[path](x)" would render as a link: a space keeps the placeholder text
+# (no backslash or invisible character in a plain-text copy).
+_LINKED = re.compile(
+    r"(\[(?:path|arn|account|redacted|token|access-key|credentials|bucket)\])(?=[(\[])"
+)
+
+
+def public_text(text: str, limit: int | None = None) -> str:
+    """``text`` (one line) as a public PR note may show it, for a note built
+    from an error or failure message: credentials in URLs, secret query
+    parameters and headers, GitHub tokens, AWS access keys and secrets,
+    bearer tokens, ``file://`` URLs, S3 bucket names (``s3://`` and
+    virtual-hosted), ARNs, account ids and paths that name a user (under
+    ``/Users``, ``/home``, ``/root``, ``~/``, a drive's ``Users``, UNC)
+    replaced by bracketed placeholders; cut to ``limit`` characters when
+    given. Not for notes that quote the post or the sources: their text is
+    content, and an ARN or path in it may be an example."""
+    text = " ".join(text.split())
+    for pattern, repl in _REDACTIONS:
+        text = _redact(pattern, repl, text)
+    text = _LINKED.sub(r"\1 ", text)
+    return clip(text, limit) if limit else text
+
+
+def public_error(error: BaseException, limit: int = 160) -> str:
+    """``error`` for a public note (a PR checklist): its type and a short,
+    one-line :func:`public_text` of its message."""
+    message = public_text(str(error), limit)
+    name = type(error).__name__
+    return f"{name}: {message}" if message else name

@@ -60,8 +60,8 @@ from scholar_lens.domain.post_spec import evidence_policy
 from scholar_lens.domain.research import PageContent
 from scholar_lens.domain.sources import SourceSet
 from scholar_lens.domain.specs import GUIDE_SPEC
-from scholar_lens.domain.verifiers import VerifierSet, no_checks
-from tests.fakes import claim_check, evidence_check, with_context
+from scholar_lens.domain.verifiers import VerifierSet
+from tests.fakes import claim_check, evidence_check, no_checks, with_context
 
 DOC_TEXT = """## Overview
 
@@ -597,10 +597,10 @@ def test_table_rows_are_claims_and_a_wrong_row_leaves_whole() -> None:
 
 def test_empty_headings_are_problems_and_note_blocks_are_removed() -> None:
     from scholar_lens.domain.evidence_draft import (
-        draft_problems,
         drop_empty_headings,
         strip_revision_notes,
     )
+    from tests.fakes import draft_problems
 
     md = (
         "## 스티어링\n\n## 스티어링 핸들러\n\n핸들러는 도구 호출을 안내합니다 [[E1]].\n\n"
@@ -1236,7 +1236,9 @@ class _LocalRunner:
         import sys
 
         if self.down:
-            raise SandboxUnavailable("accessDeniedException: no")
+            raise SandboxUnavailable(
+                "throttlingException: rate exceeded for /Users/me/work/x.py"
+            )
         self.programs.append(program)
         out = subprocess.run(
             [sys.executable, "-I", "-c", program],
@@ -1313,7 +1315,10 @@ def test_an_unavailable_sandbox_is_a_note_not_a_failure() -> None:
     written = _typo_post(engine, ledger)
     out = asyncio.run(engine.review_post(_outline(), ledger, written))
     assert out == written
-    assert [n for n in engine.notes if "were not run" in n and "accessDenied" in n]
+    (note,) = [n for n in engine.notes if "were not run" in n]
+    # Why, without the local path, and that a rerun reuses it.
+    assert "throttlingException" in note and "/Users/me" not in note
+    assert note.endswith("(a rerun reuses this; --fresh regenerates the whole post)")
 
 
 class _RepetitionEditsCode(_TypoFix):
@@ -1350,19 +1355,24 @@ def test_code_another_fix_changes_is_run_again() -> None:
     assert [n for n in engine.notes if n.startswith("Code that fails when run")]
 
 
-def test_a_review_the_sandbox_could_not_check_is_not_saved() -> None:
+def test_a_review_the_sandbox_could_not_check_is_saved_with_its_note() -> None:
+    """A sandbox that did not run is often a lasting cause (permissions, a
+    quota): the review is saved with its note, so a rerun loads it (and the
+    note) instead of re-spending the review and every stage after it."""
     store = _DictStore()
     engine = _run_engine(_TypoFix(), _LocalRunner(down=True))
     engine.checkpoints = Checkpoints(store, engine.spec.name)  # type: ignore[arg-type]
     ledger = _ledger()
     written = _typo_post(engine, ledger)
-    asyncio.run(engine.reviewed(_outline(), ledger, written))
-    assert not [k for k in store.blobs if "review" in k]
-    engine = _run_engine(_TypoFix(), _LocalRunner())
+    first = asyncio.run(engine.reviewed(_outline(), ledger, written))
+    assert [k for k in store.blobs if "review" in k]
+    model, runner = _TypoFix(), _LocalRunner()
+    engine = _run_engine(model, runner)
     engine.checkpoints = Checkpoints(store, engine.spec.name)  # type: ignore[arg-type]
     written = _typo_post(engine, ledger)
-    asyncio.run(engine.reviewed(_outline(), ledger, written))
-    assert [k for k in store.blobs if "review" in k]
+    again = asyncio.run(engine.reviewed(_outline(), ledger, written))
+    assert again == first and runner.programs == [] and model.fixes == []
+    assert [n for n in engine.notes if "were not run" in n]
 
 
 class _NameFix(_TypoFix):
