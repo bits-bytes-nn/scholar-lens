@@ -1,6 +1,9 @@
-"""``public_text`` and ``public_error``: what a public PR note may show."""
+"""``public_text`` and ``public_error``: what a public PR note built from an
+error message may show."""
 
 from __future__ import annotations
+
+import time
 
 import pytest
 
@@ -13,52 +16,77 @@ from scholar_lens.domain.text import public_error, public_text
     [
         (
             "User: arn:aws:sts::123456789012:assumed-role/x/y is not authorized",
-            "User: <arn> is not authorized",
+            "User: [arn] is not authorized",
         ),
-        ("account 123456789012 has no access", "account <account> has no access"),
+        ("account 123456789012 has no access", "account [account] has no access"),
         (
             "No such file: '/Users/me/Projects/scholar-lens/papers/x/repo/a.py'",
-            "No such file: '<path>'",
+            "No such file: '[path]'",
         ),
-        ("cannot read ~/work/repo/setup.py", "cannot read <path>"),
+        ("cannot read ~/work/repo/setup.py", "cannot read [path]"),
         # A trailing colon or period belongs to the sentence.
-        ("in /home/runner/work/x.py: bad", "in <path>: bad"),
-        ("cloned to /tmp/abc/repo.", "cloned to <path>."),
-        ("opened file:///Users/me/a.pdf: no", "opened <path>: no"),
-        (r"C:\Users\me\repo\a.py failed", "<path> failed"),
-        ("C:/Users/me/repo/a.py failed", "<path> failed"),
-        (r"share \\fileserver\team\paper.pdf gone", "share <path> gone"),
+        ("in /home/runner/work/x.py: bad", "in [path]: bad"),
+        ("cloned to /root/abc/repo.", "cloned to [path]."),
+        ("opened file:///Users/me/a.pdf: no", "opened [path]: no"),
+        # A code span or parenthesis around a path survives.
+        ("at `/Users/me/a.py` line 3", "at `[path]` line 3"),
+        ("(see /home/me/log.txt)", "(see [path])"),
+        (r"C:\Users\me\repo\a.py failed", "[path] failed"),
+        ("C:/Users/me/repo/a.py failed", "[path] failed"),
+        (r"share \\fileserver\team\paper.pdf gone", "share [path] gone"),
         (
             "put s3://my-private-bucket/sl/x.json denied",
-            "put s3://<bucket>/sl/x.json denied",
+            "put s3://[bucket]/sl/x.json denied",
         ),
         (
-            "GET https://b.s3.amazonaws.com/k?X-Amz-Credential=AKIA1&X-Amz-Signature=abc&v=2 403",
-            "GET https://b.s3.amazonaws.com/k?X-Amz-Credential=<redacted>"
-            "&X-Amz-Signature=<redacted>&v=2 403",
+            "GET https://my-bucket.s3.ap-northeast-2.amazonaws.com/k 403",
+            "GET https://[bucket].s3.ap-northeast-2.amazonaws.com/k 403",
         ),
         (
-            "url https://x.io/a?api_key=s3cr3t&page=2",
-            "url https://x.io/a?api_key=<redacted>&page=2",
+            "GET https://my.bucket.s3-us-west-2.amazonaws.com/k 403",
+            "GET https://[bucket].s3-us-west-2.amazonaws.com/k 403",
         ),
-        ("token ghp_" + "a" * 36 + " rejected", "token <token> rejected"),
-        ("key AKIAABCDEFGHIJKLMNOP is invalid", "key <access-key> is invalid"),
+        (
+            "GET https://s3.amazonaws.com/k?X-Amz-Credential=AKIA1&X-Amz-Signature=abc&v=2",
+            "GET https://s3.amazonaws.com/k?X-Amz-Credential=[redacted]"
+            "&X-Amz-Signature=[redacted]&v=2",
+        ),
+        (
+            "url https://x.io/a?api_key=s3cr3t&page=2&sig=abc",
+            "url https://x.io/a?api_key=[redacted]&page=2&sig=[redacted]",
+        ),
+        ("token ghp_" + "a" * 36 + " rejected", "token [token] rejected"),
+        ("key AKIAABCDEFGHIJKLMNOP is invalid", "key [access-key] is invalid"),
         (
             "aws_secret_access_key=abc/DEF+123 in env",
-            "aws_secret_access_key=<redacted> in env",
+            "aws_secret_access_key=[redacted] in env",
         ),
         (
-            "header Authorization: Bearer eyJhbGc.x.y failed",
-            "header Authorization: Bearer <redacted> failed",
+            'body {"SecretAccessKey": "wJalrXUtnFEMI/K7MDENG", "Expiration": 1}',
+            'body {"SecretAccessKey": "[redacted]", "Expiration": 1}',
+        ),
+        (
+            "header x-amz-security-token: IQoJb3JpZ2luX2VjE sent",
+            "header x-amz-security-token: [redacted] sent",
+        ),
+        (
+            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIx.abc failed",
+            "Authorization: Bearer [redacted] failed",
         ),
         (
             "https://bob:hunter2@git.example.com/r.git",
-            "https://<credentials>@git.example.com/r.git",
+            "https://[credentials]@git.example.com/r.git",
         ),
-        # Left alone: public URLs, site paths, small numbers.
+        # Left alone: public URLs, other parameters, short "Bearer" words,
+        # system paths, site paths, small numbers.
         (
-            "GET https://github.com/owner/repo/archive.zip failed",
-            "GET https://github.com/owner/repo/archive.zip failed",
+            "GET https://github.com/owner/repo/archive.zip?monkey=1&tokenizer=x failed",
+            "GET https://github.com/owner/repo/archive.zip?monkey=1&tokenizer=x failed",
+        ),
+        ("the Bearer scheme is used", "the Bearer scheme is used"),
+        (
+            "wrote /tmp/x/out.json and /opt/ml/model",
+            "wrote /tmp/x/out.json and /opt/ml/model",
         ),
         (
             "image /assets/images/x-1.png missing",
@@ -67,7 +95,7 @@ from scholar_lens.domain.text import public_error, public_text
         ("about ~5 files, 3/4 parsed", "about ~5 files, 3/4 parsed"),
     ],
 )
-def test_secrets_ids_and_local_paths_are_replaced(message: str, shown: str) -> None:
+def test_secrets_ids_and_user_paths_are_replaced(message: str, shown: str) -> None:
     assert public_text(message) == shown
     assert (
         public_error(RuntimeError(message))
@@ -81,11 +109,47 @@ def test_the_message_is_one_short_line_and_an_empty_one_is_the_type() -> None:
     assert public_error(KeyError()) == "KeyError"
 
 
-def test_every_pr_checklist_item_is_redacted() -> None:
-    body = with_review_checklist(
-        "body",
-        ["Code index failed at /Users/me/papers/x"],
-        blocking=["Denied for arn:aws:iam::123456789012:role/r"],
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "?" + "a" * 10_000,
+        "?" + "key" * 3_400 + "=",
+        "&" * 10_000,
+        "https://" + "a:" * 5_000,
+        "/Users/" + "/" * 10_000,
+        "Bearer " + "a" * 10_000 + "!",
+        "x" * 5_000 + ".s3." + "a-" * 2_500,
+    ],
+)
+def test_adversarial_input_is_redacted_fast(hostile: str) -> None:
+    started = time.perf_counter()
+    public_text(hostile)
+    assert time.perf_counter() - started < 0.5
+
+
+def test_ordinary_notes_reach_the_checklist_unchanged() -> None:
+    """Notes that quote the post or its sources are content: an example ARN,
+    account id or path in them stays."""
+    note = (
+        "Section 'IAM': the claim check objects to 'arn:aws:iam::123456789012:"
+        "role/Example' and `/home/sagemaker-user/opt/ml/model` (unsupported)"
     )
-    assert "/Users/me" not in body and "123456789012" not in body
-    assert "- [ ] Denied for <arn>" in body and "failed at <path>" in body
+    body = with_review_checklist("body", [note], blocking=[note])
+    assert body.count(f"- [ ] {note}") == 2
+
+
+def test_placeholders_are_text_in_rendered_markdown() -> None:
+    """GitHub drops a <tag> it does not know: placeholders must render."""
+    markdown_it = pytest.importorskip("markdown_it")
+    note = public_error(
+        RuntimeError(
+            "denied for arn:aws:iam::123456789012:role/r at /Users/me/a.py "
+            "and s3://bucket/key?X-Amz-Signature=abc"
+        )
+    )
+    tokens = markdown_it.MarkdownIt().parse(with_review_checklist("b", [note]))
+    inline = [c for t in tokens for c in (t.children or [])]
+    assert not [c for c in inline if c.type == "html_inline"]
+    text = "".join(c.content for c in inline if c.type == "text")
+    for placeholder in ("[arn]", "[path]", "s3://[bucket]", "[redacted]"):
+        assert placeholder in text

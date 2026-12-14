@@ -1318,7 +1318,7 @@ def test_an_unavailable_sandbox_is_a_note_not_a_failure() -> None:
     (note,) = [n for n in engine.notes if "were not run" in n]
     # Why, without the local path, and that a rerun reuses it.
     assert "throttlingException" in note and "/Users/me" not in note
-    assert note.endswith("(a rerun reuses this; --fresh runs them)")
+    assert note.endswith("(a rerun reuses this; --fresh regenerates the whole post)")
 
 
 class _RepetitionEditsCode(_TypoFix):

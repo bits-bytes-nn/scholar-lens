@@ -17,7 +17,6 @@ from scholar_lens.domain.post_names import (
     post_slug,
     title_slug,
 )
-from scholar_lens.domain.text import public_text
 from scholar_lens.domain.validation import ArtifactKind
 
 # Blog image convention: one flat folder, referenced by absolute path.
@@ -119,16 +118,17 @@ def with_review_checklist(
     body: str, warnings: Sequence[str], *, blocking: Sequence[str] = ()
 ) -> str:
     """Append the blocking problems, then the post-validation warnings, to a
-    PR body as unchecked items, each through :func:`public_text` (a note
-    built from an error message may hold a local path, a key or an ARN)."""
+    PR body as unchecked items, as they are: a note built from an error
+    message is redacted where it is built (:func:`public_text`); the
+    others quote the post and its sources."""
     parts = [body]
     if blocking:
-        items = "\n".join(f"- [ ] {public_text(b)}" for b in blocking)
+        items = "\n".join(f"- [ ] {b}" for b in blocking)
         parts.append(
             "### Blocking\nDo not merge before each of these is resolved:\n" + items
         )
     if warnings:
-        items = "\n".join(f"- [ ] {public_text(w)}" for w in warnings)
+        items = "\n".join(f"- [ ] {w}" for w in warnings)
         parts.append(f"### Review checklist\n{items}")
     return "\n\n".join(parts)
 

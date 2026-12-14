@@ -269,7 +269,7 @@ def _with_title(markdown: str, title: str) -> str:
 
 # The review is saved with this note: a rerun loads it instead of running
 # the examples again.
-_RERUN_NOTE = "(a rerun reuses this; --fresh runs them)"
+_RERUN_NOTE = "(a rerun reuses this; --fresh regenerates the whole post)"
 
 
 class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](EvidenceWriter):
