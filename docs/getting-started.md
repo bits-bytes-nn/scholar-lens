@@ -37,7 +37,7 @@ cp scholar_lens/configs/config-template.yaml scholar_lens/configs/config.yaml
 cp .env.template .env
 ```
 
-In `config.yaml` set at least `resources.profile_name` (your AWS profile), the two regions and, if you have it, `s3_bucket_name`; leave `resources.github.enabled: false` for now. Set `output_language` (default `Korean`; e.g. `English`). In `.env` set `UPSTAGE_API_KEY` if you will read PDFs (below). Then:
+In `config.yaml` set at least `resources.profile_name` (your AWS profile), the two regions and, if you have it, `s3_bucket_name`; leave `resources.github.enabled: false` for now. Set `output_language` (default `Korean`; e.g. `English`) to your blog's site language: a run stops before any model call when it is not the first of the spec's `languages` (`ko` for the reference spec, so a first English run needs your own spec, step 4), because the validator judges every post as written in the site language. In `.env` set `UPSTAGE_API_KEY` if you will read PDFs (below). Then:
 
 ```bash
 poetry run python -m scholar_lens summarize 2106.09685 --no-pr
@@ -47,7 +47,7 @@ The command prints one JSON result; `markdown_path` is the generated post, and `
 
 PDF parsing: an arXiv paper with an HTML version is read from that HTML. Any other paper (a PDF URL, an arXiv paper without HTML, `--parse-pdf`) is parsed by [Upstage Document Parse](https://www.upstage.ai/), a paid third-party service that receives the PDF; it needs `UPSTAGE_API_KEY`, and PyMuPDF only covers a failed Upstage call.
 
-Without GitHub, posts follow the reference spec `assets/post_conventions.yml` (the reference blog's categories, topics, covers and tags). Edit it to your blog's rules, or set up your blog as below.
+Without GitHub, posts follow the reference spec `assets/post_conventions.yml` (the reference blog's categories, topics, covers and tags; the test suite checks against it, so leave it as is). For your own blog's rules, copy it into your blog as in step 4 and enable GitHub.
 
 ## 4. Prepare your blog
 
@@ -61,11 +61,12 @@ The contract between Scholar-Lens and a Jekyll blog is small:
   - `types`: the `categories[0]` values. It must list the four labels in `resources.github` (`review_category`, `summary_category`, `tech_guide_category`, `survey_category`; defaults `Paper Reviews`, `Paper Summaries`, `Tech Guides`, `Paper Surveys`) or rename those in `config.yaml`. `paper: true` marks the paper types; `title_suffix` is what your `<title>` appends per language, if anything.
   - `topics`: the `categories[1]` values with their cover images, which must exist in the blog (a post with no cover gets `/assets/images/default.jpg`).
   - `tags.controlled`: the topic tags a post may reuse; `tags.aliases` retired spellings.
-  - `languages`: the `lang` values, your site's language first (a post without `lang` is in it); a translation of `<id>.md` is `<id>-<lang>.md`.
+  - `languages` (required, at least one): the `lang` values, your site's language first (a post without `lang` is in it, and `output_language` must be this language); a translation of `<id>.md` is `<id>-<lang>.md`.
   - `math.defined_macros`: the MathJax macros your blog defines beyond the standard set.
   - `forbidden_keys`, `seo_title_max_length`, `seo_title_min_length`.
+  - `prose` is read by the reference blog's own lint only: Scholar-Lens's validator does not read it, and its Korean prose checks are built in and match Korean text only.
 
-With GitHub enabled, a run reads this file from the blog's `base_branch`. A blog without it is a setup error (the run stops and says so); a blog that cannot be reached falls back to the reference spec with a warning. Your blog's own CI can lint posts against the same file, as the reference blog does (`script/lint-posts.rb`).
+With GitHub enabled, a run reads this file from the blog's `base_branch` and never falls back to the reference spec: a blog without the file is a setup error, and a blog that cannot be read (network, rate limit) stops the run too; both say so before any model call. Runs with GitHub disabled use the reference spec. Your blog's own CI can lint posts against the same file, as the reference blog does (`script/lint-posts.rb`).
 
 Then set `resources.github` in `config.yaml`: `enabled: true`, `repo_name` (`owner/name`), `base_branch`, `branch_prefix` and `author_email` (the commit identity of generated posts; without it a rerun cannot find the post its branch published).
 

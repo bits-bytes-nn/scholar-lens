@@ -417,11 +417,11 @@ OpenAlex는 arXiv 시대 ML 논문의 인용 수를 크게 적게 세고(실측:
 | `tags.lowercase_words` | 태그 안에서 소문자로 쓰는 기능어 |
 | `tags.aliases` | 퇴역 태그 → 대체 태그 |
 | `math.defined_macros` | 블로그 `head.html`이 MathJax에 정의한 매크로. 이 목록의 매크로는 미정의 매크로 경고(`domain/markdown/lint.py::undefined_macros`)에서 빠짐 |
-| `languages` | front matter `lang`에 쓸 수 있는 언어(기본 `ko`, `en`). 첫 값이 사이트 언어로, `lang`이 없는 글은 이 언어입니다. 번역 글 파일은 `<id>-<lang>.md`(첫 값 밖의 언어)입니다 |
+| `languages` | front matter `lang`에 쓸 수 있는 언어(필수, 하나 이상. 기준 명세는 `ko`, `en`). 첫 값이 사이트 언어로, `lang`이 없는 글은 이 언어입니다. 번역 글 파일은 `<id>-<lang>.md`(첫 값 밖의 언어)입니다 |
 
 블로그 파일에 아직 없는 생성기 쪽 한도는 코드 기본값을 씁니다. 세부 태그 검증 상한은 10개(`TagSpec.max_specific`)이고 생성 목표는 5개(`GENERATED_SPECIFIC_TAGS`)입니다. 통제 태그는 생성 시 최대 3개(`max_controlled`)이며, `seo_title` 기준 길이(`seo_title_max_length`, 70자)는 페이지 `<title>`, 곧 제목에 종류별 `title_suffix`를 붙인 길이에 적용합니다(`PostConventions.page_title`, `title_room`). YAML 1.1 파서가 `on`을 불리언으로 읽는 문제는 `TagSpec._unbool`이 되돌립니다.
 
-실행 중에는 GitHub 연동이 켜져 있으면 블로그 `base_branch`의 파일을 읽습니다(`adapters/github/conventions.py::load_conventions`). 블로그에 그 파일이 없으면(404) 기준 명세를 복사해 고치라는 `MissingBlogConventionsError`로 멈춥니다. 기준 명세는 다른 블로그의 규칙이기 때문입니다. 블로그에 닿지 못하면 기준 명세가 블로그와 다를 수 있다고 경고하고 기준 명세를 씁니다. GitHub 연동이 꺼져 있으면 기준 명세를 씁니다. 발행 직전에 한 번 더 읽어 바뀌었으면 새 규칙을 따릅니다(7절). 기준 명세와 기준 블로그의 불일치 검사는 관리자용 선택 검사입니다(12절).
+실행 중에는 GitHub 연동이 켜져 있으면 블로그 `base_branch`의 파일을 읽습니다(`adapters/github/conventions.py::load_conventions`). 블로그에 그 파일이 없으면(404) 기준 명세를 복사해 고치라는 `MissingBlogConventionsError`로 멈춥니다. 기준 명세는 다른 블로그의 규칙이기 때문입니다. 블로그에 닿지 못해도 기준 명세로 대체하지 않고 `BlogConventionsUnavailableError`로 멈춥니다(PR도 어차피 실패합니다). 기준 명세는 GitHub 연동이 꺼진 실행만 씁니다. 실행은 모델 호출 전에 `output_language`가 `languages`의 첫 값(사이트 언어)과 같은지도 확인합니다(`PostConventions.language_problem`, `application/run.py::check_post_type`). 다르면 검증이 모든 글을 사이트 언어로 판정하기 때문입니다. 발행 직전에 한 번 더 읽어 바뀌었으면 새 규칙을 따릅니다(7절). 기준 명세와 기준 블로그의 불일치 검사는 관리자용 선택 검사입니다(12절).
 
 ### 6.2 결정적 후처리
 
@@ -451,7 +451,7 @@ OpenAlex는 arXiv 시대 ML 논문의 인용 수를 크게 적게 세고(실측:
 | `paper-doi` | error | 논문 글의 `paper_doi`가 있는데(빈 값 포함) 맨 DOI(`10.<등록자>/<접미사>`, 공백·`?`·`#` 없음)가 아님, arXiv DOI(`10.48550/…`)가 버전 `vN`으로 끝남, 가이드·서베이에 있음(블로그 lint와 같은 규칙) |
 | `subtitle` | error | 논문 글에서 비었거나 제목과 같음 |
 | `seo-title` | error | 제목에 `title_suffix`를 붙인 `<title>`이 70자 초과인데 `seo_title`이 없음, 또는 `seo_title`에 붙인 것이 70자 초과, 또는 `seo_title`이 `seo_title_min_length`(12자) 미만 |
-| `translation` | error | `lang`이 spec의 `languages`(`ko`/`en`)가 아님, 번역본에 `translation_id`가 없음, `translation_id`가 있는데 `lang`이 없음, 파일명(날짜 뒤)이 `<translation_id>`(한국어)·`<translation_id>-en`(영어)이 아님, `-en` 글에 `translation_id`가 없음, 블로그의 다른 글이 이 글을 `translation_id`로 가리키는데 이 글에 `translation_id`가 없음, 같은 `translation_id`의 같은 `lang` 글이 이미 있음 |
+| `translation` | error | `lang`이 spec의 `languages`(`ko`/`en`)가 아님, 번역본에 `translation_id`가 없음, `translation_id`가 있는데 `lang`이 없음, 파일명(날짜 뒤)이 `<translation_id>`(사이트 언어, `languages`의 첫 값)·`<translation_id>-<lang>`(그 밖의 언어, 기준 명세에서는 `-en`)이 아님, `-<lang>` 글에 `translation_id`가 없음, 블로그의 다른 글이 이 글을 `translation_id`로 가리키는데 이 글에 `translation_id`가 없음, 같은 `translation_id`의 같은 `lang` 글이 이미 있음 |
 | `tags` | error | 비어 있음, 퇴역 태그(대소문자 그대로 비교), 형식 위반(`[A-Za-z0-9][A-Za-z0-9.+-]*`가 아님, 첫 단어와 마지막 단어 사이의 기능어가 소문자가 아님; 블로그 lint와 같은 규칙), 세부 태그 상한 초과 |
 | `tags` | warning | 통제 태그 3개 초과(논문에 없는 태그 구절은 `application/use_cases/paper.py::_tag_notes`가 PR 메모로 남김) |
 | `headings` | error | 본문 H1, 헤딩 레벨 건너뜀, 논문 글이 `## TL;DR`로 시작하지 않음, TL;DR이 비어 있음, 리뷰 TL;DR에 `###` 질문이 없음 |

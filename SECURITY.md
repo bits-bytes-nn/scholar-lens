@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report a vulnerability privately through GitHub's security advisories: on this repository, open **Security** > **Advisories** > **Report a vulnerability**. Do not open a public issue for it.
+Report a vulnerability privately. If GitHub's private vulnerability reporting is enabled on this repository, use it (**Security** > **Advisories** > **Report a vulnerability**). Otherwise open an issue that asks for a private contact and contains no details of the vulnerability; the details follow once a private channel is agreed.
 
 Include what is affected (a command, a module, the deployed stack), how to reproduce it, and the impact you expect. You will get an answer as soon as the maintainer can look at it; a fix is released on `main` and noted in [CHANGELOG.md](./CHANGELOG.md).
 
