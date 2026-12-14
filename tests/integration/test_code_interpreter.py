@@ -209,3 +209,23 @@ def test_a_refused_session_start_ends_the_run() -> None:
 
     with pytest.raises(ClientError):
         asyncio.run(_runner(_Refusing([])).run("p", requirements=[], timeout_s=30))
+
+
+def test_an_access_denied_event_stops_the_guide_review_not_a_note() -> None:
+    """End to end through the engine: the whole-post review's sandbox run
+    raises the refusal instead of noting the examples as not run."""
+    from tests.unit.test_guide_engine import (
+        _ledger,
+        _outline,
+        _run_engine,
+        _typo_post,
+        _TypoFix,
+    )
+
+    client = _Client([{"accessDeniedException": {"message": "not allowed"}}])
+    engine = _run_engine(_TypoFix(), _runner(client))
+    ledger = _ledger()
+    written = _typo_post(engine, ledger)
+    with pytest.raises(ClientError):
+        asyncio.run(engine.review_post(_outline(), ledger, written))
+    assert not [n for n in engine.notes if "were not run" in n]

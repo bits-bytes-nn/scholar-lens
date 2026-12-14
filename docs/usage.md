@@ -43,7 +43,7 @@ A run reads several optional objects that are often absent (the translation guid
 | `costs` | `s3:ListBucket` and `s3:GetObject` on the prefix; with `--billed`, `ce:GetCostAndUsage` |
 | local runs | Bedrock invoke on the configured models and inference profiles, `bedrock:CountTokens` (fitting long inputs to the context window; denied, a character estimate is used), and `bedrock:ListInferenceProfiles` (a denied listing stops the run); when `s3_bucket_name` is set, `s3:GetObject` and `s3:PutObject` on the prefix and `s3:ListBucket` on the bucket |
 | `publish` | with `s3_bucket_name` set (and always for an `s3://…` post), `s3:GetObject` and `s3:PutObject` on the prefix and `s3:ListBucket` on the bucket |
-| local guides | `bedrock-agentcore:InvokeWebSearch` in `tech_guide.web_search_region` (denied: the guide searches with Tavily or Brave, or not at all, and says so); with `run_examples`, `bedrock-agentcore:StartCodeInterpreterSession`, `InvokeCodeInterpreter` and `StopCodeInterpreterSession` (denied: the run stops) |
+| local guides | `bedrock-agentcore:InvokeWebSearch` in `tech_guide.web_search_region` (denied: the guide searches with Tavily or Brave, or not at all, and says so); with `run_examples`, `bedrock-agentcore:StartCodeInterpreterSession`, `InvokeCodeInterpreter` and `StopCodeInterpreterSession` (denied: the run stops when the sandbox is first used, in the whole-post review after every section is written and checkpointed; once access is granted, a rerun loads the sections and pays from the review on) |
 
 ## Resume and publish
 
