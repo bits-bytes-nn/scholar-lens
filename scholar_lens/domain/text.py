@@ -122,3 +122,23 @@ def clip(text: str, limit: int = 300) -> str:
         return head[: cut + 1].rstrip() + " …"
     space = head.rfind(" ")
     return (head[:space] if space >= limit // 2 else head).rstrip() + "…"
+
+
+# What an error message may carry that a public PR must not show: an AWS ARN
+# (with its account id), a bare 12-digit account id, an absolute local path
+# (``/Users/...``, ``~/...``, ``C:\\...``).
+_ARN = re.compile(r"\barn:aws[\w-]*:[^\s'\"()<>,]+")
+_ACCOUNT_ID = re.compile(r"(?<!\d)\d{12}(?!\d)")
+_LOCAL_PATH = re.compile(r"(?<![\w.:/])(?:~/|[A-Za-z]:\\|/(?=[\w.-]+/))[^\s'\"()<>,;]*")
+
+
+def public_error(error: BaseException, limit: int = 160) -> str:
+    """``error`` for a public note (a PR checklist): its type and a short,
+    one-line message with ARNs, account ids and absolute local paths
+    replaced by placeholders."""
+    message = " ".join(str(error).split())
+    message = _ARN.sub("<arn>", message)
+    message = _ACCOUNT_ID.sub("<account>", message)
+    message = _LOCAL_PATH.sub("<path>", message)
+    name = type(error).__name__
+    return f"{name}: {clip(message, limit)}" if message else name

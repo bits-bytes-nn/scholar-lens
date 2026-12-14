@@ -37,7 +37,7 @@ from scholar_lens.domain.paper.models import (
     Paper,
     backfill_metadata,
 )
-from scholar_lens.domain.text import is_placeholder
+from scholar_lens.domain.text import is_placeholder, public_error
 
 logger = logging.getLogger(__name__)
 
@@ -289,8 +289,8 @@ async def _process_code(
             raise
         logger.warning("Code analysis failed; continuing without it: %s", e)
         notes.append(
-            f"The repositories' code could not be analysed ({type(e).__name__}: "
-            f"{str(e)[:160]}); the post was written without it."
+            f"The repositories' code could not be analysed ({public_error(e)}); "
+            "the post was written without it."
         )
         return None, None
     if code_index is not None:
@@ -301,8 +301,8 @@ async def _process_code(
                 raise
             logger.warning("Code index failed; reviewing without code search: %s", e)
             notes.append(
-                f"The code index could not be built ({type(e).__name__}: "
-                f"{str(e)[:160]}); the review was written without code search."
+                f"The code index could not be built ({public_error(e)}); the "
+                "review was written without code search."
             )
             code_index = None
     return summary, code_index
