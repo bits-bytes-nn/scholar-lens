@@ -388,7 +388,8 @@ class BedrockLanguageModelFactory(
         label: str = "input",
     ) -> str:
         """Truncate ``text`` so it fits ``model_id``'s context window, measured
-        exactly with Bedrock CountTokens (no chars-per-token estimation).
+        with Bedrock CountTokens (a chars-per-token estimate only when the
+        counter fails or does not support the model).
 
         Returns ``text`` unchanged when it already fits; otherwise binary-searches
         the longest prefix whose exact token count is within budget. A genuine
@@ -419,6 +420,7 @@ class BedrockLanguageModelFactory(
         try:
             if self._within_budget(model_id, text, budget):
                 return text
+            hi = len(text) - 1  # the whole text was counted too long
             while lo <= hi:
                 mid = (lo + hi) // 2
                 if mid > 0 and self._within_budget(model_id, text[:mid], budget):

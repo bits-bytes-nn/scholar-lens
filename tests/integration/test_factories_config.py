@@ -296,6 +296,27 @@ class TestFitText:
         # ... and beyond it cut to the estimate, not sent overflowing.
         assert factory.fit_text(model, "x" * 1_200_000) == "x" * limit
 
+    def test_a_counter_error_after_the_full_count_never_returns_the_full_text(
+        self,
+    ) -> None:
+        """Dense text whose whole length was counted too long, then the
+        counter fails: the estimate (longer than the text here) must not
+        send the text whole."""
+        factory = self._factory_with_counter()
+        calls: list[int] = []
+
+        def dense(*, modelId: str, input: dict) -> dict:  # noqa: N803
+            text = input["converse"]["messages"][0]["content"][0]["text"]
+            calls.append(len(text))
+            if len(calls) > 1:
+                raise RuntimeError("transient throttling")
+            return {"inputTokens": len(text) * 10}
+
+        factory._client.count_tokens = MagicMock(side_effect=dense)
+        model = LanguageModelId.CLAUDE_V4_5_HAIKU
+        text = "x" * 300_000  # within the 3.5 chars-per-token estimate
+        assert len(factory.fit_text(model, text)) < len(text)
+
     def test_a_counter_error_mid_search_keeps_within_what_was_counted(
         self,
     ) -> None:
@@ -316,9 +337,9 @@ class TestFitText:
         model = LanguageModelId.CLAUDE_V4_5_HAIKU
         text = "x" * 1_200_000
         fitted = factory.fit_text(model, text)
-        # The second count (the half, 600,000 chars) was too long.
-        assert calls[:2] == [1_200_000, 600_000]
-        assert len(fitted) < 600_000
+        # The second count (about half, 599,999 chars) was too long.
+        assert calls[:2] == [1_200_000, 599_999]
+        assert len(fitted) < 599_999
 
     def test_count_tokens_uses_base_model_id(self) -> None:
         # Regression: CountTokens rejects cross-region profile ids (apac./global.)
