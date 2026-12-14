@@ -75,6 +75,7 @@ from scholar_lens.domain.sources import (
     normalize_url,
 )
 from scholar_lens.domain.tags import controlled_tag_notes
+from scholar_lens.domain.text import public_error
 
 logger = logging.getLogger(__name__)
 
@@ -421,7 +422,8 @@ class ReadOnce:
 
 def _release_note(name: str, release: str, error: Exception, check: str) -> str:
     return (
-        f"The package index has no usable {name} {release} ({error}): the "
+        f"The package index has no usable {name} {release} "
+        f"({public_error(error)}): the "
         f"{check} is skipped rather than run against another release."
     )
 

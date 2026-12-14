@@ -124,21 +124,68 @@ def clip(text: str, limit: int = 300) -> str:
     return (head[:space] if space >= limit // 2 else head).rstrip() + "…"
 
 
-# What an error message may carry that a public PR must not show: an AWS ARN
-# (with its account id), a bare 12-digit account id, an absolute local path
-# (``/Users/...``, ``~/...``, ``C:\\...``).
-_ARN = re.compile(r"\barn:aws[\w-]*:[^\s'\"()<>,]+")
-_ACCOUNT_ID = re.compile(r"(?<!\d)\d{12}(?!\d)")
-_LOCAL_PATH = re.compile(r"(?<![\w.:/])(?:~/|[A-Za-z]:\\|/(?=[\w.-]+/))[^\s'\"()<>,;]*")
+# What an error message may carry that a public PR must not show, in the
+# order they are replaced: credentials in a URL, secret query parameters,
+# keys and tokens, local and bucket locations, ARNs and account ids.
+_TRAILING = ".,;:)]}'\""
+_SECRET_PARAM = r"[^=&\s#]*(?:token|signature|secret|key|credential|password)[^=&\s#]*"
+_PATH_TAIL = r"[^\s'\"<>|]*"
+_LOCAL_ROOTS = (
+    "Users|home|root|tmp|private|var|opt|mnt|Volumes|srv|app|workspace|usr|etc"
+)
+_REDACTIONS: tuple[tuple[re.Pattern[str], str], ...] = (
+    # scheme://user:password@host
+    (
+        re.compile(r"\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@", re.I),
+        r"\1<credentials>@",
+    ),
+    (re.compile(rf"([?&]{_SECRET_PARAM}=)[^&\s#'\"]+", re.I), r"\1<redacted>"),
+    (re.compile(r"\b(aws_secret_access_key\s*[=:]\s*)\S+", re.I), r"\1<redacted>"),
+    (re.compile(r"\b(Bearer\s+)[\w.~+/=-]+", re.I), r"\1<redacted>"),
+    (re.compile(r"\b(?:gh[pousr]_\w{20,}|github_pat_\w{20,})"), "<token>"),
+    (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), "<access-key>"),
+    (re.compile(rf"\bfile://{_PATH_TAIL}", re.I), "<path>"),
+    (re.compile(r"\bs3://[^/\s'\"<>]+", re.I), "s3://<bucket>"),
+    (re.compile(r"\barn:aws[\w-]*:[^\s'\"()<>,]+"), "<arn>"),
+    (re.compile(r"(?<!\d)\d{12}(?!\d)"), "<account>"),
+    # C:\x, C:/x, \\server\share
+    (re.compile(rf"(?<![\w/\\])[A-Za-z]:[\\/]{_PATH_TAIL}"), "<path>"),
+    (re.compile(rf"(?<![\w\\])\\\\[\w.$-]+\\{_PATH_TAIL}"), "<path>"),
+    (re.compile(rf"(?<![\w.:/~])/(?:{_LOCAL_ROOTS})/{_PATH_TAIL}"), "<path>"),
+    (re.compile(rf"(?<![\w/])~/{_PATH_TAIL}"), "<path>"),
+)
+_PLACEHOLDERS = ("<path>", "<arn>", "<token>", "<access-key>")
+
+
+def _redact(pattern: re.Pattern[str], repl: str, text: str) -> str:
+    def one(m: re.Match[str]) -> str:
+        found = m.group(0)
+        if repl in _PLACEHOLDERS:
+            # Punctuation after a path or id is the sentence's ("in /x/y:").
+            kept = len(found) - len(found.rstrip(_TRAILING))
+            return repl + (found[len(found) - kept :] if kept else "")
+        return m.expand(repl)
+
+    return pattern.sub(one, text)
+
+
+def public_text(text: str, limit: int | None = None) -> str:
+    """``text`` (one line) as a public PR note may show it: credentials in
+    URLs, secret query parameters, GitHub tokens, AWS access keys and
+    secrets, bearer tokens, ``file://`` URLs, S3 bucket names, ARNs,
+    account ids and absolute local paths (POSIX under the usual roots,
+    ``~/``, Windows drive and UNC paths) replaced by placeholders; cut to
+    ``limit`` characters when given. A site path (``/assets/x.png``) and
+    an ``https`` URL stay."""
+    text = " ".join(text.split())
+    for pattern, repl in _REDACTIONS:
+        text = _redact(pattern, repl, text)
+    return clip(text, limit) if limit else text
 
 
 def public_error(error: BaseException, limit: int = 160) -> str:
     """``error`` for a public note (a PR checklist): its type and a short,
-    one-line message with ARNs, account ids and absolute local paths
-    replaced by placeholders."""
-    message = " ".join(str(error).split())
-    message = _ARN.sub("<arn>", message)
-    message = _ACCOUNT_ID.sub("<account>", message)
-    message = _LOCAL_PATH.sub("<path>", message)
+    one-line :func:`public_text` of its message."""
+    message = public_text(str(error), limit)
     name = type(error).__name__
-    return f"{name}: {clip(message, limit)}" if message else name
+    return f"{name}: {message}" if message else name

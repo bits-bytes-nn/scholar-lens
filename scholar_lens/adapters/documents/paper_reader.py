@@ -37,7 +37,7 @@ from scholar_lens.domain.paper.models import (
     Paper,
     backfill_metadata,
 )
-from scholar_lens.domain.text import is_placeholder, public_error
+from scholar_lens.domain.text import is_placeholder, public_error, public_text
 
 logger = logging.getLogger(__name__)
 
@@ -227,7 +227,8 @@ async def _parse_paper_content(
     )
     figures, content = await _parse_pdf(source, context.papers_dir, parser_kwargs)
     content.notes.append(
-        f"Read from the PDF: the arXiv HTML rendering could not be used ({reason})."
+        "Read from the PDF: the arXiv HTML rendering could not be used "
+        f"({public_text(reason, 160)})."
     )
     return figures, content, True
 

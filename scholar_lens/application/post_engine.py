@@ -141,6 +141,7 @@ from scholar_lens.domain.prompts.rules import (
     for_language,
     repetition_system,
 )
+from scholar_lens.domain.text import public_error, public_text
 from scholar_lens.domain.usage_context import usage_stage
 from scholar_lens.domain.verifiers import Problem, VerifierSet, as_problems
 
@@ -264,6 +265,11 @@ def _with_title(markdown: str, title: str) -> str:
     return re.sub(
         r"^## .*$", lambda _m: f"## {title}", markdown.lstrip(), count=1, flags=re.M
     )
+
+
+# The review is saved with this note: a rerun loads it instead of running
+# the examples again.
+_RERUN_NOTE = "(a rerun reuses this; --fresh runs them)"
 
 
 class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](EvidenceWriter):
@@ -1329,15 +1335,20 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
             )
         except SandboxUnavailable as e:
             logger.warning("The code sandbox is unavailable: %s", e)
-            self._note_once(f"The code examples were not run: {e}")
+            self._note_once(
+                f"The code examples were not run: {public_error(e)} {_RERUN_NOTE}"
+            )
             return None
         if result.failure:
             logger.warning("The code sandbox did not run the code: %s", result.failure)
-            self._note_once(f"The code examples were not run: {result.failure}")
+            self._note_once(
+                "The code examples were not run: "
+                f"{public_text(result.failure, 300)} {_RERUN_NOTE}"
+            )
             return None
         if result.warning:
             logger.warning("Code sandbox: %s", result.warning)
-            self._note_once(f"Code sandbox: {result.warning}")
+            self._note_once(f"Code sandbox: {public_text(result.warning, 300)}")
         ran = judge_run(
             blocks,
             read_outcomes(result.stdout, mark),

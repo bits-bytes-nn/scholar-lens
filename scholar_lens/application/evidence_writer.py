@@ -67,7 +67,7 @@ from scholar_lens.domain.markdown.lint import drop_empty_headings
 from scholar_lens.domain.markdown.math import unglue_fences
 from scholar_lens.domain.post_spec import Limits
 from scholar_lens.domain.prompts.rules import FIX_ANSWER, for_language
-from scholar_lens.domain.text import clip
+from scholar_lens.domain.text import clip, public_error
 from scholar_lens.domain.usage_context import usage_stage
 from scholar_lens.domain.verifiers import Problem, VerifierSet, messages
 
@@ -1550,7 +1550,8 @@ class EvidenceWriter:
             except ValueError as e:
                 logger.warning("Fix answer unusable (%s); the draft stands.", e)
                 self.notes.append(
-                    f"Section '{heading}': a fix could not be made ({e}); "
+                    f"Section '{heading}': a fix could not be made "
+                    f"({public_error(e)}); "
                     "the draft stands."
                 )
                 return Revision(draft)
@@ -1810,10 +1811,13 @@ class EvidenceWriter:
                 return None
             if blocking:
                 self._block(
-                    f"{what[0].upper()}{what[1:]} could not run ({e}): {unchecked}."
+                    f"{what[0].upper()}{what[1:]} could not run "
+                    f"({public_error(e)}): {unchecked}."
                 )
             else:
-                self.notes.append(f"Check by hand: {what} could not run ({e}).")
+                self.notes.append(
+                    f"Check by hand: {what} could not run ({public_error(e)})."
+                )
             return None
 
     async def review(self, draft: str, context: str) -> list[str]:
