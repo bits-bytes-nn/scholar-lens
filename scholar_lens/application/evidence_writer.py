@@ -596,6 +596,11 @@ class EvidenceWriter:
         self.max_fix_rounds = max_fix_rounds
         self.limits = limits or Limits()
         self.notes: list[str] = []
+        # Why the work being done must not be kept for a rerun ("" to keep
+        # it): a check that could not run, or a code sandbox that did not.
+        # The engine resets it per checkpointed stage and does not save a
+        # stage that set it, so a plain rerun tries that stage again.
+        self._unsaved = ""
         # Problems the post may not be published with as is (a check that
         # did not run, a claim check that objects to most of a section).
         self._blocking: list[str] = []
@@ -1806,6 +1811,9 @@ class EvidenceWriter:
             return await self.model.structured(**call)
         except ValueError as e:
             logger.warning("%s did not run: %s", what, e)
+            # Whatever the check would have found is unknown: the stage is
+            # not saved (one whose check ran and objected is).
+            self._unsaved = f"{what} could not run"
             if quiet:
                 return None
             if blocking:
