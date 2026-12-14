@@ -26,6 +26,7 @@ class BatchJobError(AWSHandlerError):
 # boto3's managed upload re-raises service errors as S3UploadFailedError, which
 # is not a ClientError; connection problems surface as BotoCoreError.
 _UPLOAD_ERRORS = (ClientError, S3UploadFailedError, BotoCoreError)
+_DENIED = frozenset({"AccessDenied", "AccessDeniedException", "403"})
 
 
 class S3Handler:
@@ -64,8 +65,19 @@ class S3Handler:
             body = self._s3_client.get_object(Bucket=self.bucket_name, Key=s3_key)
             data: bytes = body["Body"].read()
         except ClientError as e:
-            if e.response["Error"]["Code"] in ("NoSuchKey", "404"):
+            code = e.response.get("Error", {}).get("Code")
+            if code in ("NoSuchKey", "404"):
                 return None
+            if code in _DENIED:
+                # Without s3:ListBucket S3 answers a missing key with 403, not
+                # 404, so an optional object that is simply absent looks like
+                # this too. Not treated as missing: a real denial must surface.
+                raise S3OperationError(
+                    f"Access denied reading 's3://{self.bucket_name}/{s3_key}'. "
+                    "S3 also answers 403 for a missing object when the caller "
+                    "lacks s3:ListBucket on the bucket: grant s3:GetObject on "
+                    "the prefix and s3:ListBucket on the bucket."
+                ) from e
             raise S3OperationError(f"Failed to read '{s3_key}'") from e
         except BotoCoreError as e:  # connection / read timeout (transient)
             raise S3OperationError(f"Failed to read '{s3_key}'") from e

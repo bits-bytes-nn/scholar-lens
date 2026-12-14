@@ -203,3 +203,19 @@ def test_s3_network_errors_become_s3_operation_errors() -> None:
         handler.get_text("k")
     with pytest.raises(S3OperationError):
         handler.put_text("k", "v")
+
+
+@pytest.mark.parametrize("code", ["AccessDenied", "403"])
+def test_a_denied_read_names_list_bucket_and_is_not_treated_as_missing(
+    code: str,
+) -> None:
+    from botocore.exceptions import ClientError
+
+    client = mock.MagicMock()
+    handler = S3Handler(boto3.Session(region_name="us-east-1"), "b", client=client)
+    client.get_object.side_effect = ClientError(
+        {"Error": {"Code": code, "Message": "Forbidden"}}, "GetObject"
+    )
+    with pytest.raises(S3OperationError, match="s3:ListBucket") as info:
+        handler.get_text("sl/assets/guideline.json")
+    assert "s3://b/sl/assets/guideline.json" in str(info.value)
