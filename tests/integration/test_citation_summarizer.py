@@ -439,3 +439,30 @@ async def test_a_failed_reference_is_noted_and_a_run_error_stops_the_run(
     )
     with pytest.raises(TokenBudgetExceeded):
         await summarizer.summarize(["Other Paper"], "ctx")
+
+
+async def test_a_failing_arxiv_title_search_keeps_the_abstract_or_fails_the_reference(
+    summarizer: CitationSummarizer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """arXiv failing is not "no match": with an abstract in hand the summary
+    is written from it; without one the reference is counted as failed (a PR
+    note), not as a reference with no abstract."""
+    from scholar_lens.adapters.scholarly.arxiv import ArxivPaperError
+
+    def down(*_: Any) -> None:
+        raise ArxivPaperError("arXiv title search for 'x' failed: HTTP 503")
+
+    monkeypatch.setattr(summarizer.arxiv_handler, "search_by_title", down)
+    md = ReferenceMetadata(
+        title="A Journal Paper", authors=["A B"], abstract="Its abstract.", url=None
+    )
+    summarizer.prefer_full_text = True
+    summarizer.metadata_resolver = _FakeResolver(md)  # type: ignore[assignment]
+    summarizer.citation_summarizer = _FakeChain("From the abstract.")  # type: ignore[assignment]
+    out = await summarizer.summarize([md.title], "section text")
+    assert len(out) == 1 and "From the abstract." in out[0]
+
+    summarizer.metadata_resolver = _FakeResolver(None)  # type: ignore[assignment]
+    assert await summarizer.summarize(["An Unknown Paper"], "section text") == []
+    assert summarizer.failed == ["An Unknown Paper"]
+    assert "An Unknown Paper" not in summarizer.unsourced_references()

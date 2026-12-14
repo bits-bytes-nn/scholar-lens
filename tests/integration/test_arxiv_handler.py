@@ -157,6 +157,22 @@ class TestSearchByTitleSimilarity:
         handler = self._handler([_FakePaper("Qwen2.5 Technical Report", "2412.15115")])
         assert handler.search_by_title("Qwen2 Technical Report") is None
 
+    def test_every_query_failing_raises_instead_of_no_match(self) -> None:
+        from scholar_lens.adapters.scholarly.arxiv import ArxivPaperError
+
+        handler = _handler_with(MagicMock())
+        handler.client.results = MagicMock(side_effect=RuntimeError("HTTP 503"))
+        with pytest.raises(ArxivPaperError, match="title search .* failed: HTTP 503"):
+            handler.search_by_title("Few-Shot Learners in Vision")
+        assert handler.client.results.call_count == 2  # both queries tried
+
+    def test_one_failed_query_of_two_is_still_no_match(self) -> None:
+        handler = _handler_with(MagicMock())
+        handler.client.results = MagicMock(
+            side_effect=[RuntimeError("HTTP 503"), iter([])]
+        )
+        assert handler.search_by_title("Few-Shot Learners in Vision") is None
+
     def test_hyphen_retry_accepts_the_spaced_title(self) -> None:
         handler = _handler_with(MagicMock())
         handler.client.results = MagicMock(
