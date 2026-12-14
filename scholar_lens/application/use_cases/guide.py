@@ -120,6 +120,8 @@ async def run_guide(
             "tech_guide.web_search, or set TAVILY_API_KEY or BRAVE_API_KEY (in "
             "Batch, the SSM parameters tavily-api-key or brave-api-key)."
         )
+    # The ceiling covers the research chains before the engine too.
+    tracker.limit_cost(tools.writing.max_cost_usd)
     generator = tools.research(
         researcher, tracker, title_max_length=spec.seo_title_max_length
     )

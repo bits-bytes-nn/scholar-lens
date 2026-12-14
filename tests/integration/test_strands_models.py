@@ -195,26 +195,19 @@ def test_an_evidence_run_stops_at_its_cost_ceiling() -> None:
     ids=["below", "at", "above"],
 )
 def test_the_cost_ceiling_stops_a_run_only_once_passed(
-    cost: float, stops: bool
+    monkeypatch: pytest.MonkeyPatch, cost: float, stops: bool
 ) -> None:
     """The ceiling is spend allowed: a run at it goes on, the call that takes
-    it past the ceiling stops it (``budgeted``: "once its estimated cost
-    passes")."""
+    it past the ceiling stops it (the tracker: "the one that takes the
+    estimated cost past it raises")."""
+    from scholar_lens.adapters.bedrock import usage
     from scholar_lens.adapters.bedrock.role_models import budgeted
     from scholar_lens.domain.usage import TokenBudgetExceeded, UsageEvent
 
-    class Tracker:
-        """Charges each call its input tokens in cents."""
-
-        def __init__(self) -> None:
-            self.cost_usd, self.call_count = 0.0, 0
-
-        def record(self, event: UsageEvent) -> None:
-            self.call_count += 1
-            self.cost_usd = round(self.cost_usd + event.input_tokens / 100, 2)
-
-    tracker = Tracker()
-    record = budgeted(tracker, 10.0)  # type: ignore[arg-type]
+    # Each call costs its input tokens in cents.
+    monkeypatch.setattr(usage, "event_cost_usd", lambda e: e.input_tokens / 100)
+    tracker = usage.TokenUsageTracker()
+    record = budgeted(tracker, 10.0)
     event = UsageEvent(stage="write", model_id="m", input_tokens=500, output_tokens=0)
     record(event)  # $5.00
     last = event.model_copy(update={"input_tokens": round((cost - 5) * 100)})
@@ -223,7 +216,36 @@ def test_the_cost_ceiling_stops_a_run_only_once_passed(
             record(last)
     else:
         record(last)
-    assert tracker.cost_usd == cost and tracker.call_count == 2
+    assert round(tracker.cost_usd, 2) == cost and tracker.call_count == 2
+
+
+def test_a_langchain_chain_stops_at_the_trackers_ceiling() -> None:
+    """A chain outside the evidence engine (guide research, paper reading,
+    survey finalization) reports through the tracker's callback: the call
+    that crosses the ceiling raises out of the chain, and LangChain does
+    not swallow it."""
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+    from scholar_lens.adapters.bedrock.usage import TokenUsageTracker
+    from scholar_lens.domain.usage import TokenBudgetExceeded, UsageEvent
+
+    class Priced(TokenUsageTracker):
+        def on_llm_end(self, response, **kwargs):  # type: ignore[no-untyped-def]
+            self.record(
+                UsageEvent(
+                    stage="research",
+                    model_id="global.anthropic.claude-opus-5-5",
+                    input_tokens=1_000_000,
+                )
+            )
+
+    tracker = Priced()
+    model = FakeListChatModel(responses=["a", "b"], callbacks=[tracker])
+    model.invoke("hi")  # no ceiling yet
+    tracker.limit_cost(1.0)
+    with pytest.raises(TokenBudgetExceeded):
+        model.invoke("hi")
+    assert tracker.call_count == 2
 
 
 def test_a_content_filtered_structured_call_moves_to_the_fallback_model(

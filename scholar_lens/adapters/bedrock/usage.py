@@ -57,6 +57,14 @@ class TokenUsageTracker(BaseCallbackHandler):
         default=None, repr=False
     )
     _started: dict[Any, float] = field(default_factory=dict, repr=False)
+    # The run's cost ceiling (:meth:`limit_cost`), checked after every
+    # recorded call: the evidence engines' and the LangChain chains' around
+    # them (guide research, paper reading, survey finalization) alike.
+    max_cost_usd: float | None = None
+    # LangChain swallows a callback's exception unless the handler sets
+    # this: the ceiling must stop the chain that crossed it. The tracker
+    # raises nothing else (accounting never fails a call).
+    raise_error = True
 
     @property
     def total_tokens(self) -> int:
@@ -113,6 +121,9 @@ class TokenUsageTracker(BaseCallbackHandler):
         counted like a callback's."""
         self._count(event, None)
 
+    def limit_cost(self, max_cost_usd: float | None) -> None:
+        self.max_cost_usd = max_cost_usd
+
     def _count(self, event: UsageEvent, run_id: Any) -> None:  # noqa: ANN401
         """Count and price a call the model answered (and billed); the
         budget counts every token the model read, cached or not."""
@@ -124,6 +135,11 @@ class TokenUsageTracker(BaseCallbackHandler):
         cost = event_cost_usd(event)
         self.cost_usd += cost
         self._record(event.model_copy(update={"cost_usd": round(cost, 6)}), run_id)
+        # After the record: the call that crossed the ceiling is counted.
+        if self.max_cost_usd and self.cost_usd > self.max_cost_usd:
+            raise TokenBudgetExceeded(
+                cost_ceiling_message(self.cost_usd, self.call_count, self.max_cost_usd)
+            )
 
     def run_usage(self) -> RunUsage:
         return RunUsage.of(self.events, PRICE_VERSION)
