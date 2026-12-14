@@ -280,8 +280,8 @@ class BlogSource(Protocol):
     """The blog's post conventions and published posts."""
 
     def conventions(self, *, fallback: bool = True) -> PostConventions:
-        """The blog's current conventions; with ``fallback`` the bundled copy
-        when the blog cannot be read, else the error propagates."""
+        """The blog's current conventions; with ``fallback`` the reference
+        spec when the blog cannot be read, else the error propagates."""
         ...
 
     def posts(self) -> list[BlogPost]:

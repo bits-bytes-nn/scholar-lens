@@ -41,6 +41,11 @@ def fetch_blog_conventions(
     return response.text
 
 
+class MissingBlogConventionsError(ValueError):
+    """The configured blog has no ``_data/post_conventions.yml``: there is no
+    spec to write and check its posts against."""
+
+
 def load_conventions(
     *,
     repo_name: str | None,
@@ -49,12 +54,14 @@ def load_conventions(
     use_blog: bool,
     fallback: bool = True,
 ) -> PostConventions:
-    """The blog's rules when reachable, else the bundled copy.
+    """The blog's rules (its ``_data/post_conventions.yml``) when GitHub is
+    used, else the reference spec (``assets/post_conventions.yml``).
 
-    The copy is kept identical to the blog file by CI, so falling back to it
-    is safe; a run still logs which source it used and any drift it sees.
-    With ``fallback`` False an unreachable blog raises
-    (``requests.RequestException``) instead.
+    A blog without the file raises :class:`MissingBlogConventionsError`: the
+    reference spec describes another blog, so a run must not silently write
+    to it. An unreachable blog falls back to the reference spec with a
+    warning, or raises (``requests.RequestException``) with ``fallback``
+    False.
     """
     local = load_local_conventions()
     if not (use_blog and repo_name):
@@ -65,17 +72,24 @@ def load_conventions(
         if not fallback:
             raise
         logger.warning(
-            "Could not read the blog's post conventions (%s); using the bundled copy.",
+            "Could not read the blog's post conventions (%s); using the "
+            "reference spec assets/post_conventions.yml, which may not match "
+            "your blog.",
             e,
         )
         return local
     if text is None:
-        logger.warning("Blog has no %s yet; using the bundled copy.", CANONICAL_PATH)
-        return local
+        raise MissingBlogConventionsError(
+            f"{repo_name}@{branch} has no {CANONICAL_PATH} (or the GitHub token "
+            f"cannot read the repository). Copy assets/post_conventions.yml to "
+            f"{CANONICAL_PATH} in your blog and edit it to your blog's "
+            "categories, covers and tags (docs/getting-started.md)."
+        )
     blog = PostConventions.from_yaml(text)
     if blog != local:
-        logger.warning(
-            "Bundled post conventions differ from %s@%s; following the blog.",
+        logger.info(
+            "Following %s@%s's post conventions (they differ from the "
+            "reference spec).",
             repo_name,
             branch,
         )

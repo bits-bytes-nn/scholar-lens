@@ -121,7 +121,7 @@ class AwsRunContext(RunContext):
 
 def load_run_conventions(config: Config, *, fallback: bool = True) -> PostConventions:
     """The blog's base-branch conventions when GitHub is configured, else the
-    bundled copy (``fallback`` False: an unreachable blog raises)."""
+    reference spec (``fallback`` False: an unreachable blog raises)."""
     github = config.resources.github
     return load_conventions(
         repo_name=github.repo_name,

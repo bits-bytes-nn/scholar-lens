@@ -14,7 +14,10 @@ from scholar_lens.adapters.conventions_file import (
     load_local_conventions,
 )
 from scholar_lens.adapters.github import conventions as post_conventions
-from scholar_lens.adapters.github.conventions import load_conventions
+from scholar_lens.adapters.github.conventions import (
+    MissingBlogConventionsError,
+    load_conventions,
+)
 from scholar_lens.domain import conventions as domain_conventions
 
 
@@ -111,28 +114,47 @@ class TestLoadConventions:
 
         monkeypatch.setattr(post_conventions, "fetch_blog_conventions", fetch)
 
-    def test_blog_unused_returns_the_bundled_copy(self, local: Any) -> None:
+    def test_blog_unused_returns_the_reference_spec(self, local: Any) -> None:
         assert (
             load_conventions(repo_name="o/r", branch="main", token=None, use_blog=False)
             == local
         )
 
-    @pytest.mark.parametrize(
-        "outcome", [requests.ConnectionError("down"), None], ids=["network", "404"]
-    )
-    def test_unreachable_blog_falls_back(
-        self, monkeypatch: pytest.MonkeyPatch, local: Any, outcome: Any
+    def test_unreachable_blog_falls_back_to_the_reference_spec(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        local: Any,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
-        self._fetch(monkeypatch, outcome)
+        self._fetch(monkeypatch, requests.ConnectionError("down"))
         assert (
             load_conventions(repo_name="o/r", branch="main", token=None, use_blog=True)
             == local
         )
+        assert "may not match your blog" in caplog.text
+
+    @pytest.mark.parametrize("fallback", [True, False])
+    def test_a_blog_without_the_file_is_a_setup_error(
+        self, monkeypatch: pytest.MonkeyPatch, fallback: bool
+    ) -> None:
+        # The reference spec describes another blog: a run must not write to
+        # it silently, and the message says how to set the blog up.
+        self._fetch(monkeypatch, None)
+        with pytest.raises(MissingBlogConventionsError) as error:
+            load_conventions(
+                repo_name="o/r",
+                branch="main",
+                token=None,
+                use_blog=True,
+                fallback=fallback,
+            )
+        assert "o/r@main has no _data/post_conventions.yml" in str(error.value)
+        assert "Copy assets/post_conventions.yml" in str(error.value)
 
     def test_without_fallback_an_unreachable_blog_raises(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # The re-read before publishing must not mistake the bundled copy
+        # The re-read before publishing must not mistake the reference spec
         # for a blog change.
         self._fetch(monkeypatch, requests.ConnectionError("down"))
         with pytest.raises(requests.ConnectionError):

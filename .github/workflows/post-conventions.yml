@@ -1,9 +1,10 @@
 name: Post conventions
 
-# The blog owns _data/post_conventions.yml; assets/post_conventions.yml is the
-# copy baked into the job image. Runs on changes here and weekly, so a change
-# on the blog side is caught too. The scheduled run fails when BLOG_REPO is
-# unset instead of passing without checking anything.
+# Opt-in maintainer check: assets/post_conventions.yml is the reference spec,
+# the reference blog's _data/post_conventions.yml. With the repository
+# variable BLOG_REPO set (owner/name of that blog) it fails when the two
+# differ; it runs on changes here and weekly, so a change on the blog side is
+# caught too. Without BLOG_REPO (a fork) it skips with a notice on every event.
 on:
   push:
     branches: [main]
@@ -40,10 +41,4 @@ jobs:
           BLOG_REPO: ${{ vars.BLOG_REPO }}
           BLOG_BRANCH: ${{ vars.BLOG_BRANCH }}
           GITHUB_TOKEN: ${{ secrets.BLOG_READ_TOKEN || github.token }}
-          SCHEDULED: ${{ github.event_name == 'schedule' }}
-        run: |
-          if [ "$SCHEDULED" = "true" ]; then
-            python scripts/check_post_conventions.py --require-repo
-          else
-            python scripts/check_post_conventions.py
-          fi
+        run: python scripts/check_post_conventions.py
