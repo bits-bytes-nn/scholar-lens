@@ -33,7 +33,6 @@ from scholar_lens.domain.evidence import (
     evidence_problems,
 )
 from scholar_lens.domain.evidence_draft import (
-    draft_problems,
     drop_sentences,
     structure_lost,
 )
@@ -45,8 +44,13 @@ from scholar_lens.domain.survey.evidence_post import (
     outline_problems,
 )
 from scholar_lens.domain.survey.plan import SurveyPlan
-from scholar_lens.domain.verifiers import no_checks
-from tests.fakes import claim_check, evidence_check, with_context
+from tests.fakes import (
+    claim_check,
+    draft_problems,
+    evidence_check,
+    no_checks,
+    with_context,
+)
 
 PAPER_TEXT = """## Abstract
 

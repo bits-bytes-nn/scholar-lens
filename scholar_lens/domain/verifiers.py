@@ -146,8 +146,3 @@ class VerifierSet:
             else:
                 out.append(p)
         return out
-
-
-def no_checks() -> VerifierSet:
-    """A verifier set that finds nothing."""
-    return VerifierSet(())

@@ -403,7 +403,7 @@ def test_a_scripted_summary_run() -> None:
 
 
 def test_numbers_may_come_from_the_section_the_evidence_is_quoted_from() -> None:
-    from scholar_lens.domain.evidence_draft import draft_problems
+    from tests.fakes import draft_problems
 
     md = "## 결과\n\nGPT-4 판정에서 DPO는 61%, 다른 설정에서는 58%였습니다 [[E3]].\n"
     kwargs: dict[str, Any] = {
@@ -429,7 +429,7 @@ def test_a_conditional_bar_inside_a_nested_call_becomes_mid() -> None:
 
 
 def test_blank_table_cells_are_problems() -> None:
-    from scholar_lens.domain.evidence_draft import draft_problems
+    from tests.fakes import draft_problems
 
     md = (
         "## 결과\n\n결과는 아래와 같습니다 [[E3]].\n\n| 모델 | 점수 |\n| --- | --- |\n"
@@ -459,7 +459,7 @@ def test_a_language_without_fixed_wording_keeps_the_outlines_titles() -> None:
 
 
 def test_a_cell_holding_only_markers_is_blank_once_they_go() -> None:
-    from scholar_lens.domain.evidence_draft import draft_problems
+    from tests.fakes import draft_problems
 
     md = (
         "## 결과\n\n결과는 아래와 같습니다 [[E3]].\n\n| 모델 | 점수 | 근거 |\n"

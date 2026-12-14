@@ -60,8 +60,8 @@ from scholar_lens.domain.post_spec import evidence_policy
 from scholar_lens.domain.research import PageContent
 from scholar_lens.domain.sources import SourceSet
 from scholar_lens.domain.specs import GUIDE_SPEC
-from scholar_lens.domain.verifiers import VerifierSet, no_checks
-from tests.fakes import claim_check, evidence_check, with_context
+from scholar_lens.domain.verifiers import VerifierSet
+from tests.fakes import claim_check, evidence_check, no_checks, with_context
 
 DOC_TEXT = """## Overview
 
@@ -597,10 +597,10 @@ def test_table_rows_are_claims_and_a_wrong_row_leaves_whole() -> None:
 
 def test_empty_headings_are_problems_and_note_blocks_are_removed() -> None:
     from scholar_lens.domain.evidence_draft import (
-        draft_problems,
         drop_empty_headings,
         strip_revision_notes,
     )
+    from tests.fakes import draft_problems
 
     md = (
         "## 스티어링\n\n## 스티어링 핸들러\n\n핸들러는 도구 호출을 안내합니다 [[E1]].\n\n"

@@ -593,13 +593,15 @@ def test_plain_html_the_blog_allows_stays_markup() -> None:
     ],
 )
 def test_active_html_bypasses_are_published_as_text(html: str) -> None:
-    from scholar_lens.domain.markdown.lint import active_html, publish_body
+    from scholar_lens.domain.markdown.lint import escape_active_html, publish_body
 
     out = publish_body(f"## A\n\n공격 예: {html} 끝.\n", warn=False)
     # Every tag left in the output is inert.
     import re
 
-    assert not any(active_html(t) for t in re.findall(r"</?[A-Za-z][^<>]*>", out))
+    # (A tag the escaping would change is an active one.)
+    tags = re.findall(r"</?[A-Za-z][^<>]*>", out)
+    assert all(escape_active_html(t) == t for t in tags)
 
 
 def test_a_reference_link_with_a_script_target_points_nowhere() -> None:
@@ -729,10 +731,11 @@ def test_a_markdown_tel_link_stays_a_link() -> None:
 def test_tags_kramdown_renders_are_judged_where_they_start(markdown: str) -> None:
     import re
 
-    from scholar_lens.domain.markdown.lint import active_html, publish_body
+    from scholar_lens.domain.markdown.lint import escape_active_html, publish_body
 
     out = publish_body(f"## A\n\n{markdown}\n", warn=False)
-    assert not any(active_html(t) for t in re.findall(r"<[A-Za-z][^<>]*>", out))
+    tags = re.findall(r"<[A-Za-z][^<>]*>", out)
+    assert all(escape_active_html(t) == t for t in tags)
     assert (
         "onerror=" not in out.replace("&lt;", "").split("&gt;")[0] or "&lt;img" in out
     )

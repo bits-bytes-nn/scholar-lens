@@ -26,8 +26,8 @@ from scholar_lens.application.survey_engine import SURVEY_PROMPTS
 from scholar_lens.domain.evidence import Evidence, EvidenceLedger
 from scholar_lens.domain.evidence_draft import prose_sentences, section_problems
 from scholar_lens.domain.post_spec import Limits
-from scholar_lens.domain.verifiers import Problem, VerifierSet, no_checks
-from tests.fakes import claim_check
+from scholar_lens.domain.verifiers import Problem, VerifierSet
+from tests.fakes import claim_check, no_checks
 
 _ITEM = re.compile(r"^(\d+)\. (.*)$", re.M)
 

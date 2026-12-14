@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from typing import Any
 
 from scholar_lens.application.evidence_writer import (
     ClaimCheck,
@@ -14,6 +15,18 @@ from scholar_lens.application.evidence_writer import (
     SentenceVerdict,
 )
 from scholar_lens.application.ports import ModelContext
+from scholar_lens.domain.evidence_draft import section_problems
+from scholar_lens.domain.verifiers import VerifierSet
+
+
+def no_checks() -> VerifierSet:
+    """A verifier set that finds nothing."""
+    return VerifierSet(())
+
+
+def draft_problems(markdown: str, **checks: Any) -> list[str]:
+    """The messages of ``section_problems`` (same arguments)."""
+    return [p.text for p in section_problems(markdown, **checks)]
 
 
 def with_context(context: ModelContext, prompt: str) -> str:
