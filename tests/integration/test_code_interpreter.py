@@ -187,6 +187,18 @@ def test_refused_credentials_end_the_run_instead_of_skipping_the_examples(
     assert client.calls[-1][0] == "stop"
 
 
+def test_an_access_denied_stream_event_ends_the_run() -> None:
+    """Refused access mid-stream is a refusal like any other: the run stops
+    (``stops_the_run``) instead of noting the examples as not run."""
+    from scholar_lens.adapters.retry import stops_the_run
+
+    client = _Client([{"accessDeniedException": {"message": "not allowed"}}])
+    with pytest.raises(ClientError) as raised:
+        asyncio.run(_runner(client).run("p", requirements=[], timeout_s=30))
+    assert stops_the_run(raised.value)
+    assert client.calls[-1][0] == "stop"
+
+
 def test_a_refused_session_start_ends_the_run() -> None:
     class _Refusing(_Client):
         def start_code_interpreter_session(self, **kw: Any) -> dict[str, Any]:

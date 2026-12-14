@@ -1236,7 +1236,9 @@ class _LocalRunner:
         import sys
 
         if self.down:
-            raise SandboxUnavailable("accessDeniedException: no")
+            raise SandboxUnavailable(
+                "throttlingException: rate exceeded for /Users/me/work/x.py"
+            )
         self.programs.append(program)
         out = subprocess.run(
             [sys.executable, "-I", "-c", program],
@@ -1313,7 +1315,10 @@ def test_an_unavailable_sandbox_is_a_note_not_a_failure() -> None:
     written = _typo_post(engine, ledger)
     out = asyncio.run(engine.review_post(_outline(), ledger, written))
     assert out == written
-    assert [n for n in engine.notes if "were not run" in n and "accessDenied" in n]
+    (note,) = [n for n in engine.notes if "were not run" in n]
+    # Why, without the local path, and that a rerun reuses it.
+    assert "throttlingException" in note and "/Users/me" not in note
+    assert note.endswith("(a rerun reuses this; --fresh runs them)")
 
 
 class _RepetitionEditsCode(_TypoFix):

@@ -119,7 +119,10 @@ def read_stream(response: dict[str, Any]) -> tuple[str, str, bool]:
     """(stdout, stderr, is_error) of an InvokeCodeInterpreter response.
 
     Raises:
-        SandboxUnavailable: The stream carried an exception event.
+        ClientError: The stream carried an access-denied event: refused
+            access ends the run (``retry.stops_the_run``), as a refused
+            session start does; ``run_examples`` asked for the sandbox.
+        SandboxUnavailable: The stream carried another exception event.
     """
     stdout: list[str] = []
     stderr: list[str] = []
@@ -127,7 +130,18 @@ def read_stream(response: dict[str, Any]) -> tuple[str, str, bool]:
     for event in response["stream"]:
         if "result" not in event:
             name, detail = next(iter(event.items()))
-            raise SandboxUnavailable(f"{name}: {detail.get('message', detail)}")
+            message = detail.get("message", detail)
+            if name.lower().startswith("accessdenied"):
+                raise ClientError(
+                    {
+                        "Error": {
+                            "Code": "AccessDeniedException",
+                            "Message": str(message),
+                        }
+                    },
+                    "InvokeCodeInterpreter",
+                )
+            raise SandboxUnavailable(f"{name}: {message}")
         result = event["result"]
         content = result.get("structuredContent") or {}
         stdout.append(content.get("stdout") or "")
