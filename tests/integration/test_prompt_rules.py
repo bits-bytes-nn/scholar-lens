@@ -352,6 +352,55 @@ def test_the_evidence_engines_write_in_the_configured_language(name: str) -> Non
         assert _korean_parts(getattr(english, field.name)) == [], field.name
 
 
+_HANGUL = re.compile(r"[가-힣ㄱ-ㆎ]")
+# A quoted span: straight or curly double quotes or backticks, across lines.
+_QUOTED = re.compile(r'"[^"]*"|“[^”]*”|`[^`]*`')
+
+
+def _every_prompt_text() -> dict[str, str]:
+    """Every prompt text a run can send: the BasePrompt templates and the
+    module-level prompt strings of the prompt packages."""
+    import importlib
+    import pkgutil
+
+    from scholar_lens.domain import prompts as domain_prompts
+
+    texts = {
+        c.__name__: c.system_prompt_template + "\n" + c.human_prompt_template
+        for c in _every_prompt_class()
+    }
+    module = importlib.import_module
+    for module_info in pkgutil.iter_modules(
+        domain_prompts.__path__, f"{domain_prompts.__name__}."
+    ):
+        for name, value in vars(module(module_info.name)).items():
+            if isinstance(value, str) and name.isupper():
+                texts[f"{module_info.name}.{name}"] = value
+    return texts
+
+
+@pytest.mark.parametrize("name", sorted(_every_prompt_text()))
+def test_an_english_prompt_has_hangul_only_in_quoted_examples(name: str) -> None:
+    """In a prompt for an English post, Hangul appears only inside a quoted
+    span (an example of the blog's wording, as for any language) or on a
+    Markdown heading line (the fixed headings a non-Korean post translates,
+    as the prompt says), and no quoted example is a Korean grammar pattern
+    ("~다", "~하려고"): a rule about Korean endings is Korean-only."""
+    english = for_language(_every_prompt_text()[name], "English")
+    grammar = [
+        q
+        for q in _QUOTED.findall(english)
+        if q[1:].lstrip().startswith("~") and _HANGUL.search(q)
+    ]
+    assert grammar == []
+    stray = [
+        line.strip()
+        for line in _QUOTED.sub("", english).splitlines()
+        if _HANGUL.search(line) and not line.strip().startswith("#")
+    ]
+    assert stray == []
+
+
 def test_the_table_size_cap_has_one_source() -> None:
     assert PAPER_TABLE_RULES.startswith(TABLE_SIZE_RULE)
     assert _render(PaperSectionPrompt).count("8 rows and 7 columns") == 1

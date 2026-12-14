@@ -133,12 +133,16 @@ NO_RETELLING_RULE: str = """
   front: start with the problem; each result goes where it is explained.
 """
 
-HEADING_STRUCTURE_RULES: str = """
+HEADING_STRUCTURE_RULES: str = (
+    """
 - Never write an H1 (`#`) heading; the post title comes from the front matter.
   Top-level sections use `##`, then `###` and `####`; never skip a level.
 - Headings are noun phrases, never numbered or sentences (not
-  "## 3. Method", not ending in "~다"/"~요").
+  "## 3. Method\""""
+    + korean_only(', not ending in "~다"/"~요"')
+    + """).
 """
+)
 
 
 CITATION_KEY_RULES: str = """
@@ -169,7 +173,8 @@ IMAGE_PATH_RULES: str = """
 """
 
 
-VISUAL_RULES: str = """
+VISUAL_RULES: str = (
+    """
 - Place a figure where its content is discussed; the sentence beside it
   says what to notice in it, worded for the paragraph (never open two figure
   introductions the same way; never describe a panel it lacks). Show each
@@ -179,7 +184,9 @@ VISUAL_RULES: str = """
   never by the source's numbers ("Figure 3", "Table 2", "Eq. (4)", "Theorem 1",
   "Section 3.2", "그림 3", "3.2절"): those numbers do not exist in this post.
 - Every image has alt text in the post's language that says what the figure
-  shows ("인코더-디코더 구조도"), never an English caption, a file name or
+  shows"""
+    + korean_only(' ("인코더-디코더 구조도"), never an English caption,', ", never")
+    + """ a file name or
   "Figure 3".
 - Prose is the default. Use a short list only for genuinely parallel items
   (algorithm steps, three or more options). Use a callout ("> **핵심:** …" /
@@ -187,6 +194,7 @@ VISUAL_RULES: str = """
   whole post.
 - Never emit Mermaid, Graphviz or PlantUML blocks; they do not render.
 """
+)
 
 
 # Table shape (checked in code, so writers get it and checkers do not).
@@ -308,17 +316,20 @@ NATURALNESS_CHECK: str = korean_only(
 )
 
 
-ILLUSTRATION_MARK: str = """
+ILLUSTRATION_MARK: str = (
+    """
 An illustration of your own (a toy input, hypothetical numbers) says so in
 words and ends its sentence with [[EX]] instead of evidence ids; its numbers
 are not checked against the evidence. Never put a result, default or
 measurement of the subject in an [[EX]] sentence.
-A cause, reason or design motive ("because", "so that", "~하기 때문에",
-"~하려고") is stated only when the cited evidence gives it; otherwise state
+A cause, reason or design motive ("because", "so that\""""
+    + korean_only(', "~하기 때문에",\n"~하려고"')
+    + """) is stated only when the cited evidence gives it; otherwise state
 what was observed and, if the post offers an explanation, mark it as the
 post's reading in the closing section. Never widen a fact beyond its scope
 (one component's design reason is not the whole system's).
 """
+)
 
 
 CLAIM_SCOPE: str = """
