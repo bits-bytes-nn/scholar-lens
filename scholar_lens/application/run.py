@@ -145,10 +145,19 @@ def blocking_notes(blocking: Sequence[str]) -> list[str]:
 
 
 def check_post_type(
-    spec: PostConventions, category: str, setting: str, *, artifact: str
+    spec: PostConventions,
+    category: str,
+    setting: str,
+    *,
+    artifact: str,
+    language: str | None = None,
 ) -> None:
     """Fail before any model call when ``resources.github.<setting>`` cannot
-    label the post (publishing would reject it after the paid work)."""
+    label the post, or the post's ``language`` (``output_language``) is not
+    the blog's site language (publishing would reject the post, or the
+    validator misjudge it, after the paid work)."""
+    if language is not None and (problem := spec.language_problem(language)):
+        raise ValueError(f"output_language: {problem}")
     paper = artifact in PAPER_KINDS
     if problem := spec.type_problem(category, paper=paper, artifact=artifact):
         raise ValueError(
@@ -170,7 +179,7 @@ def refresh_conventions(context: RunContext, request: PublishRequest) -> None:
         # Never loaded: the publisher reads the current ones now.
         return
     try:
-        fresh = context.blog.conventions(fallback=False)
+        fresh = context.blog.conventions()
     except Exception as e:  # noqa: BLE001 - the run's conventions still apply
         logger.warning(
             "Could not re-read the blog's post conventions before publishing "

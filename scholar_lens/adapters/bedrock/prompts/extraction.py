@@ -335,6 +335,9 @@ class FigureAnalysisPrompt(BasePrompt):
 
     @classmethod
     def get_prompt(cls, language: str = KOREAN) -> ChatPromptTemplate:
+        # ``language`` is unused: the analysis describes a figure to the
+        # writers (source material, never post text), and the prompt has no
+        # Korean-only part.
         return ChatPromptTemplate.from_messages(
             [
                 SystemMessagePromptTemplate.from_template(

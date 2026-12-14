@@ -22,6 +22,7 @@ from scholar_lens.domain.prompts.rules import (
     STYLE_RULES,
     TABLE_RULES,
     VISUAL_RULES,
+    korean_only,
 )
 
 SECURITY = """
@@ -216,7 +217,8 @@ caption or the text before it shows. Mark an item wrong when any of them
 misstates the quote; otherwise consistent.
 """ + SECURITY
 
-REVIEW_SYSTEM = """
+REVIEW_SYSTEM = (
+    """
 You review one section of a post about a research paper for a reader who
 knows deep learning but not this paper. Report only problems a reader would
 trip over, each with the exact sentence (verbatim) and what to change:
@@ -226,9 +228,15 @@ trip over, each with the exact sentence (verbatim) and what to change:
   thesis the section does not support, a retelling of the abstract;
 - kindness: a symbol or term left undefined where it appears;
 - style: a sentence whose grammar or calque hides who does what or changes
-  the meaning, or a "다" ending in a "입니다" post.
+  the meaning"""
+    + korean_only(', or a "다" ending in a "입니다" post')
+    + """.
 Do not report matters of taste. Return no issues when there are none.
-""" + PRINCIPLES + SELF_REFERENCE_CHECKS + SECURITY
+"""
+    + PRINCIPLES
+    + SELF_REFERENCE_CHECKS
+    + SECURITY
+)
 
 FIX_SYSTEM = """
 You revise one section of a post about a research paper to fix the listed

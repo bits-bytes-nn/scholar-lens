@@ -141,17 +141,21 @@ _DESCRIPTION_MARKUP = re.compile(r"\$\$|\*\S[^*]*\*|`|\]\(|<[a-zA-Z/]|\{[{%]")
 # characters (post_description.rb META_LIMIT); the hand-written ones on the
 # blog run 120-160.
 DESCRIPTION_LENGTH = range(120, 161)
-# The length of what head.html appends to a Korean paper post's <title> (the
-# conventions' title_suffix, "논문 리뷰" or "논문 요약"): the writing engines'
-# early description check, which runs without the conventions. The post
-# validator measures the spec's own (PostConventions.page_title).
+# What the reference blog's head.html appends to a Korean paper post's
+# <title> (its conventions' title_suffix, "논문 리뷰" or "논문 요약"): the
+# writing engines' early description check uses it when the run passes no
+# suffix of its own blog. The post validator measures the spec's own
+# (PostConventions.page_title).
 _PAPER_TITLE_SUFFIX = " 논문 리뷰"
 
 
-def paper_page_title(title: str, *, korean: bool) -> str:
-    """The longest ``<title>`` head.html gives a paper post: the title plus
-    the Korean suffix on a Korean post (a ``seo_title``, which head.html uses
-    on every post, only shortens it)."""
+def paper_page_title(title: str, *, korean: bool, suffix: str | None = None) -> str:
+    """The longest ``<title>`` the blog gives a paper post: the title plus
+    ``suffix`` (the blog's, ``PostConventions.page_title("", type, None)``),
+    or without one the reference blog's Korean suffix on a Korean post (a
+    ``seo_title``, which head.html uses on every post, only shortens it)."""
+    if suffix is not None:
+        return f"{title}{suffix}"
     return f"{title}{_PAPER_TITLE_SUFFIX}" if korean else title
 
 

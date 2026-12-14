@@ -107,6 +107,9 @@ class PaperSettings:
     # Prose characters (Korean) of the whole post.
     min_total_chars: int = 25_000
     max_total_chars: int = 55_000
+    # What the blog's <title> appends to the post's title (its conventions'
+    # title_suffix; None: the reference blog's, by language).
+    title_suffix: str | None = None
 
     @property
     def korean(self) -> bool:
@@ -476,7 +479,9 @@ class EvidencePaperEngine(PostEngine[PaperOutline, PaperSection, EvidencePaper])
                     description,
                     tldr,
                     page_title=paper_page_title(
-                        title, korean=self.settings.language == "Korean"
+                        title,
+                        korean=self.settings.language == "Korean",
+                        suffix=self.settings.title_suffix,
                     ),
                 )
                 if not problems:

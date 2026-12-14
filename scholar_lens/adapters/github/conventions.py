@@ -46,22 +46,26 @@ class MissingBlogConventionsError(ValueError):
     spec to write and check its posts against."""
 
 
+class BlogConventionsUnavailableError(RuntimeError):
+    """The configured blog's ``_data/post_conventions.yml`` could not be read
+    (network, rate limit, outage): the run cannot know the blog's rules."""
+
+
 def load_conventions(
     *,
     repo_name: str | None,
     branch: str,
     token: str | None,
     use_blog: bool,
-    fallback: bool = True,
 ) -> PostConventions:
     """The blog's rules (its ``_data/post_conventions.yml``) when GitHub is
     used, else the reference spec (``assets/post_conventions.yml``).
 
-    A blog without the file raises :class:`MissingBlogConventionsError`: the
-    reference spec describes another blog, so a run must not silently write
-    to it. An unreachable blog falls back to the reference spec with a
-    warning, or raises (``requests.RequestException``) with ``fallback``
-    False.
+    The reference spec describes another blog, so a run with GitHub enabled
+    never falls back to it: a blog without the file raises
+    :class:`MissingBlogConventionsError`, one that cannot be read
+    :class:`BlogConventionsUnavailableError` (its pull request would fail
+    too).
     """
     local = load_local_conventions()
     if not (use_blog and repo_name):
@@ -69,15 +73,11 @@ def load_conventions(
     try:
         text = fetch_blog_conventions(repo_name, branch, token)
     except requests.RequestException as e:
-        if not fallback:
-            raise
-        logger.warning(
-            "Could not read the blog's post conventions (%s); using the "
-            "reference spec assets/post_conventions.yml, which may not match "
-            "your blog.",
-            e,
-        )
-        return local
+        raise BlogConventionsUnavailableError(
+            f"Could not read {CANONICAL_PATH} of {repo_name}@{branch} ({e}). "
+            "A run with resources.github.enabled needs the blog's own rules: "
+            "retry, or set enabled: false to write with the reference spec."
+        ) from e
     if text is None:
         raise MissingBlogConventionsError(
             f"{repo_name}@{branch} has no {CANONICAL_PATH} (or the GitHub token "

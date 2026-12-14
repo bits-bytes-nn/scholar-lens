@@ -18,6 +18,7 @@ from scholar_lens.adapters.bedrock.prompts.survey import SurveyFinalizationPromp
 from scholar_lens.adapters.bedrock.prompts.tech_guide import TechGuideTaxonomyPrompt
 from scholar_lens.adapters.conventions_file import load_local_conventions
 from scholar_lens.domain.markdown.lint import style_hits, writing_issues
+from scholar_lens.domain.prompts import rules
 from scholar_lens.domain.prompts.rules import (
     DESCRIPTION_CHARS,
     GENERAL_NATURALNESS_CHECK,
@@ -268,42 +269,87 @@ def _render_in(prompt: type[BasePrompt], language: str) -> str:
     return "\n".join(str(m.content) for m in messages)
 
 
-# The Korean-only blocks follow the configured output language: a post in
+def _every_prompt_class() -> list[type[BasePrompt]]:
+    """Every BasePrompt subclass of the prompt packages."""
+    import importlib
+    import pkgutil
+
+    from scholar_lens.adapters.bedrock import prompts as adapter_prompts
+    from scholar_lens.sections_engine import prompts as sections_prompts
+
+    for package in (adapter_prompts, sections_prompts):
+        for module in pkgutil.iter_modules(package.__path__, f"{package.__name__}."):
+            importlib.import_module(module.name)
+    found: list[type[BasePrompt]] = []
+    stack = list(BasePrompt.__subclasses__())
+    while stack:
+        cls = stack.pop()
+        found.append(cls)
+        stack.extend(cls.__subclasses__())
+    return sorted(set(found), key=lambda c: f"{c.__module__}.{c.__qualname__}")
+
+
+def _korean_parts(text: str) -> list[str]:
+    """The registered Korean-only parts ``text`` contains."""
+    return [part for part, _ in rules._KOREAN_ONLY if part in text]
+
+
+# Every prompt whose templates carry a Korean-only part (style blocks,
+# Korean examples), found rather than listed.
+KOREAN_PROMPTS = [
+    c
+    for c in _every_prompt_class()
+    if _korean_parts(c.system_prompt_template + c.human_prompt_template)
+]
+
+
+def test_the_korean_prompts_are_found() -> None:
+    names = {c.__name__ for c in KOREAN_PROMPTS}
+    assert {c.__name__ for c in KOREAN_WRITERS + CHECKERS} <= names
+
+
+# The Korean-only parts follow the configured output language: a post in
 # another language gets the general rules and a general naturalness check.
-@pytest.mark.parametrize("prompt", KOREAN_WRITERS + CHECKERS)
-def test_an_english_post_gets_no_korean_style(prompt: type[BasePrompt]) -> None:
-    text = _render_in(prompt, "English")
-    assert KOREAN_STYLE.strip() not in text
-    assert KOREAN_TERMINOLOGY.strip() not in text
-    assert NATURALNESS_CHECK.strip() not in text
+@pytest.mark.parametrize("prompt", KOREAN_PROMPTS, ids=lambda c: c.__name__)
+def test_korean_parts_reach_korean_posts_only(prompt: type[BasePrompt]) -> None:
+    korean = _render_in(prompt, "Korean")
+    english = _render_in(prompt, "English")
+    assert korean == _render(prompt)  # byte-identical to the default
+    assert _korean_parts(korean)
+    assert _korean_parts(english) == []
 
 
 def test_an_english_checker_carries_the_general_naturalness_check() -> None:
     text = _render_in(PaperSectionCheckPrompt, "English")
     assert text.count(GENERAL_NATURALNESS_CHECK.strip()) == 1
     assert "Plain, natural prose" in text and "다-form" not in text
+    assert NATURALNESS_CHECK.strip() not in text
 
 
-@pytest.mark.parametrize("prompt", KOREAN_WRITERS + CHECKERS)
-def test_a_korean_post_keeps_every_block(prompt: type[BasePrompt]) -> None:
-    assert _render_in(prompt, "Korean") == _render(prompt)
+def test_the_blocks_are_registered_as_korean_only() -> None:
+    for block in (KOREAN_STYLE, KOREAN_TERMINOLOGY, NATURALNESS_CHECK):
+        assert block in [part for part, _ in rules._KOREAN_ONLY]
     assert for_language(STYLE_RULES, "Korean") == STYLE_RULES
     assert TERMINOLOGY_RULES.endswith(KOREAN_TERMINOLOGY)
+    # A replaced example keeps the rule readable.
+    english = for_language(rules.NUMBER_RULES, "English")
+    assert "- A relative gain is not %p" in english
+    assert '"ahead on every benchmark" only with no reported loss' in english
 
 
-def test_the_evidence_engines_write_in_the_configured_language() -> None:
-    from scholar_lens.application.guide_engine import GUIDE_PROMPTS
-    from scholar_lens.application.paper_engine import PAPER_PROMPTS
-    from scholar_lens.application.survey_engine import SURVEY_PROMPTS
+@pytest.mark.parametrize("name", ["GUIDE_PROMPTS", "PAPER_PROMPTS", "SURVEY_PROMPTS"])
+def test_the_evidence_engines_write_in_the_configured_language(name: str) -> None:
+    import dataclasses
 
-    for prompts in (GUIDE_PROMPTS, PAPER_PROMPTS, SURVEY_PROMPTS):
-        assert KOREAN_STYLE in prompts.writer
-        assert prompts.for_language("Korean") == prompts
-        english = prompts.for_language("English")
-        assert KOREAN_STYLE not in english.writer
-        assert KOREAN_TERMINOLOGY not in english.writer
-        assert "Plain, natural prose" in english.writer
-        assert english.reader == prompts.reader
+    from scholar_lens.application import guide_engine, paper_engine, survey_engine
+
+    modules = (guide_engine, paper_engine, survey_engine)
+    prompts = next(getattr(m, name) for m in modules if hasattr(m, name))
+    assert prompts.for_language("Korean") == prompts
+    english = prompts.for_language("English")
+    assert KOREAN_STYLE in prompts.writer and "Plain, natural prose" in english.writer
+    for field in dataclasses.fields(prompts):
+        assert _korean_parts(getattr(english, field.name)) == [], field.name
 
 
 def test_the_table_size_cap_has_one_source() -> None:

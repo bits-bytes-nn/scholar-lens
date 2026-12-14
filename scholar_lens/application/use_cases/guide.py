@@ -106,7 +106,11 @@ async def run_guide(
     github = context.config.resources.github
     # Both fail before any model call.
     check_post_type(
-        spec, github.tech_guide_category, "tech_guide_category", artifact="guide"
+        spec,
+        github.tech_guide_category,
+        "tech_guide_category",
+        artifact="guide",
+        language=context.config.output_language,
     )
     if request.search_queries and not researcher.supports_search:
         raise ValueError(

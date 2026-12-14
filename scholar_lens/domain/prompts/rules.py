@@ -11,6 +11,32 @@ DESCRIPTION_CHARS: str = (
     f"{DESCRIPTION_LENGTH.start}-{DESCRIPTION_LENGTH.stop - 1} characters"
 )
 
+# The output language the prompts are written for: their Korean-only parts
+# (style blocks, Korean examples) are registered with korean_only, and
+# for_language drops or replaces them for a post in another language.
+KOREAN: str = "Korean"
+_KOREAN_ONLY: list[tuple[str, str]] = []
+
+
+def korean_only(text: str, replacement: str = "") -> str:
+    """``text``, registered as Korean-only: a prompt for a post in another
+    language gets ``replacement`` in its place (:func:`for_language`)."""
+    _KOREAN_ONLY.append((text, replacement))
+    return text
+
+
+def for_language(prompt: str, language: str) -> str:
+    """``prompt`` for a post in ``language`` (the configured
+    ``output_language``): as written for Korean; for another language with
+    every :func:`korean_only` part dropped or replaced (the general
+    naturalness check for the Korean one)."""
+    if language == KOREAN:
+        return prompt
+    for text, replacement in _KOREAN_ONLY:
+        prompt = prompt.replace(text, replacement)
+    return prompt
+
+
 READER_PROFILE: str = """
 The reader is a general data scientist or ML engineer: fluent in standard deep
 learning (Transformers, attention, embeddings, Adam, cross-entropy, fine-tuning,
@@ -48,18 +74,25 @@ Spend words where the difficulty is, not evenly.
 # Number slips found in published paper posts (blog PRs #88, #89); writers
 # avoid them, checkers list them as must-fix. The TL;DR and the description
 # are also matched against the paper in code (validation.unsourced_numbers).
-NUMBER_RULES: str = """
+NUMBER_RULES: str = (
+    """
 - Copy numbers verbatim with the model, variant (base or chat, pre-trained or
   fine-tuned, size), cell and setup (not an ablation's) they belong to.
-- 1B = 10억, 1M = 100만, 1T = 1조 (7B = 70억). A relative gain is not %p; an
+- """
+    + korean_only("1B = 10억, 1M = 100만, 1T = 1조 (7B = 70억). ")
+    + """A relative gain is not %p; an
   exponent is not a share; a share of outputs is not a rate; a formula's
   input is not its result.
-- "모든 벤치마크에서 앞섰다" only with no reported loss; expand an acronym only
+- """
+    + korean_only('"모든 벤치마크에서 앞섰다"', '"ahead on every benchmark"')
+    + """ only with no reported loss; expand an acronym only
   as the paper does.
 """
+)
 
 
-SUPPLEMENTARY_CONTEXT_RULES: str = """
+SUPPLEMENTARY_CONTEXT_RULES: str = (
+    """
 Context beyond the paper makes the text useful, but must be honest:
 - Allowed: background from the provided citation summaries or code, and
   textbook-level knowledge (what a standard technique is, why a known problem
@@ -72,14 +105,20 @@ Context beyond the paper makes the text useful, but must be honest:
   general rule, an unexplained difference into a stated cause, or "inspired
   by X" into "uses X".
 - A derived number (a ratio, a reduction, a difference) shows its inputs
-  inline: "1,200ms에서 300ms로, 75% 감소". Compare numbers only on the same
+  inline: """
+    + korean_only(
+        '"1,200ms에서 300ms로, 75% 감소"', '"from 1,200 ms to 300 ms, a 75% cut"'
+    )
+    + """. Compare numbers only on the same
   benchmark, metric and evaluation setting; if the compared models differ in
   size, say so.
 - Code: quote or adapt code only from the provided code examples. Without them,
   write code only when it clarifies something an equation cannot, label it as
   pseudocode reconstructed from the paper, and never cite file paths or symbol
   names you have not seen. Do not invent unstated constants.
-""" + NUMBER_RULES
+"""
+    + NUMBER_RULES
+)
 
 
 # A review's section heading states its point (the evidence engine's rule,
@@ -205,9 +244,11 @@ TERMINOLOGY_RULES: str = """
 - A rendering carries no parenthetical: add the English once, at the term's
   first use in the post ("지연 평가(lazy evaluation)").
 """ + (
-    KOREAN_TERMINOLOGY := """- Never glue a Korean ending to an English word ("cache합니다"): write
+    KOREAN_TERMINOLOGY := korean_only(
+        """- Never glue a Korean ending to an English word ("cache합니다"): write
   "캐시에 저장합니다".
 """
+    )
 )
 
 
@@ -215,7 +256,7 @@ TERMINOLOGY_RULES: str = """
 # blog's hand-edited ones (per 1,000 Hangul syllables against the Insights
 # posts). Writers, editors and grounding follow it; checkers flag breaks of it
 # (NATURALNESS_CHECK); markdown_lint flags the unambiguous ones.
-KOREAN_STYLE: str = """
+KOREAN_STYLE: str = korean_only("""
 - IN KOREAN: write as a Korean engineer writes for colleagues, not as a
   translation, in the "입니다" register; a table cell is a noun phrase or an
   "입니다" sentence, one form per table. Rewrite:
@@ -230,7 +271,7 @@ KOREAN_STYLE: str = """
   - a formula: "직관은 다음과 같습니다.", a closing "결국 …라는 것입니다" or
     "…하는 셈입니다", "할 수 있습니다" for what simply happens;
   - 다 before a colon ("셋입니다:") → a period ("셋입니다."), then the list.
-"""
+""")
 
 
 STYLE_RULES: str = """
@@ -244,15 +285,6 @@ STYLE_RULES: str = """
 """ + KOREAN_STYLE + TERMINOLOGY_RULES
 
 
-# How a checker or evaluator reads naturalness (with STYLE_RULES in its prompt).
-NATURALNESS_CHECK: str = """
-- Naturalness (Korean): quote each sentence that reads as translated or
-  machine-written, with its natural rewrite. Only two kinds are blocking
-  wording issues (listed where the output format says): (a) a sentence whose grammar or agent changes or obscures
-  its meaning; (b) a plain 다-form prose sentence outside quotations and code
-  (table cells included). Everything else is feedback.
-"""
-
 # The naturalness check of a post in another language: KOREAN_STYLE's
 # register rule (b) has no counterpart there.
 GENERAL_NATURALNESS_CHECK: str = """
@@ -263,28 +295,17 @@ GENERAL_NATURALNESS_CHECK: str = """
   feedback.
 """
 
-# The output language whose style blocks the prompts are written with.
-KOREAN: str = "Korean"
-
-# Each Korean-only block and what replaces it in a prompt for a post in
-# another output language.
-_KOREAN_ONLY: tuple[tuple[str, str], ...] = (
-    (KOREAN_STYLE, ""),
-    (KOREAN_TERMINOLOGY, ""),
-    (NATURALNESS_CHECK, GENERAL_NATURALNESS_CHECK),
+# How a checker or evaluator reads naturalness (with STYLE_RULES in its prompt).
+NATURALNESS_CHECK: str = korean_only(
+    """
+- Naturalness (Korean): quote each sentence that reads as translated or
+  machine-written, with its natural rewrite. Only two kinds are blocking
+  wording issues (listed where the output format says): (a) a sentence whose grammar or agent changes or obscures
+  its meaning; (b) a plain 다-form prose sentence outside quotations and code
+  (table cells included). Everything else is feedback.
+""",
+    GENERAL_NATURALNESS_CHECK,
 )
-
-
-def for_language(prompt: str, language: str) -> str:
-    """``prompt`` for a post in ``language`` (the configured
-    ``output_language``): as written for Korean; for another language
-    without the Korean-only style and terminology blocks, and with the
-    general naturalness check."""
-    if language == KOREAN:
-        return prompt
-    for block, replacement in _KOREAN_ONLY:
-        prompt = prompt.replace(block, replacement)
-    return prompt
 
 
 ILLUSTRATION_MARK: str = """

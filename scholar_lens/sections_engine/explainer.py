@@ -298,9 +298,12 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
         max_total_tokens: int | None = None,
         max_cost_usd: float | None = None,
         llm_factory: BedrockLanguageModelFactory | None = None,
+        title_suffix: str | None = None,
     ) -> None:
         self.paper = paper
         self.language = language
+        # The blog's <title> suffix of a review (None: the reference blog's).
+        self.title_suffix = title_suffix
         self.callbacks = callbacks or []
         self._init_token_budget(self.callbacks, max_total_tokens, max_cost_usd)
         self.citation_summarizer = citation_summarizer
@@ -1071,7 +1074,9 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 final["description"] = ""
         final = await self._checked_claims(payload, final)
         page_title = paper_page_title(
-            self.paper.title, korean=self.language == "Korean"
+            self.paper.title,
+            korean=self.language == "Korean",
+            suffix=self.title_suffix,
         )
         description = " ".join(final["description"].split())
         if description and len(description) <= len(page_title):
@@ -1230,7 +1235,9 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
         (the blog derives one). It must pass the description rules and be
         longer than the page title, which the blog requires."""
         page_title = paper_page_title(
-            self.paper.title, korean=self.language == "Korean"
+            self.paper.title,
+            korean=self.language == "Korean",
+            suffix=self.title_suffix,
         )
         for description in (answer["description"], final["description"]):
             if (

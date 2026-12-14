@@ -193,6 +193,51 @@ class TestRunJob:
         assert result.warnings == ["w"]
         assert finished == [result]
 
+    def test_a_blog_without_its_spec_fails_with_the_setup_message(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from scholar_lens.adapters.github import conventions as blog_conventions
+        from scholar_lens.configs import Config
+        from scholar_lens.domain.jobs import JobRequest
+
+        config = Config()
+        config.resources.github.enabled = True
+        config.resources.github.repo_name = "o/blog"
+        monkeypatch.setattr(blog_conventions, "fetch_blog_conventions", lambda *a: None)
+
+        async def pipeline(context, request, tracker):  # type: ignore[no-untyped-def]
+            # What every use case does first.
+            bootstrap.ConfiguredBlog(config).conventions()
+            raise AssertionError("not reached")
+
+        self._patch(monkeypatch, pipeline)
+        result = runtime.run_job(JobRequest(kind="review", source="2106.09685"))
+        assert result.status == "failed"
+        assert result.error is not None
+        assert result.error.startswith("MissingBlogConventionsError: o/blog@main")
+        assert "Copy assets/post_conventions.yml" in result.error
+
+    def test_a_language_the_blog_is_not_in_fails_before_writing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from scholar_lens.adapters.conventions_file import load_local_conventions
+        from scholar_lens.domain.jobs import JobRequest
+
+        async def pipeline(context, request, tracker):  # type: ignore[no-untyped-def]
+            app_run.check_post_type(
+                load_local_conventions(),  # site language ko
+                "Paper Reviews",
+                "review_category",
+                artifact="review",
+                language="English",
+            )
+            raise AssertionError("not reached")
+
+        self._patch(monkeypatch, pipeline)
+        result = runtime.run_job(JobRequest(kind="review", source="2106.09685"))
+        assert result.status == "failed"
+        assert "output_language: 'English' (en)" in (result.error or "")
+
     def test_the_result_carries_the_image_revision(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path
     ) -> None:  # type: ignore[no-untyped-def]
@@ -811,8 +856,7 @@ class TestConventionsChangedDuringTheRun:
 
         started = load_local_conventions()
 
-        def load(config: object, *, fallback: bool = True) -> object:
-            assert fallback is False
+        def load(config: object) -> object:
             if isinstance(fresh, Exception):
                 raise fresh
             return fresh if fresh is not None else started

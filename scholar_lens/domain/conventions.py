@@ -25,6 +25,28 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from scholar_lens.domain.markdown.front_matter import split_front_matter_text
 
 CANONICAL_PATH = "_data/post_conventions.yml"
+# The ISO 639-1 code of an ``output_language`` name, for the check that posts
+# are written in the blog's site language (a name not listed is not checked).
+LANGUAGE_CODES: dict[str, str] = {
+    "Arabic": "ar",
+    "Chinese": "zh",
+    "Dutch": "nl",
+    "English": "en",
+    "French": "fr",
+    "German": "de",
+    "Hindi": "hi",
+    "Indonesian": "id",
+    "Italian": "it",
+    "Japanese": "ja",
+    "Korean": "ko",
+    "Polish": "pl",
+    "Portuguese": "pt",
+    "Russian": "ru",
+    "Spanish": "es",
+    "Thai": "th",
+    "Turkish": "tr",
+    "Vietnamese": "vi",
+}
 DEFAULT_COVER = "/assets/images/default.jpg"
 # Specific (non-controlled) tags a generated post carries: short and reusable.
 GENERATED_SPECIFIC_TAGS = 5
@@ -82,13 +104,29 @@ class PostConventions(BaseModel):
     seo_title_max_length: int = 70
     # A ``seo_title`` shorter than this names the paper and nothing else.
     seo_title_min_length: int = 12
-    # A translation is one post in each of these ``lang`` values.
-    languages: list[str] = Field(default_factory=lambda: ["ko", "en"])
+    # The ``lang`` values, the site's language first (a post without
+    # ``lang`` is in it); a translation is one post in each.
+    languages: list[str] = Field(min_length=1)
 
     @property
     def site_language(self) -> str:
         """The ``lang`` of a post that sets none: the first of ``languages``."""
-        return self.languages[0] if self.languages else ""
+        return self.languages[0]
+
+    def language_problem(self, output_language: str) -> str:
+        """Why posts in ``output_language`` (the configured name, "Korean")
+        do not fit the blog ("" when they do, or when the name has no known
+        code): its site language is another, so the validator would judge
+        every post as written in that one."""
+        code = LANGUAGE_CODES.get(output_language, output_language.lower())
+        if code not in LANGUAGE_CODES.values() or code == self.site_language:
+            return ""
+        return (
+            f"'{output_language}' ({code}) is not the blog's site language "
+            f"'{self.site_language}', the first of its post conventions' "
+            "languages. Set output_language to the site's language, or list "
+            f"'{code}' first in the blog's _data/post_conventions.yml."
+        )
 
     @property
     def translation_suffixes(self) -> tuple[str, ...]:

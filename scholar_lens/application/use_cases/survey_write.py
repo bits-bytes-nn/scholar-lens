@@ -318,7 +318,13 @@ async def run_survey_write(
 ) -> PipelineOutcome:
     github = context.config.resources.github
     spec = context.require_conventions()
-    check_post_type(spec, github.survey_category, "survey_category", artifact="survey")
+    check_post_type(
+        spec,
+        github.survey_category,
+        "survey_category",
+        artifact="survey",
+        language=context.config.output_language,
+    )
     text = await asyncio.to_thread(read_plan_text, request.plan or "", context.files)
     index = tools.index()
     plan, plan_notes = await asyncio.to_thread(load_plan, text, index)

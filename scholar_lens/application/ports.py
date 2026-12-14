@@ -279,9 +279,9 @@ class Files(Protocol):
 class BlogSource(Protocol):
     """The blog's post conventions and published posts."""
 
-    def conventions(self, *, fallback: bool = True) -> PostConventions:
-        """The blog's current conventions; with ``fallback`` the reference
-        spec when the blog cannot be read, else the error propagates."""
+    def conventions(self) -> PostConventions:
+        """The blog's current conventions (the reference spec when no blog
+        is configured); raises when the blog cannot be read."""
         ...
 
     def posts(self) -> list[BlogPost]:

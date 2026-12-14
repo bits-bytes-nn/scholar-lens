@@ -550,7 +550,8 @@ class Publisher:
                 branch_id
             )
         )
-        # A translation ("…-en.md") on the branch is not the post this run writes.
+        # A translation (``<id>-<lang>.md`` for each of the spec's languages
+        # after the site's) on the branch is not the post this run writes.
         translations = self.conventions.translation_suffixes
         return next(
             (

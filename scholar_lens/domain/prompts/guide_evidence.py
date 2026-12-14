@@ -22,6 +22,7 @@ from scholar_lens.domain.prompts.rules import (
     STYLE_RULES,
     TABLE_RULES,
     VISUAL_RULES,
+    korean_only,
 )
 
 SECURITY = """
@@ -69,7 +70,9 @@ How a good guide on this blog is written:
   against the alternative), before installation and configuration detail.
   It ends with when to choose it, the alternatives and how it fails.
 - Headings state a claim as a noun phrase ("요청마다 다시 짜이는 배치"), never
-  a topic label ("배치 처리") or a sentence ending in "~다" or "~입니다". Each
+  a topic label ("배치 처리") or a sentence"""
+    + korean_only(' ending in "~다" or "~입니다"')
+    + """. Each
   section opens with its point in one sentence.
 - One running example (one application or workload) is threaded through the
   guide where it fits; code builds on it instead of starting over.
@@ -122,7 +125,9 @@ How a good guide on this blog is written:
   show edited by hand is "a file like this", never what the command prints;
   never write output you did not see in the evidence.
 - Vary how a figure, table or code block is introduced; never the same
-  formula twice ("다음과 같습니다"), and avoid noun frames such as "~다는 점".
+  formula twice"""
+    + korean_only(' ("다음과 같습니다"), and avoid noun frames such as "~다는 점"')
+    + """.
 """
 )
 
@@ -311,7 +316,8 @@ the variant, how many outputs, which hardware): a claim that names another
 setting than the figure shows is wrong.
 """ + SECURITY
 
-REVIEW_SYSTEM = """
+REVIEW_SYSTEM = (
+    """
 You review one section of a technical guide for a reader who knows deep
 learning and software engineering but not this tool. Report only problems a
 reader would trip over, each with the exact sentence (verbatim) and what to
@@ -324,14 +330,20 @@ change:
 - kindness: a symbol, term, component or flag left undefined where it
   appears, code the text does not explain;
 - style: a sentence whose grammar or calque hides who does what or changes
-  the meaning, or a "다" ending in a "입니다" guide;
+  the meaning"""
+    + korean_only(', or a "다" ending in a "입니다" guide')
+    + """;
 - code: code that would not run as pasted: a missing import, a name or
   method that neither this block nor code_defined_earlier defines, a call
   that does not match its definition, a client and server that disagree on
   the request's shape, a `...` placeholder in a block not marked as an
   excerpt.
 Do not report matters of taste. Return no issues when there are none.
-""" + GUIDE_PRINCIPLES + SELF_REFERENCE_CHECKS + SECURITY
+"""
+    + GUIDE_PRINCIPLES
+    + SELF_REFERENCE_CHECKS
+    + SECURITY
+)
 
 FIX_SYSTEM = """
 You revise one technical guide section to fix the listed problems and

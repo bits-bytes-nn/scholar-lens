@@ -327,6 +327,7 @@ async def test_the_evidence_engine_gets_the_request_and_failures_keep_the_notes(
     context = MagicMock()
     context.config = Config()
     context.require_conventions.return_value.type_problem.return_value = ""
+    context.require_conventions.return_value.language_problem.return_value = ""
     request = MagicMock(
         urls=[DOCS],
         reference_urls=["https://blog.x.io/a"],
@@ -368,6 +369,7 @@ async def test_search_queries_without_a_provider_fail_before_any_model_call(
     context = MagicMock()
     context.config = Config()
     context.require_conventions.return_value.type_problem.return_value = ""
+    context.require_conventions.return_value.language_problem.return_value = ""
     request = MagicMock(urls=[DOCS], reference_urls=[], search_queries=["q"])
     with pytest.raises(ValueError, match="TAVILY_API_KEY"):
         await guide_pipeline.run_guide(
@@ -469,5 +471,5 @@ class _UnchangedBlog:
     def __init__(self, conventions: object) -> None:
         self._conventions = conventions
 
-    def conventions(self, *, fallback: bool = True) -> object:
+    def conventions(self) -> object:
         return self._conventions

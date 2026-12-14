@@ -19,6 +19,7 @@ from scholar_lens.domain.prompts.rules import (
     SELF_REFERENCE_CHECKS,
     STYLE_RULES,
     VISUAL_RULES,
+    korean_only,
 )
 
 SECURITY = """
@@ -193,7 +194,8 @@ misstates the quote (for example a score the quote gives for one benchmark
 labelled as another); otherwise consistent.
 """ + SECURITY
 
-REVIEW_SYSTEM = """
+REVIEW_SYSTEM = (
+    """
 You review one section of a survey post for a reader who knows deep learning
 but not this topic. Report only problems a reader would trip over, each with
 the exact sentence (verbatim) and what to change:
@@ -203,9 +205,15 @@ the exact sentence (verbatim) and what to change:
   thesis the section does not support;
 - kindness: a symbol or term left undefined where it appears;
 - style: a sentence whose grammar or calque hides who does what or changes
-  the meaning, or a "다" ending in a "입니다" post.
+  the meaning"""
+    + korean_only(', or a "다" ending in a "입니다" post')
+    + """.
 Do not report matters of taste. Return no issues when there are none.
-""" + SELF_REFERENCE_CHECKS + WRITING_PRINCIPLES + SECURITY
+"""
+    + SELF_REFERENCE_CHECKS
+    + WRITING_PRINCIPLES
+    + SECURITY
+)
 
 FIX_SYSTEM = """
 You revise one survey section to fix the listed problems and nothing else.

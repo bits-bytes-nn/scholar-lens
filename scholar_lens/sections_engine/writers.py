@@ -37,11 +37,17 @@ class SectionsPaperWriter:
         summary: Any,
         language: str,
         boto_session: boto3.Session,
+        review_title_suffix: str | None = None,
+        summary_title_suffix: str | None = None,
     ) -> None:
         self.explanation = explanation
         self.summary_settings = summary
         self.language = language
         self.boto_session = boto_session
+        # What the blog's <title> appends to a review and a summary (None:
+        # the reference blog's).
+        self.review_title_suffix = review_title_suffix
+        self.summary_title_suffix = summary_title_suffix
 
     async def review(
         self,
@@ -76,6 +82,7 @@ class SectionsPaperWriter:
             callbacks=[tracker],
             max_total_tokens=cfg.max_total_tokens,
             max_cost_usd=cfg.max_cost_usd,
+            title_suffix=self.review_title_suffix,
         )
         review = await reviewer.run()
         logger.info("Generated the review body, TL;DR and closing assessment.")
@@ -100,6 +107,7 @@ class SectionsPaperWriter:
             max_cost_usd=cfg.max_cost_usd,
             callbacks=[tracker],
             check_claims=cfg.check_claims,
+            title_suffix=self.summary_title_suffix,
         )
         result = await summarizer.summarize(paper)
         logger.info("Generated the paper summary.")

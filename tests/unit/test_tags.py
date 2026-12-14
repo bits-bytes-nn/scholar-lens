@@ -165,6 +165,7 @@ def test_a_post_without_a_controlled_tag_gets_a_note() -> None:
             "types": {"Paper Reviews": {"paper": True}},
             "topics": {"Language-Models": "/x.jpg"},
             "tags": {"controlled": ["Quantization"]},
+            "languages": ["ko"],
         }
     )
     assert controlled_tag_notes(["LoRA", "Quantization"], spec) == []

@@ -1457,5 +1457,5 @@ class _UnchangedBlog:
     def __init__(self, conventions: object) -> None:
         self._conventions = conventions
 
-    def conventions(self, *, fallback: bool = True) -> object:
+    def conventions(self) -> object:
         return self._conventions
