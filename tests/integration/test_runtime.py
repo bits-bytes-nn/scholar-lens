@@ -469,6 +469,15 @@ class TestResultNotification:
         )
         assert "- PR failed" in message and "- tag new" in message
 
+    def test_the_subject_names_the_configured_project(self) -> None:
+        from scholar_lens.domain.jobs import JobResult
+
+        subject, _ = runtime.format_result_notification(
+            JobResult(kind="guide", input="u", status="succeeded"),
+            project="my-lens",
+        )
+        assert subject == "[my-lens] Tech Guide — SUCCEEDED"
+
     def test_unknown_kind_has_a_generic_label(self) -> None:
         from scholar_lens.domain.jobs import JobResult
 
