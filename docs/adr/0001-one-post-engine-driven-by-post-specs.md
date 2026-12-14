@@ -1,5 +1,7 @@
 # 0001. 하나의 PostEngine을 PostSpec으로 움직인다
 
+> Maintainer design notes, in Korean. The English overview is [architecture.md](../architecture.md); setup is in [getting-started.md](../getting-started.md).
+
 - 상태: 채택
 - 관련: `docs/engine.md` 2장, 4.0절, 8장 E1
 

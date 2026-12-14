@@ -4,14 +4,14 @@
 
 **AI/ML 논문과 기술 문서를 블로그에 바로 올릴 수 있는 글로 바꿉니다. 심층 리뷰, 간결한 요약, 실습형 기술 가이드, 연구 주제의 논문 서베이를 만듭니다.**
 
-로컬이나 AWS Batch에서 실행하며, 사람과 에이전트(OpenClaw, Claude Code, Codex)가 같은 CLI를 씁니다. Amazon Bedrock의 Claude로 동작합니다.
+로컬이나 내 AWS 계정의 AWS Batch에서 실행하고, 내 Jekyll 블로그에 게시합니다. 사람과 코딩 에이전트가 같은 CLI를 씁니다. Amazon Bedrock의 Claude로 동작합니다.
 
 [![CI](https://github.com/bits-bytes-nn/scholar-lens/actions/workflows/ci.yml/badge.svg)](https://github.com/bits-bytes-nn/scholar-lens/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![AWS CDK](https://img.shields.io/badge/IaC-AWS%20CDK-orange)
 ![Bedrock](https://img.shields.io/badge/LLM-Amazon%20Bedrock%20(Claude)-green)
 
-[English README](./README.md) · [설계 문서](./docs/design.md)
+[시작하기(영문)](./docs/getting-started.md) · [아키텍처(영문)](./docs/architecture.md) · [English README](./README.md) · [설계 문서](./docs/design.md)
 
 ![Sample](./assets/sample.png)
 
@@ -26,7 +26,7 @@
 | **기술 가이드** | 문서 URL, 선택 사항으로 참고 자료 | 근거에 기반한 사용법, 내부 구조와 아키텍처, 더 큰 시스템에 통합하는 방법 |
 | **논문 서베이** | 연구 주제, 이어서 편집한 계획 | `survey plan`: 주제의 주요 논문을 계보별로 정리한 편집 가능한 목록. `survey write`: 그림, 수식, 연표, 비교표를 갖춘 장문 서베이 |
 
-모든 글은 블로그 규칙을 따르는 Jekyll Markdown이며, 저장 전에 검사합니다. 규칙을 어긴 글은 게시하지 않고 반려합니다. 글은 로컬 파일로 저장하고, 설정에 따라 S3에 올리고 블로그 저장소에 PR을 엽니다.
+모든 글은 블로그 규칙(블로그의 `_data/post_conventions.yml`. 복사해 쓸 기준 명세는 [`assets/post_conventions.yml`](./assets/post_conventions.yml))을 따르는 Jekyll Markdown이며, 저장 전에 검사합니다. 규칙을 어긴 글은 게시하지 않고 반려합니다. 글은 로컬 파일로 저장하고, 설정에 따라 S3에 올리고 블로그 저장소에 PR을 엽니다.
 
 ## 동작 방식
 
@@ -47,11 +47,13 @@
 
 ## 빠른 시작
 
+처음부터 끝까지의 설정(AWS 리전과 Bedrock 모델 접근, S3 버킷, 블로그 준비, GitHub 토큰, 배포, 비용)은 [docs/getting-started.md](./docs/getting-started.md)(영문)에 있습니다. 요약하면 다음과 같습니다.
+
 준비물:
 
 - Python 3.12 이상과 [Poetry](https://python-poetry.org/)
 - 설정한 Claude 모델에 Bedrock 접근 권한이 있는 AWS 프로필
-- PDF 파싱용 `UPSTAGE_API_KEY`
+- PDF 파싱용 `UPSTAGE_API_KEY`([Upstage Document Parse](https://www.upstage.ai/), 유료 외부 서비스. HTML 버전이 있는 arXiv 논문에는 필요 없음)
 - 가이드 웹 조사는 AgentCore Web Search(실행 중인 AWS 자격 증명, `tech_guide.web_search_region`)로 검색하고, `TAVILY_API_KEY`나 `BRAVE_API_KEY`가 있으면 실패한 검색을 Tavily나 Brave로 넘깁니다(`tech_guide.web_search`).
 - 선택: `GITHUB_TOKEN`(블로그 PR), `CROSSREF_MAILTO`, `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY`(인용 조회)
 
@@ -84,14 +86,14 @@ poetry run python -m scholar_lens publish papers/<dir>/<post>.rejected.md   # �
 
 옵션 전체, 서베이 계획 형식, 재개와 재게시, 종료 코드, 설정 키는 [docs/usage.md](./docs/usage.md)(영문)에 있습니다.
 
-에이전트(OpenClaw, Claude Code, Codex)는 스킬을 통해 같은 CLI를 호출할 수 있습니다. 관리자가 쓰는 스킬은 별도의 비공개 설정 저장소에 있습니다.
+셸 명령을 실행할 수 있는 에이전트라면 같은 CLI를 쓸 수 있습니다(명령마다 결과 JSON 하나, 정해진 종료 코드). 에이전트 스킬은 선택 사항이며, 관리자가 쓰는 스킬은 이 저장소에 없습니다.
 
 ## 설정
 
 `scholar_lens/configs/config.yaml`(Git 제외)은 엄격하게 검증하며, 템플릿에 모든 키와 기본값이 있습니다. 주로 정하는 항목은 다음과 같습니다.
 
 - `resources`: AWS 프로필, Bedrock 리전, S3 버킷, 알림 이메일
-- `resources.github`: 블로그 저장소, 브랜치 접두어, `author_email`(게시된 글을 같은 자리에 다시 생성할 때 필요)
+- `resources.github`: 블로그 저장소, 브랜치 접두어, `author_email`(게시된 글을 같은 자리에 다시 생성할 때 필요). 블로그에는 자체 `_data/post_conventions.yml`이 있어야 합니다([시작하기](./docs/getting-started.md#4-prepare-your-blog))
 - 산출물별 모델 ID, thinking 수준, 비용 상한(`max_cost_usd`)
 - `explanation.engine`, `summary.engine`: `sections`(기본값) 또는 `evidence`
 - `output_language`(기본값 `Korean`)
@@ -101,10 +103,12 @@ poetry run python -m scholar_lens publish papers/<dir>/<post>.rejected.md   # �
 Node.js, Docker, AWS CDK CLI와 `resources.s3_bucket_name`에 지정한 기존 S3 버킷이 필요합니다.
 
 ```bash
-cdk bootstrap --profile <profile_name>       # 계정·리전마다 한 번
+cdk bootstrap aws://<account-id>/<default_region_name> aws://<account-id>/<bedrock_region_name> --profile <profile_name>
 cdk deploy --all --profile <profile_name>
 poetry run python scripts/put_secrets.py     # .env 비밀값을 SSM에 저장
 ```
+
+두 스택의 이름에는 `stage`만 들어가므로, 한 계정·리전에는 stage마다 배포 하나만 둘 수 있습니다.
 
 Batch 작업은 마지막 배포 때 이미지에 넣은 `config.yaml`을 씁니다. 설정을 바꾸면 다시 배포합니다. 배포는 이미지에 들어갈 코드·잠금 파일·Dockerfile에 커밋하지 않은 변경이 있으면 멈추고, 이미지에 들어가는 파일을 마지막으로 바꾼 커밋을 이미지에 남깁니다(작업 결과의 `revision`). 추적, 경보, 스택은 [docs/usage.md](./docs/usage.md#deploy-to-aws)를 봅니다.
 
@@ -116,8 +120,8 @@ scripts/check.sh lint             # ruff, black, mypy(domain·application은 str
 scripts/check.sh test -x          # 커버리지 기준이 있는 pytest. 뒤의 인수는 pytest에 넘김
 ```
 
-CI도 같은 스크립트를 실행하고, 여기에 pip-audit, CDK synth 검사, Docker 빌드를 더합니다. 변경 내역은 [CHANGELOG.md](./CHANGELOG.md)에 있습니다.
+CI도 같은 스크립트를 실행하고, 여기에 pip-audit, CDK synth 검사, Docker 빌드를 더합니다. 변경 내역은 [CHANGELOG.md](./CHANGELOG.md)에 있고, 기여 방법은 [CONTRIBUTING.md](./CONTRIBUTING.md), 취약점 신고는 [SECURITY.md](./SECURITY.md)를 봅니다.
 
 ## 라이선스
 
-[LICENSE](./LICENSE)를 봅니다.
+MIT입니다([LICENSE](./LICENSE)). 작업 이미지에 들어가는 런타임 의존성 PyMuPDF는 AGPL-3.0 또는 상용 라이선스이므로, 이미지를 배포하기 전에 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)를 봅니다.

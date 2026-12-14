@@ -1,5 +1,7 @@
 # Scholar-Lens 재설계안
 
+> Maintainer design notes, in Korean. The English overview is [architecture.md](../architecture.md); setup is in [getting-started.md](../getting-started.md).
+
 상태: 대체됨. 2026-11-03에 세운 재설계의 근거와 당시 계획을 그대로 남긴 기록입니다(PR #23으로 구현). 현재 구조와 동작은 `docs/design.md`와 `docs/engine.md`, 글쓰기 원칙은 `docs/writing-principles.md`, 평가 절차와 채택 기준은 ADR 0002와 `eval/JUDGE.md`, 측정 결과는 `eval/RESULTS.md`가 정본입니다. 이 문서의 패키지 목록(4.1절), 합격 기준(7장), 전환 계획(8장)은 지금 규칙이 아닙니다.
 
 ## 1. 결론

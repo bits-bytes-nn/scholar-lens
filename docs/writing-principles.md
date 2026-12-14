@@ -1,5 +1,7 @@
 # 글쓰기 원칙
 
+> Maintainer design notes, in Korean. The English overview is [architecture.md](./architecture.md); setup is in [getting-started.md](./getting-started.md).
+
 리뷰, 요약, 가이드, 서베이가 공유하는 글쓰기 원칙입니다. 작가와 검토 프롬프트가 이 원칙을 따르고, 코드로 확인할 수 있는 것은 코드가 확인합니다(블로그 규칙과 검증은 `docs/design.md` 6장, 근거 장부 엔진의 검사는 4.4–4.5절). 평가에서 판정자는 각 원칙의 충족 여부를 기록합니다(`eval/JUDGE.md` 1장).
 
 - 개요는 원문 목차가 아니라 독자의 질문으로 짭니다. TL;DR 뒤에 초록·서론 절을 두지 않습니다.

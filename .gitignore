@@ -211,6 +211,7 @@ cython_debug/
 assets/*
 !assets/sample.png
 !assets/post_conventions.yml
+!assets/translation_guideline.example.json
 cdk.context.json
 cdk.out/
 config.yaml

@@ -1,0 +1,17 @@
+[
+  {
+    "original": "attention",
+    "translated": "어텐션",
+    "context": "The Transformer mechanism; transliterated, not translated."
+  },
+  {
+    "original": "continuous batching",
+    "translated": "연속 배칭",
+    "context": "LLM serving: requests join and leave a running batch."
+  },
+  {
+    "original": "inference",
+    "translated": "추론",
+    "context": "Running a trained model, not logical reasoning."
+  }
+]

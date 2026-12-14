@@ -597,6 +597,21 @@ async def test_translation_guideline_is_optional(tmp_path: Path) -> None:
         await load(_guideline_context(_FakeS3(S3OperationError("denied")), tmp_path))  # type: ignore[arg-type]
 
 
+async def test_the_example_guideline_loads(tmp_path: Path) -> None:
+    # The shipped example (docs/getting-started.md) is a valid guideline.
+    from scholar_lens.application import run as runtime
+
+    example = (
+        Path(__file__).parents[2] / "assets" / "translation_guideline.example.json"
+    )
+    loaded = await runtime.load_translation_guideline(
+        _guideline_context(_FakeS3(example.read_text(encoding="utf-8")), tmp_path)  # type: ignore[arg-type]
+    )
+    assert loaded and all(
+        set(e) == {"original", "translated", "context"} for e in loaded
+    )
+
+
 @pytest.mark.parametrize("text", ['{"term": "rank"}', '["rank"]', '"rank"', "3"])
 async def test_a_guideline_that_is_not_a_list_of_objects_fails(
     text: str, tmp_path: Path
