@@ -114,7 +114,10 @@ class TokenUsageTracker(BaseCallbackHandler):
         self.events.append(event)
         logger.info("llm_usage %s", event.model_dump_json())
         if self.listener is not None:
-            self.listener(self, event)
+            try:
+                self.listener(self, event)
+            except Exception as e:  # noqa: BLE001 - a report never fails a call
+                logger.warning("Usage listener failed: %s", e)
 
     def record(self, event: UsageEvent) -> None:
         """A call made outside LangChain (the Strands engine): priced and

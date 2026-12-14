@@ -565,3 +565,17 @@ def test_the_cost_ceiling_records_the_whole_invocation_before_stopping() -> None
     with pytest.raises(TokenBudgetExceeded):
         model._usage("write", metrics, latency_ms=99)  # type: ignore[arg-type]
     assert tracker.call_count == 10
+
+
+def test_a_failing_usage_listener_never_fails_the_call() -> None:
+    """The tracker's LangChain callbacks raise (``raise_error``) for the
+    ceiling only: a progress report that breaks is logged."""
+    from scholar_lens.adapters.bedrock.usage import TokenUsageTracker
+    from scholar_lens.domain.usage import UsageEvent
+
+    def broken(_tracker: object, _event: object) -> None:
+        raise RuntimeError("progress store down")
+
+    tracker = TokenUsageTracker(listener=broken)
+    tracker.record(UsageEvent(stage="write", model_id="m", input_tokens=1))
+    assert tracker.call_count == 1
