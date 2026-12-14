@@ -279,14 +279,22 @@ class TestFitText:
         # The fitted text's exact token count must be within budget.
         assert factory.count_tokens(model, fitted) <= budget
 
-    def test_counter_error_leaves_text_intact(self) -> None:
+    def test_a_counter_error_falls_back_to_the_character_estimate(self) -> None:
         factory = self._factory_with_counter()
         factory._client.count_tokens = MagicMock(
             side_effect=RuntimeError("transient throttling")
         )
-        text = "x" * 1_200_000
-        # A non-"too long" error must not silently gut the content.
-        assert factory.fit_text(LanguageModelId.CLAUDE_V4_5_HAIKU, text) == text
+        model = LanguageModelId.CLAUDE_V4_5_HAIKU
+        budget = (
+            factory.effective_context_window(model)
+            - factory.DEFAULT_CONTEXT_RESERVE_TOKENS
+        )
+        limit = int(budget * factory._FALLBACK_CHARS_PER_TOKEN)
+        # Within the estimate the text is kept whole (not gutted) ...
+        short = "x" * limit
+        assert factory.fit_text(model, short) == short
+        # ... and beyond it cut to the estimate, not sent overflowing.
+        assert factory.fit_text(model, "x" * 1_200_000) == "x" * limit
 
     def test_count_tokens_uses_base_model_id(self) -> None:
         # Regression: CountTokens rejects cross-region profile ids (apac./global.)

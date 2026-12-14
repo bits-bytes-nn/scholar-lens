@@ -392,9 +392,11 @@ class BedrockLanguageModelFactory(
 
         Returns ``text`` unchanged when it already fits; otherwise binary-searches
         the longest prefix whose exact token count is within budget. A genuine
-        "prompt too long" from the counter shrinks the search; any other API error
-        leaves the text intact so a transient issue can't silently gut content
-        (the caller's retry/raise path then handles a real overflow)."""
+        "prompt too long" from the counter shrinks the search. Any other error
+        (the client already retried a transient one) falls back to the
+        conservative character estimate (``_FALLBACK_CHARS_PER_TOKEN``): text
+        within it is kept whole, longer text is cut to it, so a counter outage
+        neither sends an overflowing prompt nor guts one that fits."""
         if not text:
             return text
         reserve = (
@@ -423,13 +425,18 @@ class BedrockLanguageModelFactory(
         except (
             Exception
         ) as e:  # noqa: BLE001 - never fail the pipeline on a counter error
+            limit = int(budget * self._FALLBACK_CHARS_PER_TOKEN)
             logger.warning(
-                "CountTokens failed while fitting %s for '%s' (%s); leaving text intact.",
+                "CountTokens failed while fitting %s for '%s' (%s); estimating "
+                "%.1f chars per token: %d -> %d chars.",
                 label,
                 model_id.value,
                 e,
+                self._FALLBACK_CHARS_PER_TOKEN,
+                len(text),
+                min(len(text), limit),
             )
-            return text
+            return text[:limit]
         logger.info(
             "Fitted %s for '%s': %d -> %d chars to stay within %d tokens.",
             label,
