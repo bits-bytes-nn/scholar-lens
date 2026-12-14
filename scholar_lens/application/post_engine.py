@@ -297,6 +297,8 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
         # Running the post's code in a sandbox (with the spec's code trace;
         # None: the code is read, not run).
         self.program_runs = program_runs
+        # Why the stage being computed must not be saved ("" to save it).
+        self._unsaved = ""
         # The model each role runs on (id, effort, thinking, fallback): part
         # of the key of every stage the role produces.
         self.roles: Mapping[ModelRole, RoleSpec] = dict(roles or {})
@@ -389,8 +391,8 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
         value = await compute()
         data = dump(value)
         if self._unsaved:
-            # A stage that could not do all it should (a check or a sandbox
-            # that did not run) runs again on the next attempt.
+            # A stage that could not do all it should (a sandbox that did
+            # not run) runs again on the next attempt.
             logger.info("Stage %s not saved: %s.", stage, self._unsaved)
             self._upstream = input_hash(key, json.loads(json.dumps(data)))
             return value

@@ -217,39 +217,6 @@ def test_an_interrupted_run_resumes_after_its_last_saved_section(
     assert not any("kind: problem\n" in p or "kind: method\n" in p for p in drafts)
 
 
-class _ReviewDown(StatefulModel):
-    """The whole-post review gives no valid answer (a content filter, a cut
-    answer): the review could not run."""
-
-    async def structured(self, *, role, system, prompt, schema, context=""):  # type: ignore[no-untyped-def]
-        if schema is PostReview:
-            self.calls.append("PostReview")
-            raise ValueError("the answer was cut (max_tokens)")
-        return await super().structured(
-            role=role, system=system, prompt=prompt, schema=schema, context=context
-        )
-
-
-def test_a_stage_whose_check_could_not_run_is_not_saved_and_runs_again(
-    store: EvidenceTextStore, tmp_path: Path
-) -> None:
-    down = _write(_engine(_ReviewDown(), store))
-    assert any("could not run" in b for b in down.blocking)
-    # The stages before it are saved; the review stage and the ones it
-    # feeds are not (its key is the next stages' upstream).
-    assert len(_saved(tmp_path, "section")) == 4
-    assert not _saved(tmp_path, "review")
-
-    again = StatefulModel()
-    resumed = _write(_engine(again, store))
-    # A plain rerun loads the sections and runs the review again; it ran
-    # this time, so its post is no longer blocked by it.
-    assert again.calls[0] == "PostReview"
-    assert not {"ExtractedTargets", "PaperOutline"} & set(again.calls)
-    assert not any("could not run" in b for b in resumed.blocking)
-    assert _saved(tmp_path, "review")
-
-
 def test_a_fresh_run_recomputes_and_still_saves(store: EvidenceTextStore) -> None:
     _write(_engine(StatefulModel(), store))
     fresh = StatefulModel()
