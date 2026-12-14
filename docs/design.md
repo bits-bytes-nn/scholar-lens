@@ -392,7 +392,7 @@ OpenAlex는 arXiv 시대 ML 논문의 인용 수를 크게 적게 세고(실측:
 
 ### 5.5 코드 저장소
 
-`adapters/code/retriever.py::CodeRetriever`는 저장소를 얕게(depth 1, 단일 브랜치, 심볼릭 링크 제외) 시간 제한을 두고 clone합니다. 가상환경·벤더 디렉터리와 저장소 밖을 가리키는 파일은 건너뛰고, 코드베이스 요약을 만들고, 그 색인을 검색하는 생성기(`sections` 리뷰 엔진)일 때만 Python 파일을 청크로 나눠(청크마다 분석 모델 호출 한 번) Titan 임베딩으로 `langchain_core`의 `InMemoryVectorStore` 색인(코사인 유사도)을 만듭니다(`bootstrap.py::PaperToolkit.inputs`). 요약과 `evidence` 리뷰는 코드베이스 요약만 씁니다. 색인은 실행마다 메모리에서만 만들고 저장하지 않습니다. 코드 분석 실패는 "코드 없음"으로 처리합니다.
+`adapters/code/retriever.py::CodeRetriever`는 저장소를 얕게(depth 1, 단일 브랜치, 심볼릭 링크 제외) 시간 제한을 두고 clone합니다. 가상환경·벤더 디렉터리와 저장소 밖을 가리키는 파일은 건너뛰고, 코드베이스 요약을 만들고, 그 색인을 검색하는 생성기(`sections` 리뷰 엔진)일 때만 Python 파일을 청크로 나눠(청크마다 분석 모델 호출 한 번) Titan 임베딩으로 `langchain_core`의 `InMemoryVectorStore` 색인(코사인 유사도)을 만듭니다(`bootstrap.py::PaperToolkit.inputs`). 요약과 `evidence` 리뷰는 코드베이스 요약만 씁니다. 색인은 실행마다 메모리에서만 만들고 저장하지 않습니다. 코드 분석 실패는 "코드 없음"으로, 색인 실패는 "코드 검색 없음"으로 처리하고 PR 노트에 남깁니다. 리뷰 절의 인용 요약이나 코드 검색이 실패해도 그 절은 그것 없이 쓰고 PR 노트에 남깁니다.
 
 ### 5.6 웹 조사
 

@@ -236,6 +236,18 @@ async def test_enrichment_follows_the_plan() -> None:
     assert "def lora" in second["code"]
 
 
+async def test_a_failed_enrichment_leaves_a_note_and_the_section_is_written() -> None:
+    code = AsyncMock()
+    code.search_similar_code.side_effect = RuntimeError("index gone")
+    reviewer = _reviewer(code_retriever=code)
+    reviewer.citation_summarizer.summarize.side_effect = RuntimeError("no abstracts")  # type: ignore[attr-defined]
+    review = await reviewer.run()
+    assert len(reviewer.writer.calls) == 3  # type: ignore[attr-defined]
+    notes = " | ".join(review.notes)
+    assert "citation summaries could not be made (RuntimeError: no abstracts)" in notes
+    assert "the code search failed (RuntimeError: index gone)" in notes
+
+
 async def test_failed_citation_summaries_are_dropped() -> None:
     reviewer = _reviewer()
     reviewer.citation_summarizer.summarize.return_value = [  # type: ignore[attr-defined]

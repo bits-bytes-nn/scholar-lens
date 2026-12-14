@@ -157,6 +157,7 @@ async def prepare_paper_data(
         callbacks,
         index=inputs.code_index,
         index_factory=index_factory,
+        notes=content.notes,
     )
     citation_summarizer = (
         citations_factory(paper_dir, callbacks)
@@ -249,13 +250,16 @@ async def _process_code(
     *,
     index: bool,
     index_factory: CodeIndexFactory | None = None,
+    notes: list[str] | None = None,
 ) -> tuple[str | None, Any]:
     """The codebase summary of the paper's repositories and, with ``index``,
     a retriever over its searchable code index (otherwise None: no chunk is
     analysed or embedded). Code grounding is supplementary, so a failure
     degrades to "no codebase" (or no code search, when only the index
     fails) instead of failing the whole run, except one that stops the run
-    anywhere (refused or expired credentials, a spent budget)."""
+    anywhere (refused or expired credentials, a spent budget). Such a
+    failure goes to ``notes`` (the run's PR notes) too."""
+    notes = notes if notes is not None else []
     if not repo_urls:
         return None, None
     code_cfg = context.config.code
@@ -284,6 +288,10 @@ async def _process_code(
         if stops_the_run(e):
             raise
         logger.warning("Code analysis failed; continuing without it: %s", e)
+        notes.append(
+            f"The repositories' code could not be analysed ({type(e).__name__}: "
+            f"{str(e)[:160]}); the post was written without it."
+        )
         return None, None
     if code_index is not None:
         try:
@@ -292,6 +300,10 @@ async def _process_code(
             if stops_the_run(e):
                 raise
             logger.warning("Code index failed; reviewing without code search: %s", e)
+            notes.append(
+                f"The code index could not be built ({type(e).__name__}: "
+                f"{str(e)[:160]}); the review was written without code search."
+            )
             code_index = None
     return summary, code_index
 
