@@ -182,7 +182,7 @@ class PaperSummarizer(RetryableBase, TokenBudgetGuard):
             callbacks=callbacks or None,
         )
         return (
-            prompt_cls.get_prompt()
+            prompt_cls.get_prompt(self.language)
             | RunnableLambda(with_cache_points(prompt_cls))
             | llm
             | HTMLTagOutputParser(tag_names=prompt_cls.output_variables or [])

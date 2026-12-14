@@ -19,6 +19,7 @@ from moto import mock_aws
 from PIL import Image
 
 from scholar_lens.adapters.aws.storage import S3Handler
+from scholar_lens.adapters.conventions_file import load_local_conventions
 from scholar_lens.adapters.github.blog_sync import BlogBranchSync
 from scholar_lens.adapters.github.publisher import (
     PostAssetError,
@@ -1472,6 +1473,23 @@ class TestFindPublished:
         )
         found = self._find(tmp_path, site, "new-title")
         assert found.path == "_posts/2026-01-01-old-title.md"
+
+    def test_the_translation_suffixes_come_from_the_spec(
+        self, tmp_path: Path, repo: FakeRepo, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # An English-first blog translating to Japanese: "-ja" is the
+        # translation, "-en" a slug like any other.
+        site = _site("_posts/2026-01-01-old-title-ja.md", "_posts/2026-01-01-a-en.md")
+        monkeypatch.setattr(
+            "scholar_lens.adapters.github.publisher.BlogBranchSync.merged_posts",
+            lambda self, branch_id: [p.path for p in site],
+        )
+        spec = load_local_conventions().model_copy(update={"languages": ["en", "ja"]})
+        publisher = Publisher(
+            _CONFIG, root_dir=tmp_path, site_posts=site, conventions=spec
+        )
+        found = publisher.find_published("new-title", "guide-abc", "Tech Guides")
+        assert found.path == "_posts/2026-01-01-a-en.md"
 
     def test_older_double_hyphen_slug_is_the_same_post(
         self, tmp_path: Path, repo: FakeRepo

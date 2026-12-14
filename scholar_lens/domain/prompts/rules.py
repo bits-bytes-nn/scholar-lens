@@ -204,9 +204,11 @@ TERMINOLOGY_RULES: str = """
   `max_widgets`) and terms with no natural translation.
 - A rendering carries no parenthetical: add the English once, at the term's
   first use in the post ("지연 평가(lazy evaluation)").
-- Never glue a Korean ending to an English word ("cache합니다"): write
+""" + (
+    KOREAN_TERMINOLOGY := """- Never glue a Korean ending to an English word ("cache합니다"): write
   "캐시에 저장합니다".
 """
+)
 
 
 # Korean naturalness: the patterns that set generated posts apart from the
@@ -250,6 +252,39 @@ NATURALNESS_CHECK: str = """
   its meaning; (b) a plain 다-form prose sentence outside quotations and code
   (table cells included). Everything else is feedback.
 """
+
+# The naturalness check of a post in another language: KOREAN_STYLE's
+# register rule (b) has no counterpart there.
+GENERAL_NATURALNESS_CHECK: str = """
+- Naturalness: quote each sentence that reads as translated or
+  machine-written, with its natural rewrite. Only one kind is a blocking
+  wording issue (listed where the output format says): a sentence whose
+  grammar or agent changes or obscures its meaning. Everything else is
+  feedback.
+"""
+
+# The output language whose style blocks the prompts are written with.
+KOREAN: str = "Korean"
+
+# Each Korean-only block and what replaces it in a prompt for a post in
+# another output language.
+_KOREAN_ONLY: tuple[tuple[str, str], ...] = (
+    (KOREAN_STYLE, ""),
+    (KOREAN_TERMINOLOGY, ""),
+    (NATURALNESS_CHECK, GENERAL_NATURALNESS_CHECK),
+)
+
+
+def for_language(prompt: str, language: str) -> str:
+    """``prompt`` for a post in ``language`` (the configured
+    ``output_language``): as written for Korean; for another language
+    without the Korean-only style and terminology blocks, and with the
+    general naturalness check."""
+    if language == KOREAN:
+        return prompt
+    for block, replacement in _KOREAN_ONLY:
+        prompt = prompt.replace(block, replacement)
+    return prompt
 
 
 ILLUSTRATION_MARK: str = """

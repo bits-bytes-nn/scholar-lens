@@ -406,7 +406,7 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             model_id, temperature=0.0, callbacks=self.callbacks or None, **kwargs
         )
         return (
-            prompt_cls.get_prompt()
+            prompt_cls.get_prompt(self.language)
             | RunnableLambda(with_cache_points(prompt_cls))
             | llm
             | output_parser

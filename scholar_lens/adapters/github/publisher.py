@@ -551,11 +551,12 @@ class Publisher:
             )
         )
         # A translation ("…-en.md") on the branch is not the post this run writes.
+        translations = self.conventions.translation_suffixes
         return next(
             (
                 posts[path]
                 for path in published
-                if path in posts and not Path(path).stem.endswith("-en")
+                if path in posts and not Path(path).stem.endswith(translations)
             ),
             None,
         )

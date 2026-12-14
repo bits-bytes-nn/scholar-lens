@@ -81,6 +81,25 @@ def test_translation_file_name(name: str, front: dict[str, str], ok: bool) -> No
     assert (not [v for v in errors(found) if v.rule == "translation"]) is ok
 
 
+@pytest.mark.parametrize(
+    "name,front,ok",
+    [
+        ("2026-04-05-x.md", {"translation_id": "x", "lang": "en"}, True),
+        ("2026-04-05-x-ja.md", {"translation_id": "x", "lang": "ja"}, True),
+        ("2026-04-05-x-ko.md", {"translation_id": "x", "lang": "ko"}, False),
+        ("2026-04-05-x-ja.md", {}, False),  # a -ja post sets translation_id
+        ("2026-04-05-x-en.md", {}, True),  # -en is a slug like any other here
+    ],
+)
+def test_translation_file_name_follows_the_spec_languages(
+    name: str, front: dict[str, str], ok: bool
+) -> None:
+    # An English-first blog translating to Japanese: <id>.md and <id>-ja.md.
+    spec = SPEC.model_copy(update={"languages": ["en", "ja"]})
+    found = validate_post(make_post(front=front), spec, "review", file_name=name)
+    assert (not [v for v in errors(found) if v.rule == "translation"]) is ok
+
+
 def test_a_published_translation_keeps_its_pair() -> None:
     from scholar_lens.domain.conventions import BlogPost
 

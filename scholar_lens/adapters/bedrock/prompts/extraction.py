@@ -10,6 +10,7 @@ from scholar_lens.adapters.bedrock.prompts.base import (
     BasePrompt,
 )
 from scholar_lens.adapters.conventions_file import load_local_conventions
+from scholar_lens.domain.prompts.rules import KOREAN
 
 
 class AttributesExtractionPrompt(BasePrompt):
@@ -81,15 +82,15 @@ class AttributesExtractionPrompt(BasePrompt):
     """
 
     @classmethod
-    def get_prompt(cls) -> ChatPromptTemplate:
-        """The prompt, its vocabularies defaulting to the bundled conventions'
+    def get_prompt(cls, language: str = KOREAN) -> ChatPromptTemplate:
+        """The prompt, its vocabularies defaulting to the reference spec's
         topics, controlled tags and title room (callers pass the run's blog
         conventions as ``category_options`` / ``controlled_tags`` /
         ``title_max_length`` at invoke time)."""
         bundled = load_local_conventions()
         return (
             super()
-            .get_prompt()
+            .get_prompt(language)
             .partial(
                 category_options=", ".join(bundled.topics),
                 controlled_tags=", ".join(bundled.tags.controlled),
@@ -333,7 +334,7 @@ class FigureAnalysisPrompt(BasePrompt):
     human_image_prompt_template: str = "data:image/jpeg;base64,{image_data}"
 
     @classmethod
-    def get_prompt(cls) -> ChatPromptTemplate:
+    def get_prompt(cls, language: str = KOREAN) -> ChatPromptTemplate:
         return ChatPromptTemplate.from_messages(
             [
                 SystemMessagePromptTemplate.from_template(

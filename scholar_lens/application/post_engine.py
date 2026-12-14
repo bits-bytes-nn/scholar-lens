@@ -274,7 +274,10 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
         program_runs: ProgramRuns | None = None,
     ) -> None:
         super().__init__(
-            model, prompts, max_fix_rounds=max_fix_rounds, limits=spec.limits
+            model,
+            prompts.for_language(run.language),
+            max_fix_rounds=max_fix_rounds,
+            limits=spec.limits,
         )
         self.spec = spec
         # Running the post's code in a sandbox (with the spec's code trace;

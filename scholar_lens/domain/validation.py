@@ -372,13 +372,14 @@ def validate_post(
     _check_front_matter(front, body, spec, kind, add)
     if file_name is not None:
         _check_file_date(file_name, front.get("date"), add)
-        _check_translation_name(file_name, front, add)
+        _check_translation_name(file_name, front, spec, add)
         _check_site(file_name, front, site_posts, add)
     _check_headings(lines, offset, kind, add)
     _check_math(front, body, offset, add)
     _check_tables(lines, offset, add)
-    # The blog's language is Korean; a translation says otherwise in lang.
-    _check_images(lines, offset, add, korean=front.get("lang", "ko") == "ko")
+    # A post without lang is in the site's language (the spec's first).
+    lang = str(front.get("lang") or spec.site_language)
+    _check_images(lines, offset, add, korean=lang == "ko")
     _check_text(lines, offset, add)
     _check_links(lines, offset, add)
     _check_style(body, offset, add)
@@ -571,17 +572,28 @@ def _check_description_field(
         )
 
 
-def _check_translation_name(file_name: str, front: dict[str, Any], add: Add) -> None:
-    """A translation lives at ``<id>.md`` (Korean) and ``<id>-en.md``
-    (English) after the date; an ``-en`` post always has a translation_id."""
+def _check_translation_name(
+    file_name: str, front: dict[str, Any], spec: PostConventions, add: Add
+) -> None:
+    """A translation lives at ``<id>.md`` (the site's language, the spec's
+    first) and ``<id>-<lang>.md`` (another of its ``languages``: ``-en``)
+    after the date; such a post always has a translation_id."""
     slug = post_slug(Path(file_name).stem)
     translation_id = front.get("translation_id")
     if not translation_id:
-        if slug.endswith("-en"):
-            add("error", "translation", 1, "an -en post must set translation_id")
+        if suffix := next(
+            (s for s in spec.translation_suffixes if slug.endswith(s)), None
+        ):
+            add(
+                "error",
+                "translation",
+                1,
+                f"a {suffix} post must set translation_id",
+            )
         return
-    expected = (
-        f"{translation_id}-en" if front.get("lang") == "en" else str(translation_id)
+    lang = front.get("lang")
+    expected = spec.translation_slug(
+        str(translation_id), None if lang is None else str(lang)
     )
     if slug != expected:
         add(

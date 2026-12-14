@@ -347,6 +347,17 @@ def _run(post: str):  # type: ignore[no-untyped-def]
     return model, asyncio.run(engine.write("DPO", _paper(), abstract="We propose DPO."))
 
 
+@pytest.mark.parametrize(("language", "korean"), [("Korean", True), ("English", False)])
+def test_the_writer_follows_the_output_language(language: str, korean: bool) -> None:
+    from scholar_lens.domain.prompts.rules import KOREAN_STYLE
+
+    engine = EvidencePaperEngine(
+        ScriptedModel("review"),
+        PaperSettings(language=language, post="review", reader_tag="sonnet"),
+    )
+    assert (KOREAN_STYLE in engine.prompts.writer) is korean
+
+
 def test_a_scripted_review_run() -> None:
     model, result = _run("review")
     kinds = [k for k, _ in result.sections]

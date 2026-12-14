@@ -20,13 +20,17 @@ from scholar_lens.adapters.conventions_file import load_local_conventions
 from scholar_lens.domain.markdown.lint import style_hits, writing_issues
 from scholar_lens.domain.prompts.rules import (
     DESCRIPTION_CHARS,
+    GENERAL_NATURALNESS_CHECK,
     KOREAN_STYLE,
+    KOREAN_TERMINOLOGY,
     MATH_RULES,
     NATURALNESS_CHECK,
     PAPER_TABLE_RULES,
     READER_PROFILE,
+    STYLE_RULES,
     TABLE_SIZE_RULE,
     TERMINOLOGY_RULES,
+    for_language,
 )
 from scholar_lens.sections_engine.prompts.review import (
     PaperEditPrompt,
@@ -256,6 +260,50 @@ def test_korean_style_examples_agree_with_the_lint() -> None:
     assert not style_hits("값이 된다. 학습에서 씁니다. 단계는 셋입니다.\n")
     for example in ("되어진다", "에 있어서", '"셋입니다:"', '"셋입니다."'):
         assert example in KOREAN_STYLE
+
+
+def _render_in(prompt: type[BasePrompt], language: str) -> str:
+    template = prompt.get_prompt(language)
+    messages = template.format_messages(**{v: "X" for v in template.input_variables})
+    return "\n".join(str(m.content) for m in messages)
+
+
+# The Korean-only blocks follow the configured output language: a post in
+# another language gets the general rules and a general naturalness check.
+@pytest.mark.parametrize("prompt", KOREAN_WRITERS + CHECKERS)
+def test_an_english_post_gets_no_korean_style(prompt: type[BasePrompt]) -> None:
+    text = _render_in(prompt, "English")
+    assert KOREAN_STYLE.strip() not in text
+    assert KOREAN_TERMINOLOGY.strip() not in text
+    assert NATURALNESS_CHECK.strip() not in text
+
+
+def test_an_english_checker_carries_the_general_naturalness_check() -> None:
+    text = _render_in(PaperSectionCheckPrompt, "English")
+    assert text.count(GENERAL_NATURALNESS_CHECK.strip()) == 1
+    assert "Plain, natural prose" in text and "다-form" not in text
+
+
+@pytest.mark.parametrize("prompt", KOREAN_WRITERS + CHECKERS)
+def test_a_korean_post_keeps_every_block(prompt: type[BasePrompt]) -> None:
+    assert _render_in(prompt, "Korean") == _render(prompt)
+    assert for_language(STYLE_RULES, "Korean") == STYLE_RULES
+    assert TERMINOLOGY_RULES.endswith(KOREAN_TERMINOLOGY)
+
+
+def test_the_evidence_engines_write_in_the_configured_language() -> None:
+    from scholar_lens.application.guide_engine import GUIDE_PROMPTS
+    from scholar_lens.application.paper_engine import PAPER_PROMPTS
+    from scholar_lens.application.survey_engine import SURVEY_PROMPTS
+
+    for prompts in (GUIDE_PROMPTS, PAPER_PROMPTS, SURVEY_PROMPTS):
+        assert KOREAN_STYLE in prompts.writer
+        assert prompts.for_language("Korean") == prompts
+        english = prompts.for_language("English")
+        assert KOREAN_STYLE not in english.writer
+        assert KOREAN_TERMINOLOGY not in english.writer
+        assert "Plain, natural prose" in english.writer
+        assert english.reader == prompts.reader
 
 
 def test_the_table_size_cap_has_one_source() -> None:

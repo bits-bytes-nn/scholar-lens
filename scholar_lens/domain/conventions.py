@@ -1,11 +1,12 @@
 """The blog's post conventions (categories, covers, tags, forbidden keys).
 
-The canonical file is the blog's ``_data/post_conventions.yml``; the same rules
-drive the blog's own lint, so a generated post and a hand-written one answer to
-one list. ``assets/post_conventions.yml`` is a copy for tests and offline runs
-(CI fails when it drifts), read by an adapter
+The governing file is your blog's ``_data/post_conventions.yml``; the same
+rules can drive the blog's own lint, so a generated post and a hand-written one
+answer to one list. ``assets/post_conventions.yml`` is the reference spec (the
+reference blog's file, the example to copy into a new blog), used for tests
+and runs without GitHub and read by an adapter
 (:mod:`scholar_lens.adapters.conventions_file`). At run time the blog's
-base-branch copy is read when the GitHub integration is configured, and the
+base-branch file is read when the GitHub integration is configured, and the
 run's conventions are passed to whatever needs them (the domain reads no
 file).
 
@@ -84,12 +85,31 @@ class PostConventions(BaseModel):
     # A translation is one post in each of these ``lang`` values.
     languages: list[str] = Field(default_factory=lambda: ["ko", "en"])
 
+    @property
+    def site_language(self) -> str:
+        """The ``lang`` of a post that sets none: the first of ``languages``."""
+        return self.languages[0] if self.languages else ""
+
+    @property
+    def translation_suffixes(self) -> tuple[str, ...]:
+        """The slug endings of a translation: ``-<lang>`` for each language
+        after the site's (``-en``)."""
+        return tuple(f"-{lang}" for lang in self.languages[1:])
+
+    def translation_slug(self, translation_id: str, lang: str | None) -> str:
+        """The slug (after the date) of the post in ``lang`` of a
+        translation pair: the id in the site's language, ``<id>-<lang>`` in
+        another of ``languages``."""
+        if lang and lang in self.languages[1:]:
+            return f"{translation_id}-{lang}"
+        return translation_id
+
     def page_title(self, title: str, category_type: str, lang: str | None) -> str:
         """The ``<title>`` the blog gives a post titled ``title`` (or by its
         ``seo_title``): with its type's ``title_suffix`` for ``lang``, a post
         without one being in the site's language, the first of ``languages``."""
         spec = self.types.get(category_type)
-        suffix = spec.title_suffix.get(lang or self.languages[0]) if spec else None
+        suffix = spec.title_suffix.get(lang or self.site_language) if spec else None
         return f"{title} {suffix}" if suffix else title
 
     def title_room(
