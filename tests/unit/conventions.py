@@ -12,5 +12,5 @@ BUNDLED = Path(__file__).resolve().parents[2] / "assets" / "post_conventions.yml
 
 
 def bundled_conventions() -> PostConventions:
-    """The conventions of the bundled copy."""
+    """The conventions of the reference spec."""
     return PostConventions.from_yaml(BUNDLED.read_text(encoding="utf-8"))

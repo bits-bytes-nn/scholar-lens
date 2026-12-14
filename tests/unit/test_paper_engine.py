@@ -337,6 +337,7 @@ def _run(post: str):  # type: ignore[no-untyped-def]
     engine = EvidencePaperEngine(
         model,
         PaperSettings(
+            title_suffix=" 논문 리뷰",
             language="Korean",
             post=post,  # type: ignore[arg-type]
             reader_tag="sonnet",
@@ -345,6 +346,22 @@ def _run(post: str):  # type: ignore[no-untyped-def]
         ),
     )
     return model, asyncio.run(engine.write("DPO", _paper(), abstract="We propose DPO."))
+
+
+@pytest.mark.parametrize(("language", "korean"), [("Korean", True), ("English", False)])
+def test_the_writer_follows_the_output_language(language: str, korean: bool) -> None:
+    from scholar_lens.domain.prompts.rules import KOREAN_STYLE
+
+    engine = EvidencePaperEngine(
+        ScriptedModel("review"),
+        PaperSettings(
+            title_suffix=" 논문 리뷰",
+            language=language,
+            post="review",
+            reader_tag="sonnet",
+        ),
+    )
+    assert (KOREAN_STYLE in engine.prompts.writer) is korean
 
 
 def test_a_scripted_review_run() -> None:
@@ -503,6 +520,7 @@ def test_the_minimum_total_is_in_the_posts_language(
     engine = EvidencePaperEngine(
         ScriptedModel("review"),
         PaperSettings(
+            title_suffix=" 논문 리뷰",
             language=language,
             post="review",
             reader_tag="sonnet",

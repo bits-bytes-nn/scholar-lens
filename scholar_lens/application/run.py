@@ -144,11 +144,37 @@ def blocking_notes(blocking: Sequence[str]) -> list[str]:
     return [f"Blocking: {b}" for b in blocking]
 
 
+def uses_blog(context: RunContext) -> bool:
+    """Whether the run reads the blog's own spec (GitHub enabled with a
+    repository), not the reference spec."""
+    github = context.config.resources.github
+    return bool(github.enabled and github.repo_name)
+
+
 def check_post_type(
-    spec: PostConventions, category: str, setting: str, *, artifact: str
+    spec: PostConventions,
+    category: str,
+    setting: str,
+    *,
+    artifact: str,
+    language: str | None = None,
+    on_blog: bool = True,
 ) -> None:
     """Fail before any model call when ``resources.github.<setting>`` cannot
-    label the post (publishing would reject it after the paid work)."""
+    label the post, or the post's ``language`` (``output_language``) is not
+    the blog's site language (publishing would reject the post, or the
+    validator misjudge it, after the paid work). Without a blog
+    (``on_blog`` False: the reference spec stands in) a language mismatch
+    only warns, so a trial run in another language works."""
+    if language is not None and (problem := spec.language_problem(language)):
+        if on_blog:
+            raise ValueError(f"output_language: {problem}")
+        logger.warning(
+            "output_language: %s Writing anyway: GitHub is disabled, so the "
+            "reference spec stands in for your blog, and its site-language "
+            "checks (alt-text language) may misjudge the post.",
+            problem,
+        )
     paper = artifact in PAPER_KINDS
     if problem := spec.type_problem(category, paper=paper, artifact=artifact):
         raise ValueError(
@@ -170,7 +196,7 @@ def refresh_conventions(context: RunContext, request: PublishRequest) -> None:
         # Never loaded: the publisher reads the current ones now.
         return
     try:
-        fresh = context.blog.conventions(fallback=False)
+        fresh = context.blog.conventions()
     except Exception as e:  # noqa: BLE001 - the run's conventions still apply
         logger.warning(
             "Could not re-read the blog's post conventions before publishing "

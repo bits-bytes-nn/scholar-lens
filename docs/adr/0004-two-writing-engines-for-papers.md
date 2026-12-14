@@ -1,5 +1,7 @@
 # 0004. 리뷰·요약은 두 엔진을 함께 둔다
 
+> Maintainer design notes, in Korean. The English overview is [architecture.md](../architecture.md); setup is in [getting-started.md](../getting-started.md).
+
 - 상태: 채택
 - 대체: ADR 0003의 삭제 기준(`legacy/`와 전용 설정 삭제)
 - 관련: `docs/engine.md` 5.1절, 8장 E9, `explanation.engine`, `summary.engine`

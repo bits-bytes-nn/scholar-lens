@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import pytest
@@ -18,15 +19,20 @@ from scholar_lens.adapters.bedrock.prompts.survey import SurveyFinalizationPromp
 from scholar_lens.adapters.bedrock.prompts.tech_guide import TechGuideTaxonomyPrompt
 from scholar_lens.adapters.conventions_file import load_local_conventions
 from scholar_lens.domain.markdown.lint import style_hits, writing_issues
+from scholar_lens.domain.prompts import rules
 from scholar_lens.domain.prompts.rules import (
     DESCRIPTION_CHARS,
+    GENERAL_NATURALNESS_CHECK,
     KOREAN_STYLE,
+    KOREAN_TERMINOLOGY,
     MATH_RULES,
     NATURALNESS_CHECK,
     PAPER_TABLE_RULES,
     READER_PROFILE,
+    STYLE_RULES,
     TABLE_SIZE_RULE,
     TERMINOLOGY_RULES,
+    for_language,
 )
 from scholar_lens.sections_engine.prompts.review import (
     PaperEditPrompt,
@@ -256,6 +262,218 @@ def test_korean_style_examples_agree_with_the_lint() -> None:
     assert not style_hits("값이 된다. 학습에서 씁니다. 단계는 셋입니다.\n")
     for example in ("되어진다", "에 있어서", '"셋입니다:"', '"셋입니다."'):
         assert example in KOREAN_STYLE
+
+
+def _render_in(prompt: type[BasePrompt], language: str) -> str:
+    template = prompt.get_prompt(language)
+    messages = template.format_messages(**{v: "X" for v in template.input_variables})
+    return "\n".join(str(m.content) for m in messages)
+
+
+def _every_prompt_class() -> list[type[BasePrompt]]:
+    """Every BasePrompt subclass of the prompt packages."""
+    import importlib
+    import pkgutil
+
+    from scholar_lens.adapters.bedrock import prompts as adapter_prompts
+    from scholar_lens.sections_engine import prompts as sections_prompts
+
+    for package in (adapter_prompts, sections_prompts):
+        for module in pkgutil.iter_modules(package.__path__, f"{package.__name__}."):
+            importlib.import_module(module.name)
+    found: list[type[BasePrompt]] = []
+    stack = list(BasePrompt.__subclasses__())
+    while stack:
+        cls = stack.pop()
+        found.append(cls)
+        stack.extend(cls.__subclasses__())
+    return sorted(set(found), key=lambda c: f"{c.__module__}.{c.__qualname__}")
+
+
+def _korean_parts(text: str) -> list[str]:
+    """The registered Korean-only parts ``text`` contains."""
+    return [part for part, _ in rules._KOREAN_ONLY if part in text]
+
+
+# Every prompt whose templates carry a Korean-only part (style blocks,
+# Korean examples), found rather than listed.
+KOREAN_PROMPTS = [
+    c
+    for c in _every_prompt_class()
+    if _korean_parts(c.system_prompt_template + c.human_prompt_template)
+]
+
+
+def test_the_korean_prompts_are_found() -> None:
+    names = {c.__name__ for c in KOREAN_PROMPTS}
+    assert {c.__name__ for c in KOREAN_WRITERS + CHECKERS} <= names
+
+
+# The Korean-only parts follow the configured output language: a post in
+# another language gets the general rules and a general naturalness check.
+@pytest.mark.parametrize("prompt", KOREAN_PROMPTS, ids=lambda c: c.__name__)
+def test_korean_parts_reach_korean_posts_only(prompt: type[BasePrompt]) -> None:
+    korean = _render_in(prompt, "Korean")
+    english = _render_in(prompt, "English")
+    assert korean == _render(prompt)  # byte-identical to the default
+    assert _korean_parts(korean)
+    assert _korean_parts(english) == []
+
+
+def test_an_english_checker_carries_the_general_naturalness_check() -> None:
+    text = _render_in(PaperSectionCheckPrompt, "English")
+    assert text.count(GENERAL_NATURALNESS_CHECK.strip()) == 1
+    assert "Plain, natural prose" in text and "다-form" not in text
+    assert NATURALNESS_CHECK.strip() not in text
+
+
+def test_the_blocks_are_registered_as_korean_only() -> None:
+    for block in (KOREAN_STYLE, KOREAN_TERMINOLOGY, NATURALNESS_CHECK):
+        assert block in [part for part, _ in rules._KOREAN_ONLY]
+    assert for_language(STYLE_RULES, "Korean") == STYLE_RULES
+    assert TERMINOLOGY_RULES.endswith(KOREAN_TERMINOLOGY)
+    # A replaced example keeps the rule readable.
+    english = for_language(rules.NUMBER_RULES, "English")
+    assert "- A relative gain is not %p" in english
+    assert '"ahead on every benchmark" only with no reported loss' in english
+
+
+@pytest.mark.parametrize("name", ["GUIDE_PROMPTS", "PAPER_PROMPTS", "SURVEY_PROMPTS"])
+def test_the_evidence_engines_write_in_the_configured_language(name: str) -> None:
+    import dataclasses
+
+    from scholar_lens.application import guide_engine, paper_engine, survey_engine
+
+    modules = (guide_engine, paper_engine, survey_engine)
+    prompts = next(getattr(m, name) for m in modules if hasattr(m, name))
+    assert prompts.for_language("Korean") == prompts
+    english = prompts.for_language("English")
+    assert KOREAN_STYLE in prompts.writer and "Plain, natural prose" in english.writer
+    for field in dataclasses.fields(prompts):
+        assert _korean_parts(getattr(english, field.name)) == [], field.name
+
+
+_HANGUL = re.compile(r"[가-힣ㄱ-ㆎ]")
+# A quoted span: straight or curly double quotes or backticks, across lines.
+_QUOTED = re.compile(r'"[^"]*"|“[^”]*”|`[^`]*`')
+
+
+def _every_prompt_text() -> dict[str, str]:
+    """Every prompt text a run can send: the BasePrompt templates and the
+    module-level prompt strings of the prompt packages."""
+    import importlib
+    import pkgutil
+
+    from scholar_lens.domain import prompts as domain_prompts
+
+    texts = {
+        c.__name__: c.system_prompt_template + "\n" + c.human_prompt_template
+        for c in _every_prompt_class()
+    }
+    module = importlib.import_module
+    for module_info in pkgutil.iter_modules(
+        domain_prompts.__path__, f"{domain_prompts.__name__}."
+    ):
+        for name, value in vars(module(module_info.name)).items():
+            if isinstance(value, str) and name.isupper():
+                texts[f"{module_info.name}.{name}"] = value
+    return texts
+
+
+@pytest.mark.parametrize("name", sorted(_every_prompt_text()))
+def test_an_english_prompt_has_hangul_only_in_quoted_examples(name: str) -> None:
+    """In a prompt for an English post, Hangul appears only inside a quoted
+    span (an example of the blog's wording, as for any language) or on a
+    Markdown heading line (the fixed headings a non-Korean post translates,
+    as the prompt says), and no quoted example is a Korean grammar pattern
+    ("~다", "~하려고"): a rule about Korean endings is Korean-only."""
+    english = for_language(_every_prompt_text()[name], "English")
+    grammar = [
+        q
+        for q in _QUOTED.findall(english)
+        if q[1:].lstrip().startswith("~") and _HANGUL.search(q)
+    ]
+    assert grammar == []
+    stray = [
+        line.strip()
+        for line in _QUOTED.sub("", english).splitlines()
+        if _HANGUL.search(line) and not line.strip().startswith("#")
+    ]
+    assert stray == []
+    assert _korean_parts(english) == []
+
+
+def _engines(language: str) -> list[Any]:
+    """The four evidence engines of a post in ``language``."""
+    from unittest.mock import MagicMock
+
+    from scholar_lens.application.guide_engine import (
+        EvidenceGuideEngine,
+        GuideSettings,
+    )
+    from scholar_lens.application.paper_engine import EvidencePaperEngine, PaperSettings
+    from scholar_lens.application.survey_engine import (
+        EngineSettings,
+        EvidenceSurveyEngine,
+    )
+
+    model = MagicMock()
+    paper = [
+        EvidencePaperEngine(
+            model,
+            PaperSettings(
+                language=language, post=post, reader_tag="t", title_suffix=""
+            ),
+        )
+        for post in ("review", "summary")
+    ]
+    guide = EvidenceGuideEngine(
+        model, GuideSettings(language=language, title_max_length=70, reader_tag="t")
+    )
+    survey = EvidenceSurveyEngine(
+        model,
+        MagicMock(),
+        EngineSettings(language=language, title_max_length=70, reader_tag="t"),
+    )
+    return [*paper, guide, survey]
+
+
+def _sent(engine: Any) -> dict[str, str]:
+    """Every system prompt an engine holds to send: its stage prompts, the
+    outline and whole-post parts, and the whole-post reads it composed."""
+    import dataclasses
+
+    texts = {
+        f"prompts.{f.name}": getattr(engine.prompts, f.name)
+        for f in dataclasses.fields(engine.prompts)
+    }
+    texts |= {
+        f"post_prompts.{f.name}": getattr(engine.post_prompts, f.name)
+        for f in dataclasses.fields(engine.post_prompts)
+    }
+    texts |= {f"pass.{k}": v for k, v in engine.pass_systems.items()}
+    return texts
+
+
+def test_what_the_engines_send_follows_the_language() -> None:
+    for engine in _engines("English"):
+        for name, text in _sent(engine).items():
+            assert _korean_parts(text) == [], (type(engine).__name__, name)
+    korean = [text for e in _engines("Korean") for text in _sent(e).values()]
+    assert any("~다" in text for text in korean)  # the Korean outline keeps it
+
+
+def test_korean_parts_reach_the_engines_only_through_gated_prompts() -> None:
+    """A domain prompt string with a Korean-only part is part of a prompt
+    the engines route through for_language; one sent another way (as
+    FINAL_SYSTEM is) would reach English posts as is."""
+    gated = [text for e in _engines("Korean") for text in _sent(e).values()]
+    gated += [
+        c.system_prompt_template + c.human_prompt_template for c in KOREAN_PROMPTS
+    ]
+    for name, text in _every_prompt_text().items():
+        if _korean_parts(text) and "." in name:  # a module-level string
+            assert any(text in g for g in gated), name
 
 
 def test_the_table_size_cap_has_one_source() -> None:

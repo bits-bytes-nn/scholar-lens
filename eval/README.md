@@ -1,6 +1,8 @@
 # Evaluation
 
-How post quality is measured. The protocol and the adoption rule are in [ADR 0002](../docs/adr/0002-evaluation-protocol.md); the judging steps in [JUDGE.md](./JUDGE.md); the rubric in [ARTIFACT_RUBRIC.md](./ARTIFACT_RUBRIC.md); every measurement, in time order, in [RESULTS.md](./RESULTS.md) (Korean).
+How post quality is measured. The sets and results are the maintainer's ground truth, drawn from the reference blog (bits-bytes-nn/bits-bytes-nn.github.io) and its hand-fixed posts: the harness (metrics, blind comparison, claim replay) is reusable on your own posts, the data is not. Build your own sets in the same format to evaluate a change for your blog.
+
+The protocol and the adoption rule are in [ADR 0002](../docs/adr/0002-evaluation-protocol.md); the judging steps in [JUDGE.md](./JUDGE.md); the rubric in [ARTIFACT_RUBRIC.md](./ARTIFACT_RUBRIC.md); every measurement, in time order, in [RESULTS.md](./RESULTS.md) (Korean).
 
 ## Layout
 

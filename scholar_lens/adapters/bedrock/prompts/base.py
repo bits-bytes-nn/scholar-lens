@@ -11,6 +11,7 @@ from langchain_core.prompts import (
 )
 
 from scholar_lens.domain.prompt_safety import register_prompt_templates
+from scholar_lens.domain.prompts.rules import KOREAN, for_language
 
 # Shared writing rules for the review, summary and guide prompts live in
 # scholar_lens.domain.prompts.rules: each block states one concern once and
@@ -64,12 +65,15 @@ class BasePrompt(ABC):
                 )
 
     @classmethod
-    def get_prompt(cls) -> ChatPromptTemplate:
+    def get_prompt(cls, language: str = KOREAN) -> ChatPromptTemplate:
+        """The prompt for a post in ``language`` (the configured output
+        language): Korean-only style blocks apply to Korean posts only
+        (:func:`~scholar_lens.domain.prompts.rules.for_language`)."""
         instance = cls(
             input_variables=cls.input_variables,
             output_variables=cls.output_variables,
-            system_prompt_template=cls.system_prompt_template,
-            human_prompt_template=cls.human_prompt_template,
+            system_prompt_template=for_language(cls.system_prompt_template, language),
+            human_prompt_template=for_language(cls.human_prompt_template, language),
         )
         return ChatPromptTemplate.from_messages(
             [

@@ -1,5 +1,7 @@
 # 0003. 리뷰·요약은 근거 장부 엔진이 가린 비교에서 이길 때까지 이전 엔진을 기본으로 둔다
 
+> Maintainer design notes, in Korean. The English overview is [architecture.md](../architecture.md); setup is in [getting-started.md](../getting-started.md).
+
 - 상태: 일부 대체(ADR 0004). 기본값 결정은 유효하고, 삭제 기준은 0004가 대체합니다.
 - 관련: `docs/engine.md` 1장(코드·아키텍처), 8장 E9, `explanation.engine`, `summary.engine`
 

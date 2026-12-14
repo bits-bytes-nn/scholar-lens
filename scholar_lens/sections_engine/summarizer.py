@@ -122,8 +122,11 @@ class PaperSummarizer(RetryableBase, TokenBudgetGuard):
         callbacks: list[Any] | None = None,
         llm_factory: BedrockLanguageModelFactory | None = None,
         check_claims: bool = True,
+        title_suffix: str,
     ) -> None:
         self.language = language
+        # What the blog's <title> appends to a summary ("" for none).
+        self.title_suffix = title_suffix
         self.translation_guideline = translation_guideline or []
         self.summary_model_id = summary_model_id
         self.notes: list[str] = []
@@ -182,7 +185,7 @@ class PaperSummarizer(RetryableBase, TokenBudgetGuard):
             callbacks=callbacks or None,
         )
         return (
-            prompt_cls.get_prompt()
+            prompt_cls.get_prompt(self.language)
             | RunnableLambda(with_cache_points(prompt_cls))
             | llm
             | HTMLTagOutputParser(tag_names=prompt_cls.output_variables or [])
@@ -231,7 +234,7 @@ class PaperSummarizer(RetryableBase, TokenBudgetGuard):
             self.notes.append("Summary " + "; ".join(problems) + ": fix it.")
             if description_markup(description):
                 description = ""  # the blog fails markup; it derives one instead
-        page_title = paper_page_title(paper.title, korean=self.language == "Korean")
+        page_title = paper_page_title(paper.title, self.title_suffix)
         if description and len(" ".join(description.split())) <= len(page_title):
             # The blog fails a description no longer than the page title.
             self.notes.append(

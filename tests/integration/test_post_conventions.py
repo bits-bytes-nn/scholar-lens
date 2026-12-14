@@ -14,7 +14,11 @@ from scholar_lens.adapters.conventions_file import (
     load_local_conventions,
 )
 from scholar_lens.adapters.github import conventions as post_conventions
-from scholar_lens.adapters.github.conventions import load_conventions
+from scholar_lens.adapters.github.conventions import (
+    BlogConventionsUnavailableError,
+    MissingBlogConventionsError,
+    load_conventions,
+)
 from scholar_lens.domain import conventions as domain_conventions
 
 
@@ -110,39 +114,34 @@ class TestLoadConventions:
             return outcome
 
         monkeypatch.setattr(post_conventions, "fetch_blog_conventions", fetch)
+        monkeypatch.setattr(post_conventions, "_sleep", lambda seconds: None)
 
-    def test_blog_unused_returns_the_bundled_copy(self, local: Any) -> None:
+    def test_blog_unused_returns_the_reference_spec(self, local: Any) -> None:
         assert (
             load_conventions(repo_name="o/r", branch="main", token=None, use_blog=False)
             == local
         )
 
-    @pytest.mark.parametrize(
-        "outcome", [requests.ConnectionError("down"), None], ids=["network", "404"]
-    )
-    def test_unreachable_blog_falls_back(
-        self, monkeypatch: pytest.MonkeyPatch, local: Any, outcome: Any
-    ) -> None:
-        self._fetch(monkeypatch, outcome)
-        assert (
+    def test_an_unreachable_blog_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # With GitHub enabled the reference spec is never a stand-in: the PR
+        # would fail too, and the re-read before publishing must not mistake
+        # it for a blog change.
+        self._fetch(monkeypatch, requests.ConnectionError("down"))
+        with pytest.raises(BlogConventionsUnavailableError) as error:
             load_conventions(repo_name="o/r", branch="main", token=None, use_blog=True)
-            == local
-        )
+        assert "o/r@main" in str(error.value) and "enabled: false" in str(error.value)
+        assert isinstance(error.value.__cause__, requests.ConnectionError)
 
-    def test_without_fallback_an_unreachable_blog_raises(
+    def test_a_blog_without_the_file_is_a_setup_error(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # The re-read before publishing must not mistake the bundled copy
-        # for a blog change.
-        self._fetch(monkeypatch, requests.ConnectionError("down"))
-        with pytest.raises(requests.ConnectionError):
-            load_conventions(
-                repo_name="o/r",
-                branch="main",
-                token=None,
-                use_blog=True,
-                fallback=False,
-            )
+        # The reference spec describes another blog: a run must not write to
+        # it silently, and the message says how to set the blog up.
+        self._fetch(monkeypatch, None)
+        with pytest.raises(MissingBlogConventionsError) as error:
+            load_conventions(repo_name="o/r", branch="main", token=None, use_blog=True)
+        assert "o/r@main has no _data/post_conventions.yml" in str(error.value)
+        assert "Copy assets/post_conventions.yml" in str(error.value)
 
     def test_blog_rules_win_when_they_differ(
         self, monkeypatch: pytest.MonkeyPatch, local: Any
@@ -178,3 +177,79 @@ def test_fetch_blog_posts_fails_when_most_posts_are_unreadable(
     with pytest.raises(RuntimeError, match="2 of 3"):
         post_conventions.fetch_blog_posts("o/r", "feat/x", None)
     assert requested[0].endswith("/git/trees/feat%2Fx")
+
+
+class TestSiteLanguage:
+    """Posts are written in the blog's site language (the spec's first)."""
+
+    @pytest.mark.parametrize(
+        ("languages", "output", "ok"),
+        [
+            (["ko", "en"], "Korean", True),
+            (["ko", "en"], "English", False),
+            (["en"], "English", True),
+            (["en", "ko"], "Korean", False),
+            (["ja"], "Japanese", True),
+            # A name without a known code is not checked.
+            (["ko"], "Klingon", True),
+        ],
+    )
+    def test_the_output_language_must_be_the_site_language(
+        self, languages: list[str], output: str, ok: bool
+    ) -> None:
+        spec = load_local_conventions().model_copy(update={"languages": languages})
+        assert (spec.language_problem(output) == "") is ok
+
+    def test_a_mismatch_stops_before_any_model_call(self) -> None:
+        from scholar_lens.application.run import check_post_type
+
+        spec = load_local_conventions()
+        with pytest.raises(ValueError, match="output_language: 'English' \\(en\\)"):
+            check_post_type(
+                spec,
+                "Paper Reviews",
+                "review_category",
+                artifact="review",
+                language="English",
+            )
+        check_post_type(
+            spec,
+            "Paper Reviews",
+            "review_category",
+            artifact="review",
+            language="Korean",
+        )
+
+    def test_the_spec_must_list_a_language(self) -> None:
+        data = yaml.safe_load(LOCAL_CONVENTIONS_PATH.read_text(encoding="utf-8"))
+        for languages in ([], None):
+            data["languages"] = languages
+            if languages is None:
+                del data["languages"]
+            with pytest.raises(ValueError, match="languages"):
+                domain_conventions.PostConventions.model_validate(data)
+
+
+class TestPaperTitleSuffix:
+    """The early description check measures the blog's own <title>."""
+
+    def test_the_page_title_is_the_title_and_the_blogs_suffix(self) -> None:
+        from scholar_lens.domain.validation import paper_page_title
+
+        assert paper_page_title("T", " 논문 리뷰") == "T 논문 리뷰"
+        assert paper_page_title("T", "") == "T"
+
+    def test_the_run_takes_it_from_the_spec(self) -> None:
+        from types import SimpleNamespace
+
+        from scholar_lens.application.use_cases.paper import paper_title_suffix
+        from scholar_lens.configs import Config
+
+        config = Config()
+        spec = load_local_conventions()
+        context = SimpleNamespace(config=config, require_conventions=lambda: spec)
+        assert paper_title_suffix(context, "review") == " 논문 리뷰"  # type: ignore[arg-type]
+        assert paper_title_suffix(context, "summary") == " 논문 요약"  # type: ignore[arg-type]
+        english = spec.model_copy(update={"languages": ["en"]})
+        context.require_conventions = lambda: english
+        assert paper_title_suffix(context, "review") == ""  # type: ignore[arg-type]

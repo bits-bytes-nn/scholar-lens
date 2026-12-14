@@ -1032,7 +1032,7 @@ _VERIFICATION_HEDGE = re.compile(
 # 있어"). A bare "에 있어서" (also "in" in Korean) and patterns that are normal
 # Korean in moderation ("에 대한", "~라는 점") are left to the LLM checkers.
 # The conventions' `prose` patterns (the blog's lint compiles them from
-# there); tests/unit/test_markdown_lint.py holds these to the bundled copy.
+# there); tests/unit/test_markdown_lint.py holds these to the reference spec.
 TRANSLATIONESE = re.compile(
     r"되어[지진져집]|보여[지진져]|에 있어(?:서[는도의](?! 안)|[는의])|[음함]에 있어(?![야요])"
 )

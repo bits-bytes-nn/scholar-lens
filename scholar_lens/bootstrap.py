@@ -119,16 +119,15 @@ class AwsRunContext(RunContext):
 # ---- the blog -----------------------------------------------------------------
 
 
-def load_run_conventions(config: Config, *, fallback: bool = True) -> PostConventions:
-    """The blog's base-branch conventions when GitHub is configured, else the
-    bundled copy (``fallback`` False: an unreachable blog raises)."""
+def load_run_conventions(config: Config) -> PostConventions:
+    """The blog's base-branch conventions when GitHub is configured (an
+    unreachable blog raises), else the reference spec."""
     github = config.resources.github
     return load_conventions(
         repo_name=github.repo_name,
         branch=github.base_branch,
         token=os.getenv(EnvVars.GITHUB_TOKEN.value),
         use_blog=github.enabled,
-        fallback=fallback,
     )
 
 
@@ -152,8 +151,8 @@ class ConfiguredBlog:
     def __init__(self, config: Config) -> None:
         self.config = config
 
-    def conventions(self, *, fallback: bool = True) -> PostConventions:
-        return load_run_conventions(self.config, fallback=fallback)
+    def conventions(self) -> PostConventions:
+        return load_run_conventions(self.config)
 
     def posts(self) -> list[BlogPost]:
         return load_run_blog_posts(self.config)
@@ -515,11 +514,15 @@ class PaperToolkit:
         )
 
     def sections(self) -> sections_writers.SectionsPaperWriter:
+        spec = self.context.require_conventions()
+        github = self.config.resources.github
         return sections_writers.SectionsPaperWriter(
             explanation=self.config.explanation,
             summary=self.config.summary,
             language=self.config.output_language,
             boto_session=self.context.bedrock_boto_session,
+            review_title_suffix=spec.page_title("", github.review_category, None),
+            summary_title_suffix=spec.page_title("", github.summary_category, None),
         )
 
 

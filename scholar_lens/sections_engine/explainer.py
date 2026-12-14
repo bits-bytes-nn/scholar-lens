@@ -298,9 +298,12 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
         max_total_tokens: int | None = None,
         max_cost_usd: float | None = None,
         llm_factory: BedrockLanguageModelFactory | None = None,
+        title_suffix: str,
     ) -> None:
         self.paper = paper
         self.language = language
+        # What the blog's <title> appends to a review ("" for none).
+        self.title_suffix = title_suffix
         self.callbacks = callbacks or []
         self._init_token_budget(self.callbacks, max_total_tokens, max_cost_usd)
         self.citation_summarizer = citation_summarizer
@@ -406,7 +409,7 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             model_id, temperature=0.0, callbacks=self.callbacks or None, **kwargs
         )
         return (
-            prompt_cls.get_prompt()
+            prompt_cls.get_prompt(self.language)
             | RunnableLambda(with_cache_points(prompt_cls))
             | llm
             | output_parser
@@ -1070,9 +1073,7 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 # a description it derives one from the TL;DR.
                 final["description"] = ""
         final = await self._checked_claims(payload, final)
-        page_title = paper_page_title(
-            self.paper.title, korean=self.language == "Korean"
-        )
+        page_title = paper_page_title(self.paper.title, self.title_suffix)
         description = " ".join(final["description"].split())
         if description and len(description) <= len(page_title):
             # The blog fails a description no longer than the page title.
@@ -1229,9 +1230,7 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
         repaired answer's (written with the fix), else the kept one, else ""
         (the blog derives one). It must pass the description rules and be
         longer than the page title, which the blog requires."""
-        page_title = paper_page_title(
-            self.paper.title, korean=self.language == "Korean"
-        )
+        page_title = paper_page_title(self.paper.title, self.title_suffix)
         for description in (answer["description"], final["description"]):
             if (
                 description

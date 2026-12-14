@@ -1,5 +1,7 @@
 # Scholar-Lens 설계 문서
 
+> Maintainer design notes, in Korean. The English overview is [architecture.md](./architecture.md); setup is in [getting-started.md](./getting-started.md).
+
 현재 코드의 동작을 설명하는 기술 참조 문서입니다. 설치는 [README](../README.ko.md), CLI 옵션 전체는 [usage.md](./usage.md), 글쓰기 원칙은 [writing-principles.md](./writing-principles.md)에 있고, 이 문서는 그 뒤에서 무엇이 어떻게 돌아가는지를 다룹니다. 코드 위치는 `파일::심볼` 형식으로 적습니다.
 
 ## 목차
@@ -90,7 +92,7 @@ domain (순수 코드: 모델, 규칙, 검증, Markdown, 프롬프트 본문)
 | `adapters/github/` | 발행기(`publisher.py`), 블로그 브랜치·PR 동기화(`blog_sync.py`), 블로그 규칙·글 조회(`conventions.py`) |
 | `adapters/agentcore/` | AgentCore Code Interpreter 샌드박스(`code_interpreter.py`), AgentCore Web Search(`web_search.py`) |
 | `adapters/code/`, `adapters/packages/`, `adapters/http/`, `adapters/retry.py` | 저장소 복제와 코드 요약, PyPI, SSRF 방지·IP 고정 전송·속도 제한, 재시도 정책 |
-| `adapters/files.py`, `adapters/conventions_file.py`, `adapters/checkpoint_version.py` | 로컬 경로와 실행 버킷의 `s3://` 경로 입출력(`Files` 포트), 블로그 규칙 사본(`assets/post_conventions.yml`) 읽기, 단계 중간 저장점을 만든 코드의 해시 |
+| `adapters/files.py`, `adapters/conventions_file.py`, `adapters/checkpoint_version.py` | 로컬 경로와 실행 버킷의 `s3://` 경로 입출력(`Files` 포트), 기준 명세(`assets/post_conventions.yml`) 읽기, 단계 중간 저장점을 만든 코드의 해시 |
 | `sections_engine/` | sections 엔진(리뷰·요약의 두 엔진 중 하나, 4.4절의 근거 장부 엔진과 같은 포트 뒤): 리뷰(`explainer.py`), 요약(`summarizer.py`), 표적 수정 검사(`section_loop.py`), 인용 요약, 메모리 안 코드 색인(`code_index.py`, `InMemoryVectorStore`), 임베딩, 배치 처리, 프롬프트, 포트 구현(`writers.py`) |
 | `scripts/` | CDK 스택, CI synth 검사, 비밀값 기록, 블로그 규칙 불일치 검사 |
 
@@ -248,7 +250,7 @@ LLM 라우팅 호출 없이 계획을 따릅니다(`PaperReviewer._enrich`). 참
 
 ### 4.2 기술 가이드
 
-`application/use_cases/guide.py::run_guide` 순서입니다. 자료 수집(1–4단계)은 `adapters/web/guide_research.py::TechGuideGenerator.gather`, 집필(5단계)은 근거 장부 엔진(`application/use_cases/guide.py::write_guide_with_evidence` → `application/guide_engine.py::EvidenceGuideEngine`)이 맡습니다. 설계 배경은 `docs/redesign.md` 3장, 평가 결과는 `eval/RESULTS.md` 3절입니다.
+`application/use_cases/guide.py::run_guide` 순서입니다. 자료 수집(1–4단계)은 `adapters/web/guide_research.py::TechGuideGenerator.gather`, 집필(5단계)은 근거 장부 엔진(`application/use_cases/guide.py::write_guide_with_evidence` → `application/guide_engine.py::EvidenceGuideEngine`)이 맡습니다. 설계 배경은 `docs/history/redesign.md` 3장, 평가 결과는 `eval/RESULTS.md` 3절입니다.
 
 1. 문서 URL(위치 인자, 0개 이상)과 범위 안 하위 페이지를 수집합니다(`adapters/web/research.py::WebResearcher.research`). 참고 자료 URL(`--reference`를 반복해 0개 이상, `JobRequest.reference_urls`: 논문, 설계 문서, 심층 분석 글, 발표 페이지)은 하위 페이지 없이 가져와 참고 자료로 표시합니다(`PageContent.user_reference`). 공식 문서의 호스트와 버전(`OfficialDocs`)은 문서 URL로만 정하므로 참고 자료는 공식 문서가 되지 않습니다. 단, 요청한 문서와 같은 호스트·호환 버전의 페이지는 참고 자료로 넘겨도 공식 문서로 다루고, 문서 URL과 같은 참고 자료 URL은 문서로만 다루고 출처 목록에도 한 번만 넣습니다. 같은 페이지를 여러 표기로 주거나(대소문자, 끝 `/`), 같은 arXiv 논문을 초록·PDF·HTML·버전별 링크로 주어도 한 번만 가져옵니다(`domain/research.py::page_key`). 리디렉션으로 이미 가진 페이지에 도착한 참고 자료와 검색 결과도 다시 넣지 않습니다. 읽지 못한 참고 자료는 PR 체크리스트에 올립니다. 문서 URL 없이 참고 자료만 주면 공식 문서가 없는 가이드가 되며, 그 사실을 PR 체크리스트에 올립니다. arXiv 논문 링크(초록·PDF·HTML)는 검색 결과든 입력이든 논문의 HTML 렌더링(`arxiv.org/html/<id>`)으로 읽습니다(`domain/research.py::arxiv_paper_urls`). 렌더링이 없거나(404) 변환 실패 안내문뿐이면(읽을 수 있는 글자가 파서의 `MIN_PARSED_TEXT_CHARS` 미만) 초록 페이지를 한 번 읽습니다. 429·5xx·시간 초과·연결 오류는 대체 페이지로 넘어가지 않고 가져오기 실패로 기록하므로, 모든 입력이 이런 이유로 실패하면 `SourceFetchError`(재시도 가능한 실패)가 됩니다. 이 계층은 재시도하지 않습니다. arXiv로 가는 모든 요청은 arXiv API 클라이언트와 같은 프로세스 전역 제한기(`adapters/http/rate_limit.py::ARXIV_RATE_LIMITER`, 3초에 1회)를 거치고, 429를 받으면 이후 arXiv 요청을 `Retry-After`(없으면 30초, 최대 60초: `adapters/http/rate_limit.py::MAX_RETRY_AFTER_SECONDS`)만큼 미룹니다. 논문의 SVG 그림(`<object type="image/svg+xml">`)도 `<img>`처럼 이미지 목록에 넣고, 본문 텍스트의 이미지 마커는 목록에 남은 이미지만 남깁니다. `--reference`는 HTML 페이지나 arXiv 링크여야 하며, arXiv가 아닌 PDF는 읽지 않습니다.
 2. 관련성 판정(`TechGuideRelevancePrompt`)을 문서 페이지와 그 하위 페이지만으로(문서 URL이 없으면 참고 자료로) 먼저 합니다. 통과하지 못하면 `NotTechnicalContentError`로 거부하므로 검색 비용이 들지 않습니다. 같은 호출이 문서가 다루는 명령·패키지 이름(`<commands>`)도 돌려주며, 시드 페이지에 단어로 나오는 이름만 씁니다. 하나도 없으면 이름 없이 진행하며, 사이트 호스트에서 이름을 짐작하지 않습니다(`domain/research.py::product_names`).
@@ -297,7 +299,7 @@ OpenAlex는 arXiv 시대 ML 논문의 인용 수를 크게 적게 세고(실측:
 
 #### 4.3.1 쓰기 단계
 
-`application/use_cases/survey_write.py::run_survey_write` 순서입니다. 블로그 글 규칙(`RunContext.require_conventions`, 6.1)에 `resources.github.survey_category`(기본 `Paper Surveys`) 유형이 없으면 모델을 부르기 전에 실패합니다. 블로그 규칙에서 이 유형은 `paper`가 아니므로 `paper_author`·`paper_doi`·`subtitle`이 없습니다. 글은 근거 장부 엔진(`application/use_cases/survey_write.py::write_survey_with_evidence` → `application/survey_engine.py::EvidenceSurveyEngine`)이 씁니다. 설계 배경은 `docs/redesign.md` 3장, 평가 결과는 `eval/RESULTS.md` 2절입니다.
+`application/use_cases/survey_write.py::run_survey_write` 순서입니다. 블로그 글 규칙(`RunContext.require_conventions`, 6.1)에 `resources.github.survey_category`(기본 `Paper Surveys`) 유형이 없으면 모델을 부르기 전에 실패합니다. 블로그 규칙에서 이 유형은 `paper`가 아니므로 `paper_author`·`paper_doi`·`subtitle`이 없습니다. 글은 근거 장부 엔진(`application/use_cases/survey_write.py::write_survey_with_evidence` → `application/survey_engine.py::EvidenceSurveyEngine`)이 씁니다. 설계 배경은 `docs/history/redesign.md` 3장, 평가 결과는 `eval/RESULTS.md` 2절입니다.
 
 1. **계획 재검증**(`load_plan`, `domain/survey/post.py::normalize_plan_data`): 계획 파일(로컬 또는 같은 버킷의 S3)을 JSON으로 읽고, 논문 ID를 계획 ID로 정규화하고(arXiv URL·doi.org 링크 → 버전 없는 arXiv ID·DOI), 빠진 논문을 가리키는 간선과 논문이 없어진 계보는 버리고 메모로 남깁니다. 제목이나 URL이 없는 논문(손으로 더한 논문)은 `id`, `lineage`, `role`만 있으면 되고, arXiv ID는 DataCite, DOI는 OpenAlex(그 논문에 arXiv ID가 있으면 초록은 DataCite의 arXiv 초록)에서 채웁니다(`PaperIndex`, `fill_metadata`). URL은 색인 레코드가 아니라 ID로 만듭니다(`domain/ids.py::paper_url`: arXiv 초록 페이지, 그 밖에는 `doi.org`). 그다음 `SurveyPlan`으로 검증하고 논문을 날짜순(날짜 없는 논문은 끝)으로 다시 정렬합니다. 논문의 `url`은 그 ID를 가리켜야 합니다(`PlanPaper`, `paper_link_key`로 비교하므로 arXiv PDF·버전·arXiv DOI 표기는 허용). 편집하다 한 ID에 다른 논문의 제목·URL이 붙으면 사용자가 어느 논문을 뜻했는지 코드가 알 수 없으므로 고치지 않고 거부하며, 오류는 그 논문의 ID·제목·URL과 고칠 방법(ID의 URL로 바꾸거나, 제목과 URL을 지워 색인에서 다시 채우기)을 알립니다. 색인이 모르는 논문, JSON이 아닌 파일, 스키마 위반(모르는 계보, 잘못된 역할, ID와 다른 논문을 가리키는 URL 등)은 `SurveyInputError`(rejected)입니다.
 2. **참고 자료 글**(`read_references`): 계획의 `article` 자료를 계획 단계처럼 다시 읽습니다(캐시하지 않음, `paper` 자료는 읽지 않음). 읽지 못한 글은 빠지고 PR 메모로 남습니다. 읽은 글의 발췌(`reference_excerpts`, 주제와 관련 큰 부분, 모두 8,000자 안)는 개요와 분야를 짜는 절(도입, 교차, 통찰)에 설명 자료로 줍니다.
@@ -404,7 +406,7 @@ OpenAlex는 arXiv 시대 ML 논문의 인용 수를 크게 적게 세고(실측:
 
 ### 6.1 규칙 데이터
 
-정본은 블로그 저장소의 `_data/post_conventions.yml`이고, `assets/post_conventions.yml`은 같은 내용의 사본입니다. `domain/conventions.py::PostConventions`가 읽는 항목은 다음과 같습니다.
+글을 정하는 파일은 각 블로그 저장소의 `_data/post_conventions.yml`입니다. `assets/post_conventions.yml`은 기준 명세로, 기준 블로그(bits-bytes-nn/bits-bytes-nn.github.io)의 파일이자 새 블로그가 복사해 고칠 예시입니다. `domain/conventions.py::PostConventions`가 읽는 항목은 다음과 같습니다.
 
 | 키 | 의미 |
 | --- | --- |
@@ -415,11 +417,11 @@ OpenAlex는 arXiv 시대 ML 논문의 인용 수를 크게 적게 세고(실측:
 | `tags.lowercase_words` | 태그 안에서 소문자로 쓰는 기능어 |
 | `tags.aliases` | 퇴역 태그 → 대체 태그 |
 | `math.defined_macros` | 블로그 `head.html`이 MathJax에 정의한 매크로. 이 목록의 매크로는 미정의 매크로 경고(`domain/markdown/lint.py::undefined_macros`)에서 빠짐 |
-| `languages` | front matter `lang`에 쓸 수 있는 언어(기본 `ko`, `en`) |
+| `languages` | front matter `lang`에 쓸 수 있는 언어(필수, 하나 이상. 기준 명세는 `ko`, `en`). 첫 값이 사이트 언어로, `lang`이 없는 글은 이 언어입니다. 번역 글 파일은 `<id>-<lang>.md`(첫 값 밖의 언어)입니다 |
 
 블로그 파일에 아직 없는 생성기 쪽 한도는 코드 기본값을 씁니다. 세부 태그 검증 상한은 10개(`TagSpec.max_specific`)이고 생성 목표는 5개(`GENERATED_SPECIFIC_TAGS`)입니다. 통제 태그는 생성 시 최대 3개(`max_controlled`)이며, `seo_title` 기준 길이(`seo_title_max_length`, 70자)는 페이지 `<title>`, 곧 제목에 종류별 `title_suffix`를 붙인 길이에 적용합니다(`PostConventions.page_title`, `title_room`). YAML 1.1 파서가 `on`을 불리언으로 읽는 문제는 `TagSpec._unbool`이 되돌립니다.
 
-실행 중에는 GitHub 연동이 켜져 있으면 블로그 `base_branch`의 정본을 읽고(`adapters/github/conventions.py::load_conventions`), 읽지 못하면 사본을 쓰며 사본과 다르면 경고합니다. 발행 직전에 한 번 더 읽어 바뀌었으면 새 규칙을 따릅니다(7절). CI의 불일치 검사는 둘이 다르면 실패합니다(12절).
+실행 중에는 GitHub 연동이 켜져 있으면 블로그 `base_branch`의 파일을 읽습니다(`adapters/github/conventions.py::load_conventions`). 블로그에 그 파일이 없으면(404) 기준 명세를 복사해 고치라는 `MissingBlogConventionsError`로 멈춥니다. 기준 명세는 다른 블로그의 규칙이기 때문입니다. 블로그에 닿지 못하면 일시적 오류(연결, 시간 초과, 429, 5xx)면 백오프를 두고 모두 세 번까지 시도하고(`adapters/retry.py::is_transient_error`), 그래도 실패하거나 401·403이면 기준 명세로 대체하지 않고 `BlogConventionsUnavailableError`로 멈춥니다(PR도 어차피 실패합니다. 401·403이면 토큰과 저장소를 확인하라고, 토큰이 없거나 API 사용 한도가 끝났으면(`X-RateLimit-Remaining: 0`) 그렇다고 알립니다). 기준 명세는 GitHub 연동이 꺼진 실행만 씁니다. 실행은 모델 호출 전에 `output_language`가 `languages`의 첫 값(사이트 언어)과 같은지도 확인합니다(`PostConventions.language_problem`, `application/run.py::check_post_type`). 다르면 검증이 모든 글을 사이트 언어로 판정하기 때문입니다. 언어는 주 하위 태그로 비교하므로(`primary_subtag`, `en-US`는 `en`) 지역 태그도 맞게 판정하고, 파일 이름의 번역 접미어와 `lang` 값은 spec에 적힌 그대로 씁니다. GitHub 연동이 꺼진 실행(기준 명세)에서는 경고만 하고 계속합니다. 발행 직전에 한 번 더 읽어 바뀌었으면 새 규칙을 따릅니다(7절). 기준 명세와 기준 블로그의 불일치 검사는 관리자용 선택 검사입니다(12절).
 
 ### 6.2 결정적 후처리
 
@@ -449,7 +451,7 @@ OpenAlex는 arXiv 시대 ML 논문의 인용 수를 크게 적게 세고(실측:
 | `paper-doi` | error | 논문 글의 `paper_doi`가 있는데(빈 값 포함) 맨 DOI(`10.<등록자>/<접미사>`, 공백·`?`·`#` 없음)가 아님, arXiv DOI(`10.48550/…`)가 버전 `vN`으로 끝남, 가이드·서베이에 있음(블로그 lint와 같은 규칙) |
 | `subtitle` | error | 논문 글에서 비었거나 제목과 같음 |
 | `seo-title` | error | 제목에 `title_suffix`를 붙인 `<title>`이 70자 초과인데 `seo_title`이 없음, 또는 `seo_title`에 붙인 것이 70자 초과, 또는 `seo_title`이 `seo_title_min_length`(12자) 미만 |
-| `translation` | error | `lang`이 spec의 `languages`(`ko`/`en`)가 아님, 번역본에 `translation_id`가 없음, `translation_id`가 있는데 `lang`이 없음, 파일명(날짜 뒤)이 `<translation_id>`(한국어)·`<translation_id>-en`(영어)이 아님, `-en` 글에 `translation_id`가 없음, 블로그의 다른 글이 이 글을 `translation_id`로 가리키는데 이 글에 `translation_id`가 없음, 같은 `translation_id`의 같은 `lang` 글이 이미 있음 |
+| `translation` | error | `lang`이 spec의 `languages`(`ko`/`en`)가 아님, 번역본에 `translation_id`가 없음, `translation_id`가 있는데 `lang`이 없음, 파일명(날짜 뒤)이 `<translation_id>`(사이트 언어, `languages`의 첫 값)·`<translation_id>-<lang>`(그 밖의 언어, 기준 명세에서는 `-en`)이 아님, `-<lang>` 글에 `translation_id`가 없음, 블로그의 다른 글이 이 글을 `translation_id`로 가리키는데 이 글에 `translation_id`가 없음, 같은 `translation_id`의 같은 `lang` 글이 이미 있음 |
 | `tags` | error | 비어 있음, 퇴역 태그(대소문자 그대로 비교), 형식 위반(`[A-Za-z0-9][A-Za-z0-9.+-]*`가 아님, 첫 단어와 마지막 단어 사이의 기능어가 소문자가 아님; 블로그 lint와 같은 규칙), 세부 태그 상한 초과 |
 | `tags` | warning | 통제 태그 3개 초과(논문에 없는 태그 구절은 `application/use_cases/paper.py::_tag_notes`가 PR 메모로 남김) |
 | `headings` | error | 본문 H1, 헤딩 레벨 건너뜀, 논문 글이 `## TL;DR`로 시작하지 않음, TL;DR이 비어 있음, 리뷰 TL;DR에 `###` 질문이 없음 |
@@ -462,7 +464,7 @@ OpenAlex는 arXiv 시대 ML 논문의 인용 수를 크게 적게 세고(실측:
 | `image-repeat` | warning | 같은 이미지(`src`)를 본문에 두 번 이상 보여 줌(그림을 잘못 고른 경우가 많음) |
 | `seo-title` | warning | `seo_title`이 제목의 앞부분을 부제(`: `) 앞이 아닌 곳에서 자른 것(구절 중간에서 끊겼을 수 있음) |
 | `link` | error | 코드 밖의 ar5iv 링크·이미지(`ar5iv.`; 블로그 lint와 같은 규칙), 게시 단계의 `https://` 변환 뒤에도 남은 `http://`·`//` 링크·이미지 대상(htmlproofer가 실패시키는 `<a>`·`<link>` href, `<img>` src·srcset) |
-| `style` | error | 이중 피동·직역 패턴(`되어진`, `보여지는`, `에 있어서는`, `학습함에 있어`)이나 `다:`로 끝나는 문장(블로그 lint와 같은 정규식과 예외. 정규식은 spec의 `prose`이며 사본과 같은지 테스트가 확인, 6.2의 `style_hits`) |
+| `style` | error | 이중 피동·직역 패턴(`되어진`, `보여지는`, `에 있어서는`, `학습함에 있어`)이나 `다:`로 끝나는 문장(블로그 lint와 같은 정규식과 예외. 정규식은 spec의 `prose`이며 기준 명세와 같은지 테스트가 확인, 6.2의 `style_hits`) |
 | `lightbox` | error | `<a class="glightbox">`의 `href`가 안쪽 `<img>`의 `src`와 다름(페이지 URL은 빈 iframe으로 열림. 출처는 캡션에 씀; 블로그 lint와 같은 규칙) |
 | `description` | error | front matter `description`에 `$$`·강조·백틱·링크·태그·`{{`, 페이지 `<title>`(`head.html`처럼 모든 글이 `seo_title`(없으면 제목)을 쓰고, 글 종류의 `title_suffix`가 그 언어에 있으면(한국어 리뷰·요약의 " 논문 리뷰"·" 논문 요약") 그것을 붙인 길이)보다 길지 않음, 블로그의 다른 글과 같음(공백 정규화) |
 | `description` | warning | 논문 글에 `description`이 없음(블로그가 첫 문단에서 만듦), 길이가 120–160자 밖(블로그 메타 설명은 160자), `description`이 없는데 첫 문단에 수식 |
@@ -481,7 +483,7 @@ OpenAlex는 arXiv 시대 ML 논문의 인용 수를 크게 적게 세고(실측:
 
 발행 직전 `application/run.py::publish_artifact`는 먼저 본문의 링크를 글의 출처와 맞춥니다(`domain/publishing.py::verify_post_links`). 글 종류마다 생성 단계가 `PublishRequest.link_sources`(`domain/markdown/links.py::LinkSources`)를 채웁니다. 논문 글은 논문의 arXiv ID·DOI·PDF, 확인된 인용 ID, 저장소, 논문 본문과 코드 요약에 적힌 URL(`Paper.link_sources`), 가이드는 수집한 페이지의 요청 URL과 리디렉션 후 URL(`TechGuide.link_urls`), 서베이는 계획의 논문과 참고 자료 글(`domain/survey/post.py::plan_link_sources`)입니다. 코드와 수식 밖에서 사이트 밖으로 나가는 링크(인라인, 자동 링크, 참조 정의)의 대상이 이 출처에 없으면 링크 글자만 남기고(`verify_links`), 지운 대상을 실행 노트 한 줄로 올립니다. 링크는 `link_key`로 비교합니다. 논문은 arXiv·DOI의 모든 표기가 같은 키이고, 그 밖의 URL은 scheme, `www.`, 끝 `/`, fragment를 무시합니다. arXiv 링크는 ID로만 인정하고, 그 밖의 URL은 출처 본문에 적혀 있어도 인정합니다. 앵커(`#…`)와 사이트 경로, 이미지(그림 검사의 대상)는 확인하지 않습니다. 다시 발행하는 저장된 글(`scholar-lens publish`)은 처음 쓸 때 확인했으므로 `link_sources`가 없습니다.
 
-이어서 블로그 규칙을 시작 때와 같은 로더(`load_run_conventions`)로 한 번 다시 읽습니다(`refresh_conventions`). 긴 실행 중에 블로그가 규칙을 바꿀 수 있기 때문입니다. 시작 때 읽은 규칙과 다르면 새 규칙으로 검증하고, 모델 호출 없이 다시 계산할 수 있는 `cover`를 front matter의 `categories`(유형, 주제)에서 새 규칙으로 다시 정하며(`domain/post_format.py::with_spec_cover`), PR 체크리스트에 "Blog conventions changed during the run" 메모를 올립니다. 유형 이름은 설정에서 오므로 다시 정할 것이 없고, 모델이 고른 주제·태그·`description`은 그대로 두어 새 규칙의 검증에 맡깁니다. 다시 읽지 못하면(네트워크 오류 등) 사본으로 대체하지 않고 시작 때 규칙으로 검증합니다(`load_conventions(fallback=False)`).
+이어서 블로그 규칙을 시작 때와 같은 로더(`load_run_conventions`)로 한 번 다시 읽습니다(`refresh_conventions`). 긴 실행 중에 블로그가 규칙을 바꿀 수 있기 때문입니다. 시작 때 읽은 규칙과 다르면 새 규칙으로 검증하고, 모델 호출 없이 다시 계산할 수 있는 `cover`를 front matter의 `categories`(유형, 주제)에서 새 규칙으로 다시 정하며(`domain/post_format.py::with_spec_cover`), PR 체크리스트에 "Blog conventions changed during the run" 메모를 올립니다. 유형 이름은 설정에서 오므로 다시 정할 것이 없고, 모델이 고른 주제·태그·`description`은 그대로 두어 새 규칙의 검증에 맡깁니다. 다시 읽지 못하면(네트워크 오류 등) 기준 명세로 대체하지 않고 시작 때 규칙으로 검증합니다(`refresh_conventions`가 `BlogConventionsUnavailableError`를 잡음).
 
 `adapters/github/publisher.py::Publisher.publish` 순서입니다.
 
@@ -587,13 +589,13 @@ PR 본문(`build_pr_body`)에는 논문 ID, PDF URL, 파싱 방식, 글자 수, 
 
 테스트는 `tests/unit/`(domain과 가짜 포트를 쓰는 application)과 `tests/integration/`(어댑터의 스텁·녹화 응답·moto, 엔트리포인트, 조립 지점, 끝에서 끝까지 실행)으로 나뉘고 모두 AWS·네트워크 없이 돕니다. 공용 `tests/conftest.py`가 루프백이 아닌 소켓 연결과 arXiv 속도 제한 대기를 막고(코드가 막힌 연결의 오류를 삼켜도 그 테스트는 실패하며, 막힌 연결의 처리를 확인하는 테스트만 `blocked_network` 표시로 예외), 테스트용 AWS 키를 강제로 씁니다. AWS는 moto, HTTP는 `responses`·httpx MockTransport, GitHub는 가짜 저장소 객체로 대신합니다. 파일 이름은 대체로 대상 모듈을 따릅니다(`test_<module>.py`). `tests/integration/test_e2e_pipeline.py`는 실제 모델이 내는 결함을 섞은 가짜 출력이 블로그 규칙을 통과하는 글이 되는지, 고칠 수 없는 글은 막히는지 봅니다. `tests/fixtures/blog_defects/`의 블로그 결함 원본은 error, 수정본은 통과해야 합니다. `tests/integration/test_infra_contract.py`는 가짜 계정으로 CDK를 synth해 작업 명령, 재시도 규칙, 실패 알림 규칙, IAM 범위, 실행 템플릿 루트 볼륨 암호화를 CLI·지표 이름과 대조합니다.
 
-CI는 Action을 커밋 SHA로 고정하고, 새 PR 실행이 같은 PR의 이전 실행을 취소합니다(`main` push는 취소하지 않음). `ci.yml`(`main` push, 모든 PR)은 `scripts/check.sh`로 lint(ruff, black `--check`, `scholar_lens`·`scripts`·`eval`의 mypy, domain·application의 mypy `--strict`, 계층 계약 `lint-imports`: 1.1절)와 Python 3.12·3.13·3.14 테스트(커버리지 기준은 `scripts/check.sh`)를 돌리고, 설치한 의존성의 취약점 검사(`pip-audit`), Batch 이미지 빌드와 이미지 안 import 확인(PyMuPDF(`pymupdf`), 조립 지점과 모든 유스케이스), 잘못된 워커 요청이 JSON과 종료 코드 11로 끝나는지 확인, 브랜치 보호가 요구하는 CDK synth(`scripts/ci_synth_check.py`)를 실행합니다. `post-conventions.yml`은 사본과 블로그 정본을 비교합니다(`scripts/check_post_conventions.py`). 변경 때와 매주 월요일에 돌고, 저장소 변수 `BLOG_REPO`가 없으면 변경 때는 건너뛰지만 일정 실행은 실패합니다. 토큰이 있는데 정본이 없으면(404) 실패하고, 토큰이 없으면 비공개 저장소와 구분할 수 없어 건너뜁니다. `workflow-lint.yml`은 체크섬을 검증한 actionlint로 워크플로를 검사하고, Dependabot은 GitHub Actions와 pip를 매주 확인합니다. 기본 이미지는 `ARG`로 지정하므로 Dependabot이 갱신하지 않습니다.
+CI는 Action을 커밋 SHA로 고정하고, 새 PR 실행이 같은 PR의 이전 실행을 취소합니다(`main` push는 취소하지 않음). `ci.yml`(`main` push, 모든 PR)은 `scripts/check.sh`로 lint(ruff, black `--check`, `scholar_lens`·`scripts`·`eval`의 mypy, domain·application의 mypy `--strict`, 계층 계약 `lint-imports`: 1.1절)와 Python 3.12·3.13·3.14 테스트(커버리지 기준은 `scripts/check.sh`)를 돌리고, 설치한 의존성의 취약점 검사(`pip-audit`), Batch 이미지 빌드와 이미지 안 import 확인(PyMuPDF(`pymupdf`), 조립 지점과 모든 유스케이스), 잘못된 워커 요청이 JSON과 종료 코드 11로 끝나는지 확인, 브랜치 보호가 요구하는 CDK synth(`scripts/ci_synth_check.py`)를 실행합니다. `post-conventions.yml`은 기준 명세와 기준 블로그의 파일을 비교하는 관리자용 선택 검사입니다(`scripts/check_post_conventions.py`). 변경 때와 매주 월요일에 돌고, 저장소 변수 `BLOG_REPO`가 없으면(포크) 일정 실행을 포함해 모든 이벤트에서 `::notice::`를 남기고 건너뜁니다. 토큰이 있는데 블로그 파일이 없으면(404) 실패하고, 토큰이 없으면 비공개 저장소와 구분할 수 없어 건너뜁니다. `workflow-lint.yml`은 체크섬을 검증한 actionlint로 워크플로를 검사하고, Dependabot은 GitHub Actions와 pip를 매주 확인합니다. 기본 이미지는 `ARG`로 지정하므로 Dependabot이 갱신하지 않습니다.
 
-Docker 이미지(`Dockerfile`)는 `python:3.12-slim` 기반 2단계 빌드입니다. 의존성은 `poetry.lock`에서 `--only main`으로 설치하고, 런타임에는 `git`, `tzdata`, `fonts-dejavu-core`(SVG 그림 래스터화용 글꼴)를 더하며, NLTK `punkt_tab`을 빌드 때 받아 `NLTK_DATA`로 지정하고 non-root로 실행합니다. `.dockerignore`는 허용 목록 방식이라 `pyproject.toml`, `poetry.lock`, `assets/post_conventions.yml`, `scholar_lens/`만 빌드 컨텍스트에 들어갑니다.
+Docker 이미지(`Dockerfile`)는 `python:3.12-slim` 기반 2단계 빌드입니다. 의존성은 `poetry.lock`에서 `--only main`으로 설치하고, 런타임에는 `git`, `tzdata`, `fonts-dejavu-core`(SVG 그림 래스터화용 글꼴)를 더하고 `TZ=UTC`로 로그 시각을 맞추며(글 날짜는 원래 UTC로 계산), NLTK `punkt_tab`을 빌드 때 받아 `NLTK_DATA`로 지정하고 non-root로 실행합니다. `.dockerignore`는 허용 목록 방식이라 `pyproject.toml`, `poetry.lock`, `assets/post_conventions.yml`, `scholar_lens/`만 빌드 컨텍스트에 들어갑니다.
 
 ## 13. 확장 지점
 
 - **새 산출물 종류**: `domain/jobs.py::ArtifactKind`, `domain/validation.py::ArtifactKind`(글을 발행하는 종류만), `entrypoints/runtime.py::_KIND_LABELS`에 값을 더하고(`cli.py::_raw_kind`는 `ArtifactKind`에서 읽음), 파이프라인 모듈을 만들어 `bootstrap.py::run_use_case`에서 분기하며, `domain/validation.py`에 그 종류의 규칙을 정합니다.
 - **새 모델**: `domain/constants.py::LanguageModelId`와 `domain/model_registry.py`의 레지스트리(컨텍스트, 출력 상한, thinking 방식, 단가)에 추가합니다.
 - **새 검색 제공자**: `adapters/web/research.py::WebSearchProvider`를 구현하고 `bootstrap.py::build_search_provider`에 연결합니다.
-- **블로그 규칙 변경**: 블로그의 `_data/post_conventions.yml`을 고치고 `assets/post_conventions.yml`에 같은 내용을 복사합니다. 새 규칙 종류가 필요하면 `domain/conventions.py`의 모델과 `domain/validation.py`에 함께 추가합니다.
+- **블로그 규칙 변경**: 블로그의 `_data/post_conventions.yml`을 고칩니다. 기준 블로그라면 `assets/post_conventions.yml`에도 같은 내용을 복사합니다. 새 규칙 종류가 필요하면 `domain/conventions.py`의 모델과 `domain/validation.py`에 함께 추가합니다.

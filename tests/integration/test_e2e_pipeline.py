@@ -597,6 +597,21 @@ async def test_translation_guideline_is_optional(tmp_path: Path) -> None:
         await load(_guideline_context(_FakeS3(S3OperationError("denied")), tmp_path))  # type: ignore[arg-type]
 
 
+async def test_the_example_guideline_loads(tmp_path: Path) -> None:
+    # The shipped example (docs/getting-started.md) is a valid guideline.
+    from scholar_lens.application import run as runtime
+
+    example = (
+        Path(__file__).parents[2] / "assets" / "translation_guideline.example.json"
+    )
+    loaded = await runtime.load_translation_guideline(
+        _guideline_context(_FakeS3(example.read_text(encoding="utf-8")), tmp_path)  # type: ignore[arg-type]
+    )
+    assert loaded and all(
+        set(e) == {"original", "translated", "context"} for e in loaded
+    )
+
+
 @pytest.mark.parametrize("text", ['{"term": "rank"}', '["rank"]', '"rank"', "3"])
 async def test_a_guideline_that_is_not_a_list_of_objects_fails(
     text: str, tmp_path: Path
@@ -671,3 +686,42 @@ async def test_fresh_on_the_sections_engine_is_noted(
         context, JobRequest(kind="summarize", source="2106.09685"), TokenUsageTracker()
     )
     assert any("--fresh has no effect" in w for w in outcome.warnings)
+
+
+@pytest.mark.parametrize("kind", ["review", "summarize"])
+async def test_a_paper_in_another_language_than_the_blogs_fails_first(
+    pipeline_env, monkeypatch: pytest.MonkeyPatch, kind: str  # type: ignore[no-untyped-def]
+) -> None:
+    # The blog's spec says ko; an English post would be misjudged throughout.
+    context, _ = pipeline_env
+    context.config.output_language = "English"
+    context.config.resources.github.enabled = True
+    context.config.resources.github.repo_name = "o/blog"
+    prepare = MagicMock()
+    monkeypatch.setattr(paper_reader, "prepare_paper_data", prepare)
+    with pytest.raises(ValueError, match="output_language: 'English' \\(en\\)"):
+        await bootstrap.run_use_case(
+            context, JobRequest(kind=kind, source="2106.09685"), TokenUsageTracker()
+        )
+    prepare.assert_not_called()
+
+
+async def test_without_a_blog_a_language_mismatch_only_warns(
+    pipeline_env,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,  # type: ignore[no-untyped-def]
+) -> None:
+    # GitHub disabled: the reference spec stands in, so a trial run in
+    # another language goes on (to the paper reading, stubbed to stop here).
+    context, _ = pipeline_env
+    context.config.output_language = "English"
+
+    async def stop(*args, **kwargs):  # type: ignore[no-untyped-def]
+        raise RuntimeError("reading reached")
+
+    monkeypatch.setattr(paper_reader, "prepare_paper_data", stop)
+    with pytest.raises(RuntimeError, match="reading reached"):
+        await bootstrap.run_use_case(
+            context, JobRequest(kind="review", source="2106.09685"), TokenUsageTracker()
+        )
+    assert "GitHub is disabled" in caplog.text

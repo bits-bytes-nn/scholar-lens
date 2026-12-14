@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
 import requests
+import tenacity
 
 from scholar_lens.adapters.conventions_file import load_local_conventions
+from scholar_lens.adapters.retry import backoff_wait, is_transient_error
 from scholar_lens.domain.conventions import (
     CANONICAL_PATH,
     BlogPost,
@@ -20,6 +23,11 @@ logger = logging.getLogger(__name__)
 
 _FETCH_TIMEOUT_SECONDS = 20
 _FETCH_WORKERS = 4  # stays clear of GitHub's secondary rate limits
+# Reads of the spec: a transient failure (connection, timeout, 429, 5xx) is
+# asked again, with backoff, before the run gives up.
+_FETCH_ATTEMPTS = 3
+_FETCH_BACKOFF_SECONDS = 2.0
+_FETCH_BACKOFF_CAP_SECONDS = 10.0
 
 
 def fetch_blog_conventions(
@@ -41,41 +49,106 @@ def fetch_blog_conventions(
     return response.text
 
 
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def _fetch_with_retries(repo_name: str, branch: str, token: str | None) -> str | None:
+    """:func:`fetch_blog_conventions`, a transient failure asked again up to
+    ``_FETCH_ATTEMPTS`` times in all (a 401, 403 or other refusal is not)."""
+    retrying = tenacity.Retrying(
+        retry=tenacity.retry_if_exception(is_transient_error),
+        stop=tenacity.stop_after_attempt(_FETCH_ATTEMPTS),
+        wait=backoff_wait(_FETCH_BACKOFF_SECONDS, _FETCH_BACKOFF_CAP_SECONDS),
+        sleep=lambda seconds: _sleep(seconds),
+        before_sleep=lambda state: logger.warning(
+            "Reading %s of %s failed (attempt %d); retrying.",
+            CANONICAL_PATH,
+            repo_name,
+            state.attempt_number,
+        ),
+        reraise=True,
+    )
+    return retrying(lambda: fetch_blog_conventions(repo_name, branch, token))
+
+
+def _unavailable_hint(error: requests.RequestException, token: str | None) -> str:
+    """What to do about a spec that could not be read."""
+    response = error.response
+    status = response.status_code if response is not None else None
+    if status in (401, 403):
+        assert response is not None
+        if response.headers.get("X-RateLimit-Remaining") == "0":
+            limit = "GitHub's API rate limit is used up"
+            if not token:
+                limit += " (60 requests an hour without a token: set GITHUB_TOKEN)"
+            return f"{limit}; retry after it resets"
+        if not token:
+            return (
+                "GitHub refused the request and GITHUB_TOKEN is not set: set it "
+                "(a private blog needs it) and check resources.github.repo_name"
+            )
+        return (
+            "GitHub refused the request: check GITHUB_TOKEN (its access to the "
+            "repository's contents) and resources.github.repo_name"
+        )
+    if is_transient_error(error):
+        return (
+            f"it failed {_FETCH_ATTEMPTS} times: retry the run later, or set "
+            "resources.github.enabled: false to write with the reference spec"
+        )
+    return "check resources.github.repo_name and base_branch"
+
+
+class MissingBlogConventionsError(ValueError):
+    """The configured blog has no ``_data/post_conventions.yml``: there is no
+    spec to write and check its posts against."""
+
+
+class BlogConventionsUnavailableError(RuntimeError):
+    """The configured blog's ``_data/post_conventions.yml`` could not be read
+    (network, rate limit, outage): the run cannot know the blog's rules."""
+
+
 def load_conventions(
     *,
     repo_name: str | None,
     branch: str,
     token: str | None,
     use_blog: bool,
-    fallback: bool = True,
 ) -> PostConventions:
-    """The blog's rules when reachable, else the bundled copy.
+    """The blog's rules (its ``_data/post_conventions.yml``) when GitHub is
+    used, else the reference spec (``assets/post_conventions.yml``).
 
-    The copy is kept identical to the blog file by CI, so falling back to it
-    is safe; a run still logs which source it used and any drift it sees.
-    With ``fallback`` False an unreachable blog raises
-    (``requests.RequestException``) instead.
+    The reference spec describes another blog, so a run with GitHub enabled
+    never falls back to it: a blog without the file raises
+    :class:`MissingBlogConventionsError`, one that cannot be read
+    :class:`BlogConventionsUnavailableError` (its pull request would fail
+    too).
     """
     local = load_local_conventions()
     if not (use_blog and repo_name):
         return local
     try:
-        text = fetch_blog_conventions(repo_name, branch, token)
+        text = _fetch_with_retries(repo_name, branch, token)
     except requests.RequestException as e:
-        if not fallback:
-            raise
-        logger.warning(
-            "Could not read the blog's post conventions (%s); using the bundled copy.",
-            e,
-        )
-        return local
+        raise BlogConventionsUnavailableError(
+            f"Could not read {CANONICAL_PATH} of {repo_name}@{branch} ({e}); "
+            f"a run with resources.github.enabled needs the blog's own rules: "
+            f"{_unavailable_hint(e, token)}."
+        ) from e
     if text is None:
-        logger.warning("Blog has no %s yet; using the bundled copy.", CANONICAL_PATH)
-        return local
+        raise MissingBlogConventionsError(
+            f"{repo_name}@{branch} has no {CANONICAL_PATH} (or the GitHub token "
+            f"cannot read the repository). Copy assets/post_conventions.yml to "
+            f"{CANONICAL_PATH} in your blog and edit it to your blog's "
+            "categories, covers and tags (docs/getting-started.md)."
+        )
     blog = PostConventions.from_yaml(text)
     if blog != local:
-        logger.warning(
-            "Bundled post conventions differ from %s@%s; following the blog.",
+        logger.info(
+            "Following %s@%s's post conventions (they differ from the "
+            "reference spec).",
             repo_name,
             branch,
         )

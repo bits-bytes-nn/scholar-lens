@@ -18,7 +18,11 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from scholar_lens.domain.conventions import BlogPost, PostConventions
+from scholar_lens.domain.conventions import (
+    BlogPost,
+    PostConventions,
+    primary_subtag,
+)
 from scholar_lens.domain.ids import (
     ARXIV_DOI_VERSION,
     BARE_DOI,
@@ -141,18 +145,15 @@ _DESCRIPTION_MARKUP = re.compile(r"\$\$|\*\S[^*]*\*|`|\]\(|<[a-zA-Z/]|\{[{%]")
 # characters (post_description.rb META_LIMIT); the hand-written ones on the
 # blog run 120-160.
 DESCRIPTION_LENGTH = range(120, 161)
-# The length of what head.html appends to a Korean paper post's <title> (the
-# conventions' title_suffix, "논문 리뷰" or "논문 요약"): the writing engines'
-# early description check, which runs without the conventions. The post
-# validator measures the spec's own (PostConventions.page_title).
-_PAPER_TITLE_SUFFIX = " 논문 리뷰"
 
 
-def paper_page_title(title: str, *, korean: bool) -> str:
-    """The longest ``<title>`` head.html gives a paper post: the title plus
-    the Korean suffix on a Korean post (a ``seo_title``, which head.html uses
-    on every post, only shortens it)."""
-    return f"{title}{_PAPER_TITLE_SUFFIX}" if korean else title
+def paper_page_title(title: str, suffix: str) -> str:
+    """The longest ``<title>`` the blog gives a paper post: the title plus
+    ``suffix``, what the blog's ``<title>`` appends to its type
+    (``PostConventions.page_title("", type, None)``; a ``seo_title``, which
+    the blog uses on every post, only shortens it). The writing engines'
+    early description check; the post validator measures the same."""
+    return f"{title}{suffix}"
 
 
 def description_markup(description: str) -> bool:
@@ -372,13 +373,14 @@ def validate_post(
     _check_front_matter(front, body, spec, kind, add)
     if file_name is not None:
         _check_file_date(file_name, front.get("date"), add)
-        _check_translation_name(file_name, front, add)
+        _check_translation_name(file_name, front, spec, add)
         _check_site(file_name, front, site_posts, add)
     _check_headings(lines, offset, kind, add)
     _check_math(front, body, offset, add)
     _check_tables(lines, offset, add)
-    # The blog's language is Korean; a translation says otherwise in lang.
-    _check_images(lines, offset, add, korean=front.get("lang", "ko") == "ko")
+    # A post without lang is in the site's language (the spec's first).
+    lang = str(front.get("lang") or spec.site_language)
+    _check_images(lines, offset, add, korean=primary_subtag(lang) == "ko")
     _check_text(lines, offset, add)
     _check_links(lines, offset, add)
     _check_style(body, offset, add)
@@ -571,17 +573,28 @@ def _check_description_field(
         )
 
 
-def _check_translation_name(file_name: str, front: dict[str, Any], add: Add) -> None:
-    """A translation lives at ``<id>.md`` (Korean) and ``<id>-en.md``
-    (English) after the date; an ``-en`` post always has a translation_id."""
+def _check_translation_name(
+    file_name: str, front: dict[str, Any], spec: PostConventions, add: Add
+) -> None:
+    """A translation lives at ``<id>.md`` (the site's language, the spec's
+    first) and ``<id>-<lang>.md`` (another of its ``languages``: ``-en``)
+    after the date; such a post always has a translation_id."""
     slug = post_slug(Path(file_name).stem)
     translation_id = front.get("translation_id")
     if not translation_id:
-        if slug.endswith("-en"):
-            add("error", "translation", 1, "an -en post must set translation_id")
+        if suffix := next(
+            (s for s in spec.translation_suffixes if slug.endswith(s)), None
+        ):
+            add(
+                "error",
+                "translation",
+                1,
+                f"a {suffix} post must set translation_id",
+            )
         return
-    expected = (
-        f"{translation_id}-en" if front.get("lang") == "en" else str(translation_id)
+    lang = front.get("lang")
+    expected = spec.translation_slug(
+        str(translation_id), None if lang is None else str(lang)
     )
     if slug != expected:
         add(

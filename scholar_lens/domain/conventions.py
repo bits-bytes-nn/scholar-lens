@@ -1,11 +1,12 @@
 """The blog's post conventions (categories, covers, tags, forbidden keys).
 
-The canonical file is the blog's ``_data/post_conventions.yml``; the same rules
-drive the blog's own lint, so a generated post and a hand-written one answer to
-one list. ``assets/post_conventions.yml`` is a copy for tests and offline runs
-(CI fails when it drifts), read by an adapter
+The governing file is your blog's ``_data/post_conventions.yml``; the same
+rules can drive the blog's own lint, so a generated post and a hand-written one
+answer to one list. ``assets/post_conventions.yml`` is the reference spec (the
+reference blog's file, the example to copy into a new blog), used for tests
+and runs without GitHub and read by an adapter
 (:mod:`scholar_lens.adapters.conventions_file`). At run time the blog's
-base-branch copy is read when the GitHub integration is configured, and the
+base-branch file is read when the GitHub integration is configured, and the
 run's conventions are passed to whatever needs them (the domain reads no
 file).
 
@@ -24,6 +25,36 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from scholar_lens.domain.markdown.front_matter import split_front_matter_text
 
 CANONICAL_PATH = "_data/post_conventions.yml"
+
+
+def primary_subtag(tag: str) -> str:
+    """The language of a ``lang`` tag, lowercase: "en" for "en-US" or
+    "en_us", "zh" for "zh-Hant-TW"."""
+    return tag.strip().replace("_", "-").split("-", 1)[0].lower()
+
+
+# The ISO 639-1 code of an ``output_language`` name, for the check that posts
+# are written in the blog's site language (a name not listed is not checked).
+LANGUAGE_CODES: dict[str, str] = {
+    "Arabic": "ar",
+    "Chinese": "zh",
+    "Dutch": "nl",
+    "English": "en",
+    "French": "fr",
+    "German": "de",
+    "Hindi": "hi",
+    "Indonesian": "id",
+    "Italian": "it",
+    "Japanese": "ja",
+    "Korean": "ko",
+    "Polish": "pl",
+    "Portuguese": "pt",
+    "Russian": "ru",
+    "Spanish": "es",
+    "Thai": "th",
+    "Turkish": "tr",
+    "Vietnamese": "vi",
+}
 DEFAULT_COVER = "/assets/images/default.jpg"
 # Specific (non-controlled) tags a generated post carries: short and reusable.
 GENERATED_SPECIFIC_TAGS = 5
@@ -81,15 +112,56 @@ class PostConventions(BaseModel):
     seo_title_max_length: int = 70
     # A ``seo_title`` shorter than this names the paper and nothing else.
     seo_title_min_length: int = 12
-    # A translation is one post in each of these ``lang`` values.
-    languages: list[str] = Field(default_factory=lambda: ["ko", "en"])
+    # The ``lang`` values, the site's language first (a post without
+    # ``lang`` is in it); a translation is one post in each.
+    languages: list[str] = Field(min_length=1)
+
+    @property
+    def site_language(self) -> str:
+        """The ``lang`` of a post that sets none: the first of ``languages``."""
+        return self.languages[0]
+
+    def language_problem(self, output_language: str) -> str:
+        """Why posts in ``output_language`` (the configured name, "Korean")
+        do not fit the blog ("" when they do, or when the name has no known
+        code): its site language is another, so the validator would judge
+        every post as written in that one. Languages compare by primary
+        subtag ("en" matches a site language "en-US")."""
+        code = LANGUAGE_CODES.get(output_language)
+        if code is None and primary_subtag(output_language) in LANGUAGE_CODES.values():
+            code = primary_subtag(output_language)  # a tag kept as written, "zh-TW"
+        if code is None or code == primary_subtag(self.site_language):
+            return ""
+        return (
+            f"'{output_language}' ({code}) is not the blog's site language "
+            f"'{self.site_language}', the first of its post conventions' "
+            "languages. Set output_language to the site's language, or list "
+            f"'{code}' first in the blog's _data/post_conventions.yml."
+        )
+
+    @property
+    def translation_suffixes(self) -> tuple[str, ...]:
+        """The slug endings of a translation: ``-<lang>`` for each language
+        after the site's (``-en``)."""
+        return tuple(f"-{lang}" for lang in self.languages[1:])
+
+    def translation_slug(self, translation_id: str, lang: str | None) -> str:
+        """The slug (after the date) of the post in ``lang`` of a
+        translation pair: the id in the site's language, ``<id>-<lang>`` in
+        another of ``languages``. ``lang`` and the file suffix are the
+        spec's values exactly (``en-US`` gives ``-en-US``), as a post's
+        ``lang`` must be one of them; only "which language is this"
+        questions compare primary subtags (:func:`primary_subtag`)."""
+        if lang and lang in self.languages[1:]:
+            return f"{translation_id}-{lang}"
+        return translation_id
 
     def page_title(self, title: str, category_type: str, lang: str | None) -> str:
         """The ``<title>`` the blog gives a post titled ``title`` (or by its
         ``seo_title``): with its type's ``title_suffix`` for ``lang``, a post
         without one being in the site's language, the first of ``languages``."""
         spec = self.types.get(category_type)
-        suffix = spec.title_suffix.get(lang or self.languages[0]) if spec else None
+        suffix = spec.title_suffix.get(lang or self.site_language) if spec else None
         return f"{title} {suffix}" if suffix else title
 
     def title_room(

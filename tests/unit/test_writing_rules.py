@@ -278,6 +278,18 @@ class TestKoreanAlts:
         assert alt_warned("")
         assert not alt_warned("lang: en\ntranslation_id: t\n")
 
+    def test_an_english_site_post_without_lang_is_english(self) -> None:
+        # A blog whose spec lists English first: a post without lang is in
+        # English, so an English alt is fine.
+        spec = bundled_conventions().model_copy(update={"languages": ["en", "ko"]})
+        post = (
+            '---\nlayout: post\ntitle: "T"\n---\n## TL;DR\n\nLoRA freezes the '
+            "pretrained weights.\n\n![Low-rank update](/assets/images/x-1.png)\n"
+        )
+        assert not any(
+            v.rule == "image-alt" for v in validate_post(post, spec, "review")
+        )
+
 
 def _plan(sections: list[dict[str, object]]) -> str:
     plan = {"sections": sections}

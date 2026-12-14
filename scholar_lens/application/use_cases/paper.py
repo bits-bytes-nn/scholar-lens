@@ -25,6 +25,7 @@ from scholar_lens.application.run import (
     find_published_post,
     load_translation_guideline,
     publish_artifact,
+    uses_blog,
 )
 from scholar_lens.domain.conventions import BlogPost
 from scholar_lens.domain.evidence import SourceDocument
@@ -75,6 +76,8 @@ async def run_paper(
                 github.summary_category,
                 "summary_category",
                 artifact="summarize",
+                language=context.config.output_language,
+                on_blog=uses_blog(context),
             )
         else:
             check_post_type(
@@ -82,6 +85,8 @@ async def run_paper(
                 github.review_category,
                 "review_category",
                 artifact="review",
+                language=context.config.output_language,
+                on_blog=uses_blog(context),
             )
         translation_guideline = await load_translation_guideline(context)
         paper_dir = context.papers_dir / source.source_id
@@ -335,6 +340,15 @@ def paper_documents(paper: Paper) -> tuple[SourceDocument, list[SourceDocument]]
     return document, extra
 
 
+def paper_title_suffix(context: RunContext, post: str) -> str:
+    """What the blog's ``<title>`` appends to a paper post of ``post``
+    ("review" or "summary") in the site's language: its conventions'
+    ``title_suffix`` ("" when the type has none)."""
+    github = context.config.resources.github
+    category = github.review_category if post == "review" else github.summary_category
+    return context.require_conventions().page_title("", category, None)
+
+
 async def write_paper_with_evidence(
     context: RunContext,
     tools: PaperTools,
@@ -358,6 +372,7 @@ async def write_paper_with_evidence(
             chars_per_reader=writing.chars_per_reader,
             min_total_chars=writing.min_total_chars,
             max_total_chars=writing.max_total_chars,
+            title_suffix=paper_title_suffix(context, post),
         ),
         store=store,
         checkpoints=store,

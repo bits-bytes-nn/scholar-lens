@@ -24,6 +24,7 @@ from scholar_lens.domain.prompts.rules import (
     TABLE_SIZE_RULE,
     TERMINOLOGY_RULES,
     VISUAL_RULES,
+    korean_only,
 )
 
 
@@ -124,8 +125,9 @@ class PaperPlanningPrompt(BasePrompt):
        baseline and method name.
     9. needs_code: true where code from the paper's repository would make the
        section concrete (implementation, algorithm, architecture).
-    10. Titles are in {language}, descriptive noun phrases (never a sentence
-        ending in "~다"/"~요"), without numbers. purpose is one line saying
+    10. Titles are in {language}, descriptive noun phrases (never a sentence"""
+        + korean_only('\n        ending in "~다"/"~요"')
+        + """), without numbers. purpose is one line saying
         what the reader gets from the section.
 
     Terminology rules:

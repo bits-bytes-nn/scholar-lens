@@ -18,6 +18,7 @@ from pydantic import (
 
 from scholar_lens.adapters.aws.environment import is_running_in_aws
 from scholar_lens.domain.constants import EmbeddingModelId, LanguageModelId
+from scholar_lens.domain.conventions import LANGUAGE_CODES, primary_subtag
 from scholar_lens.domain.jobs import validation_summary
 
 logger = logging.getLogger(__name__)
@@ -495,10 +496,22 @@ class Config(_Section):
     def _language_name(cls, value: str) -> str:
         # One spelling for every comparison and lookup ("korean" -> "Korean"):
         # fixed titles, alt texts and length targets are keyed by it. A word
-        # with other than letters ("zh-TW") is kept as written.
+        # with other than letters and no known language code is kept as
+        # written.
         words = value.split()
         if not words:
             raise ValueError("output_language must name a language")
+        # A known ISO 639-1 code names its language, with a region too
+        # ("ko", "EN", "ko-KR", "en_US"); a Chinese tag stays as written,
+        # its region or script choosing the script ("zh-TW", "zh-Hans").
+        names = {code: name for name, code in LANGUAGE_CODES.items()}
+        code = primary_subtag(words[0])
+        if (
+            len(words) == 1
+            and code in names
+            and (code != "zh" or code == words[0].lower())
+        ):
+            return names[code]
         return " ".join(w.capitalize() if w.isalpha() else w for w in words)
 
     @classmethod

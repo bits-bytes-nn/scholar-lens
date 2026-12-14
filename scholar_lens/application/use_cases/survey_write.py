@@ -38,6 +38,7 @@ from scholar_lens.application.run import (
     keep_run_notes,
     load_translation_guideline,
     publish_artifact,
+    uses_blog,
 )
 from scholar_lens.application.survey_engine import EngineSettings, EvidenceSurveyEngine
 from scholar_lens.domain.constants import S3Paths
@@ -318,7 +319,14 @@ async def run_survey_write(
 ) -> PipelineOutcome:
     github = context.config.resources.github
     spec = context.require_conventions()
-    check_post_type(spec, github.survey_category, "survey_category", artifact="survey")
+    check_post_type(
+        spec,
+        github.survey_category,
+        "survey_category",
+        artifact="survey",
+        language=context.config.output_language,
+        on_blog=uses_blog(context),
+    )
     text = await asyncio.to_thread(read_plan_text, request.plan or "", context.files)
     index = tools.index()
     plan, plan_notes = await asyncio.to_thread(load_plan, text, index)

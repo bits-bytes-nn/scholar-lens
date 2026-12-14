@@ -2,7 +2,8 @@
 name = "scholar-lens"
 version = "0.1.0"
 description = "Generates AI/ML paper reviews, summaries, technical guides and paper surveys"
-authors = ["Jonas Kim <youngmki@amazon.com>"]
+authors = ["Jonas Kim <aldente0630@gmail.com>"]
+license = "MIT"
 readme = "README.md"
 
 [tool.poetry.dependencies]

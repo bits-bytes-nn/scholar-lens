@@ -11,6 +11,32 @@ DESCRIPTION_CHARS: str = (
     f"{DESCRIPTION_LENGTH.start}-{DESCRIPTION_LENGTH.stop - 1} characters"
 )
 
+# The output language the prompts are written for: their Korean-only parts
+# (style blocks, Korean examples) are registered with korean_only, and
+# for_language drops or replaces them for a post in another language.
+KOREAN: str = "Korean"
+_KOREAN_ONLY: list[tuple[str, str]] = []
+
+
+def korean_only(text: str, replacement: str = "") -> str:
+    """``text``, registered as Korean-only: a prompt for a post in another
+    language gets ``replacement`` in its place (:func:`for_language`)."""
+    _KOREAN_ONLY.append((text, replacement))
+    return text
+
+
+def for_language(prompt: str, language: str) -> str:
+    """``prompt`` for a post in ``language`` (the configured
+    ``output_language``): as written for Korean; for another language with
+    every :func:`korean_only` part dropped or replaced (the general
+    naturalness check for the Korean one)."""
+    if language == KOREAN:
+        return prompt
+    for text, replacement in _KOREAN_ONLY:
+        prompt = prompt.replace(text, replacement)
+    return prompt
+
+
 READER_PROFILE: str = """
 The reader is a general data scientist or ML engineer: fluent in standard deep
 learning (Transformers, attention, embeddings, Adam, cross-entropy, fine-tuning,
@@ -48,18 +74,25 @@ Spend words where the difficulty is, not evenly.
 # Number slips found in published paper posts (blog PRs #88, #89); writers
 # avoid them, checkers list them as must-fix. The TL;DR and the description
 # are also matched against the paper in code (validation.unsourced_numbers).
-NUMBER_RULES: str = """
+NUMBER_RULES: str = (
+    """
 - Copy numbers verbatim with the model, variant (base or chat, pre-trained or
   fine-tuned, size), cell and setup (not an ablation's) they belong to.
-- 1B = 10억, 1M = 100만, 1T = 1조 (7B = 70억). A relative gain is not %p; an
+- """
+    + korean_only("1B = 10억, 1M = 100만, 1T = 1조 (7B = 70억). ")
+    + """A relative gain is not %p; an
   exponent is not a share; a share of outputs is not a rate; a formula's
   input is not its result.
-- "모든 벤치마크에서 앞섰다" only with no reported loss; expand an acronym only
+- """
+    + korean_only('"모든 벤치마크에서 앞섰다"', '"ahead on every benchmark"')
+    + """ only with no reported loss; expand an acronym only
   as the paper does.
 """
+)
 
 
-SUPPLEMENTARY_CONTEXT_RULES: str = """
+SUPPLEMENTARY_CONTEXT_RULES: str = (
+    """
 Context beyond the paper makes the text useful, but must be honest:
 - Allowed: background from the provided citation summaries or code, and
   textbook-level knowledge (what a standard technique is, why a known problem
@@ -72,14 +105,20 @@ Context beyond the paper makes the text useful, but must be honest:
   general rule, an unexplained difference into a stated cause, or "inspired
   by X" into "uses X".
 - A derived number (a ratio, a reduction, a difference) shows its inputs
-  inline: "1,200ms에서 300ms로, 75% 감소". Compare numbers only on the same
+  inline: """
+    + korean_only(
+        '"1,200ms에서 300ms로, 75% 감소"', '"from 1,200 ms to 300 ms, a 75% cut"'
+    )
+    + """. Compare numbers only on the same
   benchmark, metric and evaluation setting; if the compared models differ in
   size, say so.
 - Code: quote or adapt code only from the provided code examples. Without them,
   write code only when it clarifies something an equation cannot, label it as
   pseudocode reconstructed from the paper, and never cite file paths or symbol
   names you have not seen. Do not invent unstated constants.
-""" + NUMBER_RULES
+"""
+    + NUMBER_RULES
+)
 
 
 # A review's section heading states its point (the evidence engine's rule,
@@ -94,12 +133,16 @@ NO_RETELLING_RULE: str = """
   front: start with the problem; each result goes where it is explained.
 """
 
-HEADING_STRUCTURE_RULES: str = """
+HEADING_STRUCTURE_RULES: str = (
+    """
 - Never write an H1 (`#`) heading; the post title comes from the front matter.
   Top-level sections use `##`, then `###` and `####`; never skip a level.
 - Headings are noun phrases, never numbered or sentences (not
-  "## 3. Method", not ending in "~다"/"~요").
+  "## 3. Method\""""
+    + korean_only(', not ending in "~다"/"~요"')
+    + """).
 """
+)
 
 
 CITATION_KEY_RULES: str = """
@@ -130,7 +173,8 @@ IMAGE_PATH_RULES: str = """
 """
 
 
-VISUAL_RULES: str = """
+VISUAL_RULES: str = (
+    """
 - Place a figure where its content is discussed; the sentence beside it
   says what to notice in it, worded for the paragraph (never open two figure
   introductions the same way; never describe a panel it lacks). Show each
@@ -140,7 +184,9 @@ VISUAL_RULES: str = """
   never by the source's numbers ("Figure 3", "Table 2", "Eq. (4)", "Theorem 1",
   "Section 3.2", "그림 3", "3.2절"): those numbers do not exist in this post.
 - Every image has alt text in the post's language that says what the figure
-  shows ("인코더-디코더 구조도"), never an English caption, a file name or
+  shows"""
+    + korean_only(' ("인코더-디코더 구조도"), never an English caption,', ", never")
+    + """ a file name or
   "Figure 3".
 - Prose is the default. Use a short list only for genuinely parallel items
   (algorithm steps, three or more options). Use a callout ("> **핵심:** …" /
@@ -148,6 +194,7 @@ VISUAL_RULES: str = """
   whole post.
 - Never emit Mermaid, Graphviz or PlantUML blocks; they do not render.
 """
+)
 
 
 # Table shape (checked in code, so writers get it and checkers do not).
@@ -204,16 +251,20 @@ TERMINOLOGY_RULES: str = """
   `max_widgets`) and terms with no natural translation.
 - A rendering carries no parenthetical: add the English once, at the term's
   first use in the post ("지연 평가(lazy evaluation)").
-- Never glue a Korean ending to an English word ("cache합니다"): write
+""" + (
+    KOREAN_TERMINOLOGY := korean_only(
+        """- Never glue a Korean ending to an English word ("cache합니다"): write
   "캐시에 저장합니다".
 """
+    )
+)
 
 
 # Korean naturalness: the patterns that set generated posts apart from the
 # blog's hand-edited ones (per 1,000 Hangul syllables against the Insights
 # posts). Writers, editors and grounding follow it; checkers flag breaks of it
 # (NATURALNESS_CHECK); markdown_lint flags the unambiguous ones.
-KOREAN_STYLE: str = """
+KOREAN_STYLE: str = korean_only("""
 - IN KOREAN: write as a Korean engineer writes for colleagues, not as a
   translation, in the "입니다" register; a table cell is a noun phrase or an
   "입니다" sentence, one form per table. Rewrite:
@@ -228,7 +279,7 @@ KOREAN_STYLE: str = """
   - a formula: "직관은 다음과 같습니다.", a closing "결국 …라는 것입니다" or
     "…하는 셈입니다", "할 수 있습니다" for what simply happens;
   - 다 before a colon ("셋입니다:") → a period ("셋입니다."), then the list.
-"""
+""")
 
 
 STYLE_RULES: str = """
@@ -242,27 +293,43 @@ STYLE_RULES: str = """
 """ + KOREAN_STYLE + TERMINOLOGY_RULES
 
 
+# The naturalness check of a post in another language: KOREAN_STYLE's
+# register rule (b) has no counterpart there.
+GENERAL_NATURALNESS_CHECK: str = """
+- Naturalness: quote each sentence that reads as translated or
+  machine-written, with its natural rewrite. Only one kind is a blocking
+  wording issue (listed where the output format says): a sentence whose
+  grammar or agent changes or obscures its meaning. Everything else is
+  feedback.
+"""
+
 # How a checker or evaluator reads naturalness (with STYLE_RULES in its prompt).
-NATURALNESS_CHECK: str = """
+NATURALNESS_CHECK: str = korean_only(
+    """
 - Naturalness (Korean): quote each sentence that reads as translated or
   machine-written, with its natural rewrite. Only two kinds are blocking
   wording issues (listed where the output format says): (a) a sentence whose grammar or agent changes or obscures
   its meaning; (b) a plain 다-form prose sentence outside quotations and code
   (table cells included). Everything else is feedback.
-"""
+""",
+    GENERAL_NATURALNESS_CHECK,
+)
 
 
-ILLUSTRATION_MARK: str = """
+ILLUSTRATION_MARK: str = (
+    """
 An illustration of your own (a toy input, hypothetical numbers) says so in
 words and ends its sentence with [[EX]] instead of evidence ids; its numbers
 are not checked against the evidence. Never put a result, default or
 measurement of the subject in an [[EX]] sentence.
-A cause, reason or design motive ("because", "so that", "~하기 때문에",
-"~하려고") is stated only when the cited evidence gives it; otherwise state
+A cause, reason or design motive ("because", "so that\""""
+    + korean_only(', "~하기 때문에",\n"~하려고"')
+    + """) is stated only when the cited evidence gives it; otherwise state
 what was observed and, if the post offers an explanation, mark it as the
 post's reading in the closing section. Never widen a fact beyond its scope
 (one component's design reason is not the whole system's).
 """
+)
 
 
 CLAIM_SCOPE: str = """

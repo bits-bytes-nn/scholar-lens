@@ -316,7 +316,9 @@ def test_engine_settings_defaults_are_the_configurations() -> None:
     from scholar_lens.application.paper_engine import PaperSettings
 
     config = Config()
-    paper = PaperSettings(language="Korean", post="review", reader_tag="t")
+    paper = PaperSettings(
+        title_suffix=" 논문 리뷰", language="Korean", post="review", reader_tag="t"
+    )
     review = config.explanation
     assert (paper.max_sections, paper.chars_per_reader) == (
         review.max_sections,

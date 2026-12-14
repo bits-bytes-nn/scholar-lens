@@ -66,7 +66,7 @@ from scholar_lens.domain.evidence_draft import (
 from scholar_lens.domain.markdown.lint import drop_empty_headings
 from scholar_lens.domain.markdown.math import unglue_fences
 from scholar_lens.domain.post_spec import Limits
-from scholar_lens.domain.prompts.rules import FIX_ANSWER
+from scholar_lens.domain.prompts.rules import FIX_ANSWER, for_language
 from scholar_lens.domain.text import clip
 from scholar_lens.domain.usage_context import usage_stage
 from scholar_lens.domain.verifiers import Problem, VerifierSet, messages
@@ -253,6 +253,15 @@ class WriterPrompts:
     evidence_check: str
     review: str
     fix: str
+
+    def for_language(self, language: str) -> WriterPrompts:
+        """These prompts for a post in ``language`` (:func:`for_language`)."""
+        return WriterPrompts(
+            **{
+                name: for_language(getattr(self, name), language)
+                for name in (f.name for f in dataclasses.fields(self))
+            }
+        )
 
 
 # Extra admission rules of one artifact: (document, kind, fields) -> problems.

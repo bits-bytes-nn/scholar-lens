@@ -353,13 +353,23 @@ class TestPostConventionsCheck:
             == 2  # cannot verify (missing file or no access), not drift
         )
 
-    def test_no_repo_configured_skips(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_no_repo_configured_skips_with_a_notice(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A fork without BLOG_REPO passes on every event, the schedule too.
         monkeypatch.delenv("BLOG_REPO", raising=False)
         assert conventions.main([]) == 0
+        assert capsys.readouterr().out.startswith("::notice::")
 
-    def test_scheduled_run_needs_a_repo(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("BLOG_REPO", raising=False)
-        assert conventions.main(["--require-repo"]) == 2
+    def test_the_workflow_runs_one_command_on_every_event(self) -> None:
+        workflow = (
+            Path(__file__).resolve().parents[2]
+            / ".github"
+            / "workflows"
+            / "post-conventions.yml"
+        ).read_text(encoding="utf-8")
+        assert "run: python scripts/check_post_conventions.py\n" in workflow
+        assert "schedule" not in workflow.split("jobs:")[1]
 
 
 @pytest.mark.parametrize(
@@ -617,6 +627,11 @@ class TestSourceRevision:
         ):
             assert dockerfile.index(line) > last_run, line
         assert "ENV SCHOLAR_LENS_REVISION=${SOURCE_REVISION}" in dockerfile
+
+    def test_the_image_logs_in_utc(self) -> None:
+        # No deployer's local zone: logs read the same as the UTC post dates.
+        dockerfile = (Path(__file__).parents[2] / "Dockerfile").read_text()
+        assert "ENV TZ=UTC " in dockerfile
 
 
 def test_ci_and_the_image_install_the_same_poetry() -> None:

@@ -36,6 +36,7 @@ from scholar_lens.application.run import (
     keep_run_notes,
     load_translation_guideline,
     publish_artifact,
+    uses_blog,
 )
 from scholar_lens.domain.evidence import (
     Authority,
@@ -106,7 +107,12 @@ async def run_guide(
     github = context.config.resources.github
     # Both fail before any model call.
     check_post_type(
-        spec, github.tech_guide_category, "tech_guide_category", artifact="guide"
+        spec,
+        github.tech_guide_category,
+        "tech_guide_category",
+        artifact="guide",
+        language=context.config.output_language,
+        on_blog=uses_blog(context),
     )
     if request.search_queries and not researcher.supports_search:
         raise ValueError(
