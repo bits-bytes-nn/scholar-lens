@@ -94,7 +94,7 @@ poetry run python -m scholar_lens publish papers/<dir>/<post>.rejected.md   # �
 
 - `resources`: AWS 프로필, Bedrock 리전, S3 버킷, 알림 이메일
 - `resources.github`: 블로그 저장소, 브랜치 접두어, `author_email`(게시된 글을 같은 자리에 다시 생성할 때 필요). 블로그에는 자체 `_data/post_conventions.yml`이 있어야 합니다([시작하기](./docs/getting-started.md#4-prepare-your-blog))
-- 산출물별 모델 ID, thinking 수준, 비용 상한(`max_cost_usd`)
+- 산출물별 모델 ID, thinking 수준과 비용 상한: 실행마다 추정 비용 상한(`explanation.max_cost_usd` $40, `summary.max_cost_usd` $12, `tech_guide.max_cost_usd` $60, `survey.write_max_cost_usd` $60, 한 번만 바꿀 때는 `--max-cost-usd`)과 토큰 상한(`max_total_tokens`: sections 엔진 리뷰 8M, 요약 1M. 서베이 계획은 `survey.max_total_tokens` 0.3M로, 넘으면 보완 단계를 건너뛰고 1.5배를 넘으면 멈춤). 자세한 내용은 [usage.md](./docs/usage.md#configuration)
 - `explanation.engine`, `summary.engine`: `sections`(기본값) 또는 `evidence`
 - `output_language`(기본값 `Korean`)
 

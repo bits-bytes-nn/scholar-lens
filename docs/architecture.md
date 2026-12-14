@@ -33,13 +33,15 @@ Dependencies point downward only; `lint-imports` enforces the contracts in `pypr
 
 | Layer | Holds | May import |
 | --- | --- | --- |
-| entrypoints (`cli.py`, `entrypoints/`, `bootstrap.py`) | argument parsing, the Batch worker, the run lifecycle, configuration, wiring | everything |
-| application (`application/`) | use cases, the engines, `ports.py` | domain |
+| entrypoints (`cli.py`, `entrypoints/`) | argument parsing, the Batch worker, the run lifecycle | every layer but the sections engine (reached through `bootstrap.py`); no SDK directly |
+| composition root (`bootstrap.py`) | wiring the adapters and engines from the configuration | every layer, the sections engine included; no SDK directly |
+| configuration (`configs/`) | the `config.yaml` schema and loader | domain, adapters (no SDK directly, no sections engine) |
+| application (`application/`) | use cases, the engines, `ports.py` | domain only; `ports.py` imports no other application module |
 | adapters (`adapters/`) | Bedrock, AWS, GitHub, document parsing, scholarly APIs, web research | domain, application ports, the SDKs |
-| sections engine (`sections_engine/`) | the default paper engine | domain, ports, adapters (wired by `bootstrap.py` only) |
-| domain (`domain/`) | models, blog rules, validation, Markdown and math normalization, prompt text | nothing else |
+| sections engine (`sections_engine/`) | the default paper engine | domain, application ports, adapters, the SDKs |
+| domain (`domain/`) | models, blog rules, validation, Markdown and math normalization, prompt text | nothing else, no SDK |
 
-Only the entrypoints and `bootstrap.py` read `scholar_lens/configs`; other layers get values as arguments.
+Only the entrypoints and `bootstrap.py` read `scholar_lens/configs`; other layers get values as arguments. "No SDK directly" means through an adapter only (boto3, LangChain, Strands, httpx and the other packages listed in the contract).
 
 ## The blog contract
 
