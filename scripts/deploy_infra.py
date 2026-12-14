@@ -902,8 +902,8 @@ def source_revision(repo: Path, stage: str) -> str:
     gitignored config.yaml is not one) is refused unless
     ``ALLOW_DIRTY_ENV`` is set, and then the revision ends in "+dirty". Every
     cdk command runs this, ``cdk diff`` included. A prod deploy also needs
-    HEAD to be the remote's main (read with ``git ls-remote``, not a local
-    ref that may lag)."""
+    HEAD to be the tip of the remote's default branch (its HEAD, read with
+    ``git ls-remote``, not a local ref that may lag)."""
     if _git(repo, "rev-parse", "--is-shallow-repository") == "true":
         # The shallow boundary looks like it added every file: a wrong label.
         raise SystemExit("Deploy from a full clone (`git fetch --unshallow`).")
@@ -925,14 +925,26 @@ def source_revision(repo: Path, stage: str) -> str:
     if stage == "prod":
         head = _git(repo, "rev-parse", "HEAD")
         # Needs network access to origin: a local ref may lag the remote.
-        main_line = _git(repo, "ls-remote", "origin", "refs/heads/main")
-        main_head = main_line.split()[0] if main_line else ""
+        # "ref: refs/heads/<branch>\tHEAD", then "<sha>\tHEAD".
+        lines = _git(repo, "ls-remote", "--symref", "origin", "HEAD").splitlines()
+        branch = next(
+            (
+                line.split()[1].removeprefix("refs/heads/")
+                for line in lines
+                if line.startswith("ref: ")
+            ),
+            "",
+        )
+        tip = next(
+            (line.split()[0] for line in lines if not line.startswith("ref: ")), ""
+        )
         dirty = revision.endswith("+dirty")
-        if head != main_head or dirty:
+        if not tip or head != tip or dirty:
             state = " with uncommitted changes" if dirty else ""
             raise SystemExit(
-                "A prod deploy ships the remote's main "
-                f"({main_head[:12] or 'none'}); HEAD is {head[:12]}{state}."
+                "A prod deploy ships the remote's default branch "
+                f"({branch or 'unknown'} at {tip[:12] or 'none'}); "
+                f"HEAD is {head[:12]}{state}."
             )
     return revision
 

@@ -96,7 +96,7 @@ cdk deploy --all --profile <profile_name>
 
 The stack names carry only the stage (`dev` or `prod`), not `project_name`: one account and region pair holds one deployment per `stage`. Use another account (or the other stage) for a second deployment.
 
-The image bakes in `config.yaml` and `assets/post_conventions.yml` as of the deploy; re-run `cdk deploy --all` after editing them. The deploy refuses uncommitted changes to what the image ships (on `dev`, `SCHOLAR_LENS_ALLOW_DIRTY_DEPLOY=1` overrides), and a `prod` deploy needs HEAD to be your remote's `main`. Details: [usage.md](./usage.md#deploy-to-aws).
+The image bakes in `config.yaml` and `assets/post_conventions.yml` as of the deploy; re-run `cdk deploy --all` after editing them. The deploy refuses uncommitted changes to what the image ships (on `dev`, `SCHOLAR_LENS_ALLOW_DIRTY_DEPLOY=1` overrides), and a `prod` deploy needs HEAD to be the tip of your remote's default branch (usually `main`). Details: [usage.md](./usage.md#deploy-to-aws).
 
 ## 7. Secrets
 

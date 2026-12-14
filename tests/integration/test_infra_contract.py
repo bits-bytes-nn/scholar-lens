@@ -420,7 +420,9 @@ class TestSourceRevision:
         remote = tmp_path / "origin.git"
         env = self._git_env()
         subprocess.run(
-            ["git", "init", "-q", "--bare", str(remote)], check=True, env=env
+            ["git", "init", "-q", "--bare", "-b", "main", str(remote)],
+            check=True,
+            env=env,
         )
         for args in (
             ["remote", "add", "origin", str(remote)],
@@ -584,10 +586,13 @@ class TestSourceRevision:
 
         repo = self._repo(tmp_path / "work")
         remote = tmp_path / "origin.git"
-        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        subprocess.run(
+            ["git", "init", "-q", "--bare", "-b", "trunk", str(remote)], check=True
+        )
         for args in (
             ["remote", "add", "origin", str(remote)],
-            ["push", "-q", "origin", "main"],
+            # The remote's default branch need not be called main.
+            ["push", "-q", "origin", "main:trunk"],
         ):
             subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
         assert source_revision(repo, "prod")
@@ -599,7 +604,7 @@ class TestSourceRevision:
             check=True,
             capture_output=True,
         )
-        with pytest.raises(SystemExit, match="remote's main"):
+        with pytest.raises(SystemExit, match="remote's default branch .trunk at"):
             source_revision(repo, "prod")
 
     def test_the_guard_watches_everything_the_image_ships(self) -> None:
