@@ -95,6 +95,7 @@ def _engine(
     return EvidencePaperEngine(
         model,
         PaperSettings(
+            title_suffix=" 논문 리뷰",
             language="Korean",
             post="review",
             reader_tag="sonnet",
@@ -231,6 +232,7 @@ def test_without_a_store_every_stage_runs() -> None:
     engine = EvidencePaperEngine(
         model,
         PaperSettings(
+            title_suffix=" 논문 리뷰",
             language="Korean",
             post="review",
             reader_tag="sonnet",
@@ -246,7 +248,9 @@ def test_without_a_store_every_stage_runs() -> None:
 
 
 def test_the_input_hash_is_stable_and_refuses_unstable_parts() -> None:
-    settings = PaperSettings(language="Korean", post="review", reader_tag="x")
+    settings = PaperSettings(
+        title_suffix=" 논문 리뷰", language="Korean", post="review", reader_tag="x"
+    )
     assert input_hash(settings, {"b": 1, "a": frozenset({"y", "x"})}) == input_hash(
         settings, {"a": frozenset({"x", "y"}), "b": 1}
     )

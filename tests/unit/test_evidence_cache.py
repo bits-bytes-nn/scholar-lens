@@ -69,7 +69,9 @@ class Kind:
 async def _paper_read(model: Reader, store: Store, language: str, tag: str) -> Any:
     engine = EvidencePaperEngine(
         model,  # type: ignore[arg-type]
-        PaperSettings(language=language, post="review", reader_tag=tag),
+        PaperSettings(
+            title_suffix=" 논문 리뷰", language=language, post="review", reader_tag=tag
+        ),
         store=store,
     )
     return await engine.read("DPO", _paper(), [])

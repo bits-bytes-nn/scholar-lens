@@ -25,6 +25,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from scholar_lens.domain.markdown.front_matter import split_front_matter_text
 
 CANONICAL_PATH = "_data/post_conventions.yml"
+
+
+def primary_subtag(tag: str) -> str:
+    """The language of a ``lang`` tag, lowercase: "en" for "en-US" or
+    "en_us", "zh" for "zh-Hant-TW"."""
+    return tag.strip().replace("_", "-").split("-", 1)[0].lower()
+
+
 # The ISO 639-1 code of an ``output_language`` name, for the check that posts
 # are written in the blog's site language (a name not listed is not checked).
 LANGUAGE_CODES: dict[str, str] = {
@@ -117,9 +125,10 @@ class PostConventions(BaseModel):
         """Why posts in ``output_language`` (the configured name, "Korean")
         do not fit the blog ("" when they do, or when the name has no known
         code): its site language is another, so the validator would judge
-        every post as written in that one."""
-        code = LANGUAGE_CODES.get(output_language, output_language.lower())
-        if code not in LANGUAGE_CODES.values() or code == self.site_language:
+        every post as written in that one. Languages compare by primary
+        subtag ("en" matches a site language "en-US")."""
+        code = LANGUAGE_CODES.get(output_language)
+        if code is None or code == primary_subtag(self.site_language):
             return ""
         return (
             f"'{output_language}' ({code}) is not the blog's site language "
@@ -137,7 +146,10 @@ class PostConventions(BaseModel):
     def translation_slug(self, translation_id: str, lang: str | None) -> str:
         """The slug (after the date) of the post in ``lang`` of a
         translation pair: the id in the site's language, ``<id>-<lang>`` in
-        another of ``languages``."""
+        another of ``languages``. ``lang`` and the file suffix are the
+        spec's values exactly (``en-US`` gives ``-en-US``), as a post's
+        ``lang`` must be one of them; only "which language is this"
+        questions compare primary subtags (:func:`primary_subtag`)."""
         if lang and lang in self.languages[1:]:
             return f"{translation_id}-{lang}"
         return translation_id

@@ -1087,6 +1087,17 @@ class TestStage:
             run_stage(stage)
         assert stage["engine"].calls == []
 
+    def test_a_survey_in_another_language_than_the_blogs_fails_first(
+        self, stage: dict[str, Any]
+    ) -> None:
+        config = stage["context"].config
+        config.output_language = "English"
+        config.resources.github.enabled = True
+        config.resources.github.repo_name = "o/blog"
+        with pytest.raises(ValueError, match="output_language: 'English'"):
+            run_stage(stage)
+        assert stage["engine"].calls == []
+
     def test_figures_arxiv_does_not_serve_are_left_out(
         self, stage: dict[str, Any]
     ) -> None:

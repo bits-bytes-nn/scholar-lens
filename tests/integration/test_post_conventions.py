@@ -114,6 +114,7 @@ class TestLoadConventions:
             return outcome
 
         monkeypatch.setattr(post_conventions, "fetch_blog_conventions", fetch)
+        monkeypatch.setattr(post_conventions, "_sleep", lambda seconds: None)
 
     def test_blog_unused_returns_the_reference_spec(self, local: Any) -> None:
         assert (
@@ -232,13 +233,11 @@ class TestSiteLanguage:
 class TestPaperTitleSuffix:
     """The early description check measures the blog's own <title>."""
 
-    def test_the_blogs_suffix_wins_over_the_reference_default(self) -> None:
+    def test_the_page_title_is_the_title_and_the_blogs_suffix(self) -> None:
         from scholar_lens.domain.validation import paper_page_title
 
-        assert paper_page_title("T", korean=True) == "T 논문 리뷰"
-        assert paper_page_title("T", korean=False) == "T"
-        assert paper_page_title("T", korean=True, suffix="") == "T"
-        assert paper_page_title("T", korean=False, suffix=" Review") == "T Review"
+        assert paper_page_title("T", " 논문 리뷰") == "T 논문 리뷰"
+        assert paper_page_title("T", "") == "T"
 
     def test_the_run_takes_it_from_the_spec(self) -> None:
         from types import SimpleNamespace

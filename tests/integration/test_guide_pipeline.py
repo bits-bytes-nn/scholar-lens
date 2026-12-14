@@ -352,6 +352,33 @@ async def test_the_evidence_engine_gets_the_request_and_failures_keep_the_notes(
     researcher.close.assert_called_once()
 
 
+async def test_a_guide_in_another_language_than_the_blogs_fails_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import MagicMock
+
+    from scholar_lens.adapters.conventions_file import load_local_conventions
+
+    async def no_guideline(context):  # type: ignore[no-untyped-def]
+        return None
+
+    built = MagicMock()
+    monkeypatch.setattr(guide_pipeline, "load_translation_guideline", no_guideline)
+    monkeypatch.setattr(bootstrap, "WebResearcher", lambda **_: MagicMock())
+    monkeypatch.setattr(bootstrap, "TechGuideGenerator", built)
+    context = MagicMock()
+    context.config = Config(output_language="English")
+    context.config.resources.github.enabled = True
+    context.config.resources.github.repo_name = "o/blog"
+    context.require_conventions.return_value = load_local_conventions()  # ko
+    request = MagicMock(urls=[DOCS], reference_urls=[], search_queries=[])
+    with pytest.raises(ValueError, match="output_language: 'English'"):
+        await guide_pipeline.run_guide(
+            context, request, MagicMock(), bootstrap.GuideToolkit(context)
+        )
+    built.assert_not_called()
+
+
 async def test_search_queries_without_a_provider_fail_before_any_model_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

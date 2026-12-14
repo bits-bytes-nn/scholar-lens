@@ -91,6 +91,9 @@ class PaperSettings:
     post: PostKind
     # Cache-key part naming the reading model.
     reader_tag: str
+    # What the blog's <title> appends to the post's title (its conventions'
+    # title_suffix for the post's type, "" for none).
+    title_suffix: str
     # The run passes these from its configuration; the defaults equal the
     # review's (``explanation``; a contract test holds them together). A
     # summary always gets its own values from the run.
@@ -107,9 +110,6 @@ class PaperSettings:
     # Prose characters (Korean) of the whole post.
     min_total_chars: int = 25_000
     max_total_chars: int = 55_000
-    # What the blog's <title> appends to the post's title (its conventions'
-    # title_suffix; None: the reference blog's, by language).
-    title_suffix: str | None = None
 
     @property
     def korean(self) -> bool:
@@ -478,11 +478,7 @@ class EvidencePaperEngine(PostEngine[PaperOutline, PaperSection, EvidencePaper])
                 problems = description_problems(
                     description,
                     tldr,
-                    page_title=paper_page_title(
-                        title,
-                        korean=self.settings.language == "Korean",
-                        suffix=self.settings.title_suffix,
-                    ),
+                    page_title=paper_page_title(title, self.settings.title_suffix),
                 )
                 if not problems:
                     return final.model_copy(update={"description": description})

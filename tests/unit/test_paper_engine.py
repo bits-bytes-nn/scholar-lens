@@ -337,6 +337,7 @@ def _run(post: str):  # type: ignore[no-untyped-def]
     engine = EvidencePaperEngine(
         model,
         PaperSettings(
+            title_suffix=" 논문 리뷰",
             language="Korean",
             post=post,  # type: ignore[arg-type]
             reader_tag="sonnet",
@@ -353,7 +354,12 @@ def test_the_writer_follows_the_output_language(language: str, korean: bool) -> 
 
     engine = EvidencePaperEngine(
         ScriptedModel("review"),
-        PaperSettings(language=language, post="review", reader_tag="sonnet"),
+        PaperSettings(
+            title_suffix=" 논문 리뷰",
+            language=language,
+            post="review",
+            reader_tag="sonnet",
+        ),
     )
     assert (KOREAN_STYLE in engine.prompts.writer) is korean
 
@@ -514,6 +520,7 @@ def test_the_minimum_total_is_in_the_posts_language(
     engine = EvidencePaperEngine(
         ScriptedModel("review"),
         PaperSettings(
+            title_suffix=" 논문 리뷰",
             language=language,
             post="review",
             reader_tag="sonnet",

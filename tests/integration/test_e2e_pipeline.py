@@ -686,3 +686,42 @@ async def test_fresh_on_the_sections_engine_is_noted(
         context, JobRequest(kind="summarize", source="2106.09685"), TokenUsageTracker()
     )
     assert any("--fresh has no effect" in w for w in outcome.warnings)
+
+
+@pytest.mark.parametrize("kind", ["review", "summarize"])
+async def test_a_paper_in_another_language_than_the_blogs_fails_first(
+    pipeline_env, monkeypatch: pytest.MonkeyPatch, kind: str  # type: ignore[no-untyped-def]
+) -> None:
+    # The blog's spec says ko; an English post would be misjudged throughout.
+    context, _ = pipeline_env
+    context.config.output_language = "English"
+    context.config.resources.github.enabled = True
+    context.config.resources.github.repo_name = "o/blog"
+    prepare = MagicMock()
+    monkeypatch.setattr(paper_reader, "prepare_paper_data", prepare)
+    with pytest.raises(ValueError, match="output_language: 'English' \\(en\\)"):
+        await bootstrap.run_use_case(
+            context, JobRequest(kind=kind, source="2106.09685"), TokenUsageTracker()
+        )
+    prepare.assert_not_called()
+
+
+async def test_without_a_blog_a_language_mismatch_only_warns(
+    pipeline_env,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,  # type: ignore[no-untyped-def]
+) -> None:
+    # GitHub disabled: the reference spec stands in, so a trial run in
+    # another language goes on (to the paper reading, stubbed to stop here).
+    context, _ = pipeline_env
+    context.config.output_language = "English"
+
+    async def stop(*args, **kwargs):  # type: ignore[no-untyped-def]
+        raise RuntimeError("reading reached")
+
+    monkeypatch.setattr(paper_reader, "prepare_paper_data", stop)
+    with pytest.raises(RuntimeError, match="reading reached"):
+        await bootstrap.run_use_case(
+            context, JobRequest(kind="review", source="2106.09685"), TokenUsageTracker()
+        )
+    assert "GitHub is disabled" in caplog.text

@@ -170,6 +170,7 @@ def _reviewer(
         citation_summarizer=citation_summarizer,
         code_retriever=code_retriever,
         language="Korean",
+        title_suffix=" 논문 리뷰",
         min_quality_score=70,
         max_synthesis_attempts=max_synthesis_attempts,
         max_sections=20,

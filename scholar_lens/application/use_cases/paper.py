@@ -25,6 +25,7 @@ from scholar_lens.application.run import (
     find_published_post,
     load_translation_guideline,
     publish_artifact,
+    uses_blog,
 )
 from scholar_lens.domain.conventions import BlogPost
 from scholar_lens.domain.evidence import SourceDocument
@@ -76,6 +77,7 @@ async def run_paper(
                 "summary_category",
                 artifact="summarize",
                 language=context.config.output_language,
+                on_blog=uses_blog(context),
             )
         else:
             check_post_type(
@@ -84,6 +86,7 @@ async def run_paper(
                 "review_category",
                 artifact="review",
                 language=context.config.output_language,
+                on_blog=uses_blog(context),
             )
         translation_guideline = await load_translation_guideline(context)
         paper_dir = context.papers_dir / source.source_id

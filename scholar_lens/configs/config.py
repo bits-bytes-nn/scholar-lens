@@ -18,6 +18,7 @@ from pydantic import (
 
 from scholar_lens.adapters.aws.environment import is_running_in_aws
 from scholar_lens.domain.constants import EmbeddingModelId, LanguageModelId
+from scholar_lens.domain.conventions import LANGUAGE_CODES
 from scholar_lens.domain.jobs import validation_summary
 
 logger = logging.getLogger(__name__)
@@ -499,6 +500,10 @@ class Config(_Section):
         words = value.split()
         if not words:
             raise ValueError("output_language must name a language")
+        # A known ISO 639-1 code ("ko", "EN") names its language.
+        names = {code: name for name, code in LANGUAGE_CODES.items()}
+        if len(words) == 1 and words[0].lower() in names:
+            return names[words[0].lower()]
         return " ".join(w.capitalize() if w.isalpha() else w for w in words)
 
     @classmethod

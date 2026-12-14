@@ -37,15 +37,14 @@ class SectionsPaperWriter:
         summary: Any,
         language: str,
         boto_session: boto3.Session,
-        review_title_suffix: str | None = None,
-        summary_title_suffix: str | None = None,
+        review_title_suffix: str,
+        summary_title_suffix: str,
     ) -> None:
         self.explanation = explanation
         self.summary_settings = summary
         self.language = language
         self.boto_session = boto_session
-        # What the blog's <title> appends to a review and a summary (None:
-        # the reference blog's).
+        # What the blog's <title> appends to a review and a summary.
         self.review_title_suffix = review_title_suffix
         self.summary_title_suffix = summary_title_suffix
 

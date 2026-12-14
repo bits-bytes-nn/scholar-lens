@@ -960,11 +960,6 @@ def test_a_seo_title_cut_from_the_title_is_flagged(
     assert "seo-title" not in rules(post)
 
 
-def test_the_engines_title_suffix_is_the_longest_in_the_conventions() -> None:
-    # The writing engines' early description check runs without the
-    # conventions; it must not count less than the validator does.
-    from scholar_lens.domain.validation import paper_page_title
-
+def test_the_title_room_leaves_space_for_the_longest_suffix() -> None:
     longest = max(len(SPEC.page_title("", t, None)) for t in SPEC.types)
-    assert len(paper_page_title("", korean=True)) == longest
     assert SPEC.title_room() == SPEC.seo_title_max_length - longest

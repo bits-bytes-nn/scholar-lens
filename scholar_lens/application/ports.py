@@ -173,6 +173,9 @@ class GithubSettings(Protocol):
     def enabled(self) -> bool: ...
 
     @property
+    def repo_name(self) -> str | None: ...
+
+    @property
     def review_category(self) -> str: ...
 
     @property

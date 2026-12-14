@@ -144,6 +144,13 @@ def blocking_notes(blocking: Sequence[str]) -> list[str]:
     return [f"Blocking: {b}" for b in blocking]
 
 
+def uses_blog(context: RunContext) -> bool:
+    """Whether the run reads the blog's own spec (GitHub enabled with a
+    repository), not the reference spec."""
+    github = context.config.resources.github
+    return bool(github.enabled and github.repo_name)
+
+
 def check_post_type(
     spec: PostConventions,
     category: str,
@@ -151,13 +158,23 @@ def check_post_type(
     *,
     artifact: str,
     language: str | None = None,
+    on_blog: bool = True,
 ) -> None:
     """Fail before any model call when ``resources.github.<setting>`` cannot
     label the post, or the post's ``language`` (``output_language``) is not
     the blog's site language (publishing would reject the post, or the
-    validator misjudge it, after the paid work)."""
+    validator misjudge it, after the paid work). Without a blog
+    (``on_blog`` False: the reference spec stands in) a language mismatch
+    only warns, so a trial run in another language works."""
     if language is not None and (problem := spec.language_problem(language)):
-        raise ValueError(f"output_language: {problem}")
+        if on_blog:
+            raise ValueError(f"output_language: {problem}")
+        logger.warning(
+            "output_language: %s Writing anyway: GitHub is disabled, so the "
+            "reference spec stands in for your blog, and its site-language "
+            "checks (alt-text language) may misjudge the post.",
+            problem,
+        )
     paper = artifact in PAPER_KINDS
     if problem := spec.type_problem(category, paper=paper, artifact=artifact):
         raise ValueError(

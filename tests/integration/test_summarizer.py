@@ -43,6 +43,7 @@ def _make_summarizer_with_stub_chain(chain_result: dict[str, str]) -> PaperSumma
         LanguageModelId.CLAUDE_V4_5_HAIKU,
         boto3.Session(region_name="us-east-1"),
         language="Korean",
+        title_suffix=" 논문 리뷰",
         llm_factory=FakeLLMFactory(),  # type: ignore[arg-type]
     )
     chain = MagicMock()

@@ -76,10 +76,22 @@ def _engines() -> list[Any]:
             GuideSettings(language="Korean", title_max_length=70, reader_tag="t"),
         ),
         EvidencePaperEngine(
-            model, PaperSettings(language="Korean", post="review", reader_tag="t")
+            model,
+            PaperSettings(
+                title_suffix=" 논문 리뷰",
+                language="Korean",
+                post="review",
+                reader_tag="t",
+            ),
         ),
         EvidencePaperEngine(
-            model, PaperSettings(language="Korean", post="summary", reader_tag="t")
+            model,
+            PaperSettings(
+                title_suffix=" 논문 리뷰",
+                language="Korean",
+                post="summary",
+                reader_tag="t",
+            ),
         ),
         EvidenceSurveyEngine(
             model,
@@ -360,6 +372,7 @@ def _run(model: CoverageModel, post: str = "review", **settings: Any) -> Any:
     engine = EvidencePaperEngine(
         model,
         PaperSettings(
+            title_suffix=" 논문 리뷰",
             language="Korean",
             post=post,  # type: ignore[arg-type]
             reader_tag="sonnet",
