@@ -59,14 +59,21 @@ class BatchProcessor(BaseModel):
         for number, start in enumerate(
             range(0, len(items_to_process), self.batch_size), start=1
         ):
-            chunk_inputs = prepare_inputs_func(
-                items_to_process[start : start + self.batch_size]
-            )
+            chunk = items_to_process[start : start + self.batch_size]
+            chunk_inputs = prepare_inputs_func(chunk)
             if not chunk_inputs:
                 logger.warning(
                     "No valid inputs for '%s' chunk at %d; skipping.", task_name, start
                 )
+                # One result per item, always: a skipped chunk is None each,
+                # so the later items keep their positions.
+                results.extend([None] * len(chunk))
                 continue
+            if len(chunk_inputs) != len(chunk):
+                raise ValueError(
+                    f"'{task_name}': {len(chunk_inputs)} inputs for "
+                    f"{len(chunk)} items (one per item, or none for the chunk)."
+                )
             chunk_results = list(
                 await batch_func(
                     chunk_inputs,

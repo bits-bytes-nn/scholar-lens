@@ -178,7 +178,7 @@ class CodeIndex(CodeRetriever):
         )
 
         augmented_docs = []
-        for doc, result in zip(documents, results, strict=False):
+        for doc, result in zip(documents, results, strict=True):
             summary = result if result else ""
             augmented_docs.append(
                 Document(

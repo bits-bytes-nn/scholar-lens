@@ -86,6 +86,34 @@ class TestAExecuteWithFallback:
         # Items 1 and 3 succeeded in the batch and must not be billed again.
         assert chain.single_calls == [2]
 
+    async def test_a_skipped_chunk_keeps_the_later_items_aligned(
+        self, processor: BatchProcessor
+    ) -> None:
+        def prepare(items: list[Any]) -> list[dict[str, Any]]:
+            # The first chunk has no valid input.
+            return [] if 1 in items else _prepare(items)
+
+        chain = FakeChain(fail_in_batch=set())
+        results = await processor.aexecute_with_fallback(
+            [1, 2, 3, 4, 5], prepare, chain.abatch, chain.ainvoke, "task"
+        )
+        assert results == [None, None, None, 40, 50]
+
+    async def test_inputs_not_one_per_item_are_refused(
+        self, processor: BatchProcessor
+    ) -> None:
+        def prepare(items: list[Any]) -> list[dict[str, Any]]:
+            return _prepare(items[:1])
+
+        with pytest.raises(ValueError, match="1 inputs for 3 items"):
+            await processor.aexecute_with_fallback(
+                [1, 2, 3],
+                prepare,
+                FakeChain(set()).abatch,
+                FakeChain(set()).ainvoke,
+                "task",
+            )
+
     async def test_persistent_failure_keeps_alignment(
         self, processor: BatchProcessor
     ) -> None:
