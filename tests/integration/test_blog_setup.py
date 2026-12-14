@@ -104,6 +104,8 @@ class TestRegionTags:
             ("zh-CN", "Chinese", True),
             ("pt_BR", "Portuguese", True),
             ("en-GB", "Korean", False),
+            ("zh-TW", "zh-TW", True),
+            ("ko", "zh-TW", False),
         ],
     )
     def test_a_region_tag_is_its_language(
@@ -130,7 +132,16 @@ class TestRegionTags:
 
 @pytest.mark.parametrize(
     ("given", "name"),
-    [("ko", "Korean"), ("EN", "English"), ("ja", "Japanese"), ("zh-TW", "zh-TW")],
+    [
+        ("ko", "Korean"),
+        ("EN", "English"),
+        ("ja", "Japanese"),
+        ("ko-KR", "Korean"),
+        ("en_US", "English"),
+        ("zh-TW", "zh-TW"),
+        ("zh", "Chinese"),
+        ("Klingon", "Klingon"),
+    ],
 )
 def test_output_language_may_be_a_code(given: str, name: str) -> None:
     assert Config(output_language=given).output_language == name
@@ -228,3 +239,78 @@ class TestTitleSuffixWiring:
                 )
             )
         assert seen[0].title_suffix == suffix
+
+
+class TestTheRealFetch:
+    """fetch_blog_conventions and its retries against a stubbed GitHub."""
+
+    @pytest.fixture
+    def responses(self, monkeypatch: pytest.MonkeyPatch) -> list[requests.Response]:
+        queue: list[requests.Response] = []
+        self.requested: list[str] = []
+
+        def get(url: str, **kwargs: Any) -> requests.Response:
+            self.requested.append(url)
+            return queue.pop(0)
+
+        monkeypatch.setattr(blog_conventions.requests, "get", get)
+        monkeypatch.setattr(blog_conventions, "_sleep", lambda seconds: None)
+        return queue
+
+    @staticmethod
+    def _response(
+        status: int, text: str = "", headers: dict[str, str] | None = None
+    ) -> requests.Response:
+        response = requests.Response()
+        response.status_code = status
+        response._content = text.encode()
+        response.headers.update(headers or {})
+        return response
+
+    def _load(self, token: str | None = "t") -> Any:
+        return load_conventions(
+            repo_name="o/r", branch="main", token=token, use_blog=True
+        )
+
+    def test_a_404_is_no_spec(self, responses: list[requests.Response]) -> None:
+        responses.append(self._response(404))
+        assert blog_conventions.fetch_blog_conventions("o/r", "main", None) is None
+        assert self.requested[0].endswith(
+            "/repos/o/r/contents/_data/post_conventions.yml"
+        )
+
+    def test_a_500_is_asked_again_then_raises(
+        self, responses: list[requests.Response]
+    ) -> None:
+        responses += [self._response(500)] * 3
+        with pytest.raises(BlogConventionsUnavailableError, match="failed 3 times"):
+            self._load()
+        assert len(self.requested) == 3
+
+    def test_a_500_then_the_spec(self, responses: list[requests.Response]) -> None:
+        responses += [self._response(500), self._response(200, _reference_text())]
+        assert self._load() == load_local_conventions()
+        assert len(self.requested) == 2
+
+    def test_a_401_is_not_asked_again(self, responses: list[requests.Response]) -> None:
+        responses.append(self._response(401))
+        with pytest.raises(BlogConventionsUnavailableError, match="check GITHUB_TOKEN"):
+            self._load()
+        assert len(self.requested) == 1
+
+    def test_a_403_without_a_token_says_so(
+        self, responses: list[requests.Response]
+    ) -> None:
+        responses.append(self._response(403))
+        with pytest.raises(BlogConventionsUnavailableError, match="is not set"):
+            self._load(token=None)
+
+    def test_a_403_at_the_rate_limit_says_so(
+        self, responses: list[requests.Response]
+    ) -> None:
+        responses.append(self._response(403, headers={"X-RateLimit-Remaining": "0"}))
+        with pytest.raises(BlogConventionsUnavailableError) as error:
+            self._load(token=None)
+        assert "rate limit is used up" in str(error.value)
+        assert "set GITHUB_TOKEN" in str(error.value)
+        assert len(self.requested) == 1

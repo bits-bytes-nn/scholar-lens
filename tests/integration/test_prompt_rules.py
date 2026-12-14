@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import pytest
@@ -399,6 +400,80 @@ def test_an_english_prompt_has_hangul_only_in_quoted_examples(name: str) -> None
         if _HANGUL.search(line) and not line.strip().startswith("#")
     ]
     assert stray == []
+    assert _korean_parts(english) == []
+
+
+def _engines(language: str) -> list[Any]:
+    """The four evidence engines of a post in ``language``."""
+    from unittest.mock import MagicMock
+
+    from scholar_lens.application.guide_engine import (
+        EvidenceGuideEngine,
+        GuideSettings,
+    )
+    from scholar_lens.application.paper_engine import EvidencePaperEngine, PaperSettings
+    from scholar_lens.application.survey_engine import (
+        EngineSettings,
+        EvidenceSurveyEngine,
+    )
+
+    model = MagicMock()
+    paper = [
+        EvidencePaperEngine(
+            model,
+            PaperSettings(
+                language=language, post=post, reader_tag="t", title_suffix=""
+            ),
+        )
+        for post in ("review", "summary")
+    ]
+    guide = EvidenceGuideEngine(
+        model, GuideSettings(language=language, title_max_length=70, reader_tag="t")
+    )
+    survey = EvidenceSurveyEngine(
+        model,
+        MagicMock(),
+        EngineSettings(language=language, title_max_length=70, reader_tag="t"),
+    )
+    return [*paper, guide, survey]
+
+
+def _sent(engine: Any) -> dict[str, str]:
+    """Every system prompt an engine holds to send: its stage prompts, the
+    outline and whole-post parts, and the whole-post reads it composed."""
+    import dataclasses
+
+    texts = {
+        f"prompts.{f.name}": getattr(engine.prompts, f.name)
+        for f in dataclasses.fields(engine.prompts)
+    }
+    texts |= {
+        f"post_prompts.{f.name}": getattr(engine.post_prompts, f.name)
+        for f in dataclasses.fields(engine.post_prompts)
+    }
+    texts |= {f"pass.{k}": v for k, v in engine.pass_systems.items()}
+    return texts
+
+
+def test_what_the_engines_send_follows_the_language() -> None:
+    for engine in _engines("English"):
+        for name, text in _sent(engine).items():
+            assert _korean_parts(text) == [], (type(engine).__name__, name)
+    korean = [text for e in _engines("Korean") for text in _sent(e).values()]
+    assert any("~다" in text for text in korean)  # the Korean outline keeps it
+
+
+def test_korean_parts_reach_the_engines_only_through_gated_prompts() -> None:
+    """A domain prompt string with a Korean-only part is part of a prompt
+    the engines route through for_language; one sent another way (as
+    FINAL_SYSTEM is) would reach English posts as is."""
+    gated = [text for e in _engines("Korean") for text in _sent(e).values()]
+    gated += [
+        c.system_prompt_template + c.human_prompt_template for c in KOREAN_PROMPTS
+    ]
+    for name, text in _every_prompt_text().items():
+        if _korean_parts(text) and "." in name:  # a module-level string
+            assert any(text in g for g in gated), name
 
 
 def test_the_table_size_cap_has_one_source() -> None:

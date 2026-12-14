@@ -128,6 +128,8 @@ class PostConventions(BaseModel):
         every post as written in that one. Languages compare by primary
         subtag ("en" matches a site language "en-US")."""
         code = LANGUAGE_CODES.get(output_language)
+        if code is None and primary_subtag(output_language) in LANGUAGE_CODES.values():
+            code = primary_subtag(output_language)  # a tag kept as written, "zh-TW"
         if code is None or code == primary_subtag(self.site_language):
             return ""
         return (

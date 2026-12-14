@@ -72,10 +72,22 @@ def _fetch_with_retries(repo_name: str, branch: str, token: str | None) -> str |
     return retrying(lambda: fetch_blog_conventions(repo_name, branch, token))
 
 
-def _unavailable_hint(error: requests.RequestException) -> str:
+def _unavailable_hint(error: requests.RequestException, token: str | None) -> str:
     """What to do about a spec that could not be read."""
-    status = error.response.status_code if error.response is not None else None
+    response = error.response
+    status = response.status_code if response is not None else None
     if status in (401, 403):
+        assert response is not None
+        if response.headers.get("X-RateLimit-Remaining") == "0":
+            limit = "GitHub's API rate limit is used up"
+            if not token:
+                limit += " (60 requests an hour without a token: set GITHUB_TOKEN)"
+            return f"{limit}; retry after it resets"
+        if not token:
+            return (
+                "GitHub refused the request and GITHUB_TOKEN is not set: set it "
+                "(a private blog needs it) and check resources.github.repo_name"
+            )
         return (
             "GitHub refused the request: check GITHUB_TOKEN (its access to the "
             "repository's contents) and resources.github.repo_name"
@@ -123,7 +135,7 @@ def load_conventions(
         raise BlogConventionsUnavailableError(
             f"Could not read {CANONICAL_PATH} of {repo_name}@{branch} ({e}); "
             f"a run with resources.github.enabled needs the blog's own rules: "
-            f"{_unavailable_hint(e)}."
+            f"{_unavailable_hint(e, token)}."
         ) from e
     if text is None:
         raise MissingBlogConventionsError(

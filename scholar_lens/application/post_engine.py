@@ -31,6 +31,7 @@ restored as follows:
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
 import re
@@ -137,6 +138,7 @@ from scholar_lens.domain.prompts.rules import (
     FIX_ANSWER,
     TARGETS_SYSTEM,
     consistency_system,
+    for_language,
     repetition_system,
 )
 from scholar_lens.domain.usage_context import usage_stage
@@ -203,6 +205,16 @@ class PostPrompts:
     code_trace: str = ""
     # Appended to every whole-post read (source rules, security).
     tail: str = ""
+
+    def for_language(self, language: str) -> PostPrompts:
+        """These prompts for a post in ``language`` (:func:`for_language`)."""
+        return dataclasses.replace(
+            self,
+            **{
+                f.name: for_language(getattr(self, f.name), language)
+                for f in dataclasses.fields(self)
+            },
+        )
 
 
 @dataclass(frozen=True)
@@ -273,6 +285,8 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
         roles: Mapping[ModelRole, RoleSpec] | None = None,
         program_runs: ProgramRuns | None = None,
     ) -> None:
+        # Every system prompt the engine sends follows the post's language.
+        post_prompts = post_prompts.for_language(run.language)
         super().__init__(
             model,
             prompts.for_language(run.language),
