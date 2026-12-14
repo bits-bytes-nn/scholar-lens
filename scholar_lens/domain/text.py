@@ -130,9 +130,16 @@ def clip(text: str, limit: int = 300) -> str:
 # name a user. Placeholders are bracketed, not <tags>, so GitHub's Markdown
 # shows them. Every run is bounded, so no input backtracks for long.
 _SECRET_NAMES = (
-    r"api[_-]?key|access[_-]?key|key|token|access[_-]?token|signature|sig|"
+    r"api[_-]?key|access[_-]?key|key|token|access[_-]?token|refresh[_-]?token|"
+    r"id[_-]?token|private[_-]?token|client[_-]?secret|auth|signature|sig|"
     r"secret|password|credential|x-amz-[a-z-]{1,40}"
 )
+_JSON_SECRETS = (
+    r"SecretAccessKey|SessionToken|secret_access_key|password|token|"
+    r"access_token|refresh_token|id_token|client_secret|api_key"
+)
+# The start of a path that names a user (after a quote, a space or a colon).
+_USER_PATH = r"(?:/(?:Users|home|root)/|~/|[A-Za-z]:[\\/]Users[\\/]|\\\\)"
 # A path runs to whitespace, a quote, a backtick or a closing bracket, so a
 # code span or a parenthesis around it survives.
 _PATH_CHARS = r"[^\s'\"`<>|()\[\]{}]{0,512}"
@@ -151,8 +158,7 @@ _REDACTIONS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(
-            r"(\"(?:SecretAccessKey|SessionToken|secret_access_key)\"\s{0,4}:"
-            r"\s{0,4}\")[^\"]{1,2048}",
+            rf"(\"(?:{_JSON_SECRETS})\"\s{{0,4}}:\s{{0,4}}\")[^\"]{{1,2048}}",
             re.I,
         ),
         r"\1[redacted]",
@@ -163,6 +169,12 @@ _REDACTIONS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (
         re.compile(r"\b(aws_secret_access_key\s{0,4}[=:]\s{0,4})\S{1,256}", re.I),
+        r"\1[redacted]",
+    ),
+    (
+        re.compile(
+            r"\b(Authorization\s{0,4}:\s{0,4}(?:token|Basic)\s{1,4})\S{1,4096}", re.I
+        ),
         r"\1[redacted]",
     ),
     (re.compile(r"\b(Bearer\s{1,4})[A-Za-z0-9._~+/=-]{20,4096}"), r"\1[redacted]"),
@@ -179,12 +191,22 @@ _REDACTIONS: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         r"[bucket]\1",
     ),
+    # Path-style: https://s3[.<region>].amazonaws.com/<bucket>/key
+    (
+        re.compile(
+            r"(//s3(?:[.-][a-z0-9-]{1,30}){0,3}\.amazonaws\.com/)[^/\s?#'\"`<>()]{1,255}",
+            re.I,
+        ),
+        r"\1[bucket]",
+    ),
     (re.compile(r"\barn:aws[\w-]{0,20}:[^\s'\"`()<>,\[\]]{1,512}"), "[arn]"),
     (re.compile(r"(?<!\d)\d{12}(?!\d)"), "[account]"),
     # Paths that name a user: /Users/x, /home/x, /root, ~/x, C:\Users\x, UNC.
-    (re.compile(rf"(?<![\w.:/~])/(?:Users|home|root)/{_PATH_CHARS}"), "[path]"),
-    (re.compile(rf"(?<![\w/])~/{_PATH_CHARS}"), "[path]"),
+    # Quoted, a path may hold spaces: it runs to the closing quote.
+    (re.compile(rf"(['\"])({_USER_PATH}[^'\"\n]{{0,512}})(?=\1)", re.I), r"\1[path]"),
     (re.compile(rf"(?<![\w/\\])[A-Za-z]:[\\/]Users[\\/]{_PATH_CHARS}", re.I), "[path]"),
+    (re.compile(rf"(?<![\w./~])/(?:Users|home|root)/{_PATH_CHARS}"), "[path]"),
+    (re.compile(rf"(?<![\w/])~/{_PATH_CHARS}"), "[path]"),
     (re.compile(rf"(?<![\w\\])\\\\[\w.$-]{{1,255}}\\{_PATH_CHARS}"), "[path]"),
 )
 _PLACEHOLDERS = ("[path]", "[arn]")
@@ -202,6 +224,13 @@ def _redact(pattern: re.Pattern[str], repl: str, text: str) -> str:
     return pattern.sub(one, text)
 
 
+# "[path](x)" would render as a link: a space keeps the placeholder text
+# (no backslash or invisible character in a plain-text copy).
+_LINKED = re.compile(
+    r"(\[(?:path|arn|account|redacted|token|access-key|credentials|bucket)\])(?=[(\[])"
+)
+
+
 def public_text(text: str, limit: int | None = None) -> str:
     """``text`` (one line) as a public PR note may show it, for a note built
     from an error or failure message: credentials in URLs, secret query
@@ -215,6 +244,7 @@ def public_text(text: str, limit: int | None = None) -> str:
     text = " ".join(text.split())
     for pattern, repl in _REDACTIONS:
         text = _redact(pattern, repl, text)
+    text = _LINKED.sub(r"\1 ", text)
     return clip(text, limit) if limit else text
 
 

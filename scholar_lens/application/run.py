@@ -78,7 +78,7 @@ class RunContext:
                 self.blog_posts = self.blog.posts()
             except Exception as e:  # noqa: BLE001 - hints and a CI-backed check only
                 logger.warning("Could not list the blog's posts: %s", e)
-                self.blog_posts, self.blog_listing_error = [], str(e)
+                self.blog_posts, self.blog_listing_error = [], public_error(e)
         return self.blog_posts
 
     def require_blog_tags(self) -> list[str]:

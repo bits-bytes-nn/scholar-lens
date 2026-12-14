@@ -48,7 +48,8 @@ from scholar_lens.domain.text import public_error, public_text
         ),
         (
             "GET https://s3.amazonaws.com/k?X-Amz-Credential=AKIA1&X-Amz-Signature=abc&v=2",
-            "GET https://s3.amazonaws.com/k?X-Amz-Credential=[redacted]"
+            # Path-style: the first segment is the bucket.
+            "GET https://s3.amazonaws.com/[bucket]?X-Amz-Credential=[redacted]"
             "&X-Amz-Signature=[redacted]&v=2",
         ),
         (
@@ -77,6 +78,36 @@ from scholar_lens.domain.text import public_error, public_text
             "https://bob:hunter2@git.example.com/r.git",
             "https://[credentials]@git.example.com/r.git",
         ),
+        (
+            "GET https://s3.ap-northeast-2.amazonaws.com/my-bucket/sl/x.json 403",
+            "GET https://s3.ap-northeast-2.amazonaws.com/[bucket]/sl/x.json 403",
+        ),
+        (
+            "POST /token?client_secret=abc&refresh_token=def&grant=x",
+            "POST /token?client_secret=[redacted]&refresh_token=[redacted]&grant=x",
+        ),
+        (
+            "callback ?id_token=eyJ&private_token=glpat-x&auth=s3cr3t",
+            "callback ?id_token=[redacted]&private_token=[redacted]&auth=[redacted]",
+        ),
+        (
+            "Authorization: token ghx_abc123 rejected",
+            "Authorization: token [redacted] rejected",
+        ),
+        (
+            "Authorization: Basic Ym9iOmh1bnRlcjI= failed",
+            "Authorization: Basic [redacted] failed",
+        ),
+        (
+            'body {"password": "hunter2", "token": "abc", "user": "bob"}',
+            'body {"password": "[redacted]", "token": "[redacted]", "user": "bob"}',
+        ),
+        # A quoted path may hold spaces; a path may follow a colon.
+        ("open '/Users/Jane Doe/My Papers/x.pdf' failed", "open '[path]' failed"),
+        ('open "C:\\Users\\Jane Doe\\a.py" failed', 'open "[path]" failed'),
+        ("error:/home/me/x.py bad", "error:[path] bad"),
+        # A placeholder never runs into a Markdown link.
+        ("at /Users/me/a.py(3) failed", "at [path] (3) failed"),
         # Left alone: public URLs, other parameters, short "Bearer" words,
         # system paths, site paths, small numbers.
         (
@@ -153,3 +184,12 @@ def test_placeholders_are_text_in_rendered_markdown() -> None:
     text = "".join(c.content for c in inline if c.type == "text")
     for placeholder in ("[arn]", "[path]", "s3://[bucket]", "[redacted]"):
         assert placeholder in text
+
+
+def test_a_placeholder_before_a_parenthesis_is_no_link() -> None:
+    markdown_it = pytest.importorskip("markdown_it")
+    note = public_error(RuntimeError("at /Users/me/a.py(https://x.io) and [arn](y)"))
+    tokens = markdown_it.MarkdownIt().parse(with_review_checklist("b", [note]))
+    inline = [c for t in tokens for c in (t.children or [])]
+    assert not [c for c in inline if c.type == "link_open"]
+    assert "[path] (https://x.io)" in "".join(c.content for c in inline)
