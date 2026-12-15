@@ -274,3 +274,31 @@ def test_a_wrapper_raised_while_handling_a_throttle_is_retried() -> None:
             raise RuntimeError("wrapped")  # noqa: B904 - the implicit chain under test
     except RuntimeError as wrapped:
         assert is_transient_error(wrapped) is True
+
+
+@pytest.mark.parametrize(
+    ("code", "transient", "stops"),
+    [
+        ("accessDeniedException", False, True),
+        ("throttlingException", True, False),
+        ("internalServerException", True, False),
+        ("validationException", False, False),
+    ],
+)
+def test_an_event_stream_error_is_classified_by_its_code(
+    code: str, transient: bool, stops: bool
+) -> None:
+    # botocore raises an exception event of a stream as EventStreamError with
+    # the event's member name (lower camel case) as the code.
+    from botocore.exceptions import EventStreamError
+
+    from scholar_lens.adapters.retry import (
+        is_access_error,
+        is_transient_error,
+        stops_the_run,
+    )
+
+    error = EventStreamError({"Error": {"Code": code, "Message": "m"}}, "Invoke")
+    assert is_transient_error(error) is transient
+    assert stops_the_run(error) is stops
+    assert is_access_error(error) is (not transient)

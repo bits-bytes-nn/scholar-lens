@@ -5,7 +5,26 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The checks would run other versions than CI and the image install.
+venv_matches_lock() {
+  local plan pending
+  if ! plan=$(poetry sync --with dev --dry-run 2>&1); then
+    echo "Could not compare the virtualenv with poetry.lock:" >&2
+    echo "$plan" | tail -3 >&2
+    return 1
+  fi
+  pending=$(echo "$plan" \
+    | grep -E '^\s+- (Installing|Updating|Downgrading|Removing)' \
+    | grep -v 'Already installed' || true)
+  if [ -n "$pending" ]; then
+    echo "The virtualenv differs from poetry.lock; run: poetry sync --with dev" >&2
+    echo "$pending" | head -5 >&2
+    return 1
+  fi
+}
+
 lint() {
+  venv_matches_lock
   poetry run ruff check scholar_lens scripts tests eval
   poetry run black --check scholar_lens scripts tests eval
   poetry run mypy  # files: [tool.mypy] in pyproject.toml

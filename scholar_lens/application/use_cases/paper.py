@@ -172,6 +172,7 @@ async def run_paper(
             branch_id=branch_id,
             known_tags=set(context.require_blog_tags())
             | set(context.require_conventions().tags.controlled),
+            controlled=set(context.require_conventions().tags.controlled),
             published=published,
         )
         publish_request.blocking += blocking
@@ -528,11 +529,12 @@ def _number_notes(paper: Paper, document: str) -> list[str]:
     ]
 
 
-def _tag_notes(paper: Paper, document: str) -> list[str]:
-    """Tags whose phrase or acronym the paper itself never uses: a likely
-    mis-tag worth a reviewer's look (checked against the paper, not the
-    translated post)."""
-    tags = front_tags(document)
+def _tag_notes(paper: Paper, document: str, controlled: set[str]) -> list[str]:
+    """Specific tags whose phrase or acronym the paper itself never uses: a
+    likely mis-tag worth a reviewer's look (checked against the paper, not
+    the translated post). A controlled tag names the blog's topic area
+    (``Agentic-AI``), which a paper need not spell out."""
+    tags = [t for t in front_tags(document) if t not in controlled]
     return [
         f"Tag '{tag}' (or its acronym) does not appear in the paper; check it fits."
         for tag in unsupported_tags(tags, paper.content.text)
@@ -556,6 +558,7 @@ def _build_publish_request(
     *,
     branch_id: str,
     known_tags: set[str],
+    controlled: set[str],
     published: BlogPost | None,
 ) -> PublishRequest:
     label = "summary" if kind == "summarize" else "review"
@@ -581,7 +584,7 @@ def _build_publish_request(
         pr_body=pr_body,
         commit_message=f"feat: add paper {label} for '{paper.title}'",
         kind="summarize" if kind == "summarize" else "review",
-        review_notes=_tag_notes(paper, document),
+        review_notes=_tag_notes(paper, document, controlled),
         published_path=published.path if published else None,
     )
 

@@ -1339,16 +1339,26 @@ def _bare_fence_info(markdown: str) -> str:
 # string. The blog's lint rejects it (CURLY_DELIMITER in script/lint-posts.rb).
 _CURLY_DELIMITER = re.compile(r"[=(,\[]\s*[‘’“”]")
 _STRAIGHT = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
+# A backtick-quoted name in a PDF's code comment comes out as a pair of
+# opening single quotes (LaTeX renders ` as ‘): ``# ‘Retrieve‘ will use``.
+_BACKTICK_PAIR = re.compile(r"‘([^‘’\s][^‘’\n]*?)‘")
+_COMMENT_START = re.compile(r"(?:^|\s)(?:#|//)")
 
 
 def _straighten_code_quotes(markdown: str) -> str:
     """Straight quotes on a code line whose strings open with curly ones, as
     code copied out of a PDF has them (``print(’Best score:’, x)``), which no
-    language reads as a string."""
+    language reads as a string; and, in a comment, backticks for a name the
+    PDF quoted with two opening quotes (``# ‘Retrieve‘ will use``)."""
     lines = markdown.split("\n")
     for i, role in enumerate(fence_roles(lines)):
-        if role == "code" and _CURLY_DELIMITER.search(lines[i]):
+        if role != "code":
+            continue
+        if _CURLY_DELIMITER.search(lines[i]):
             lines[i] = lines[i].translate(_STRAIGHT)
+        if comment := _COMMENT_START.search(lines[i]):
+            at = comment.start()
+            lines[i] = lines[i][:at] + _BACKTICK_PAIR.sub(r"`\1`", lines[i][at:])
     return "\n".join(lines)
 
 

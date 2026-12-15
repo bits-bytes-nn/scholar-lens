@@ -108,15 +108,23 @@ def _is_transient_status(status: int) -> bool:
     return status == 429 or status >= 500
 
 
+def aws_error_code(exc: ClientError) -> str:
+    """The AWS error code of ``exc``, in the form the API documents
+    (``AccessDeniedException``): an event stream names an exception event by
+    its member name (``accessDeniedException``), which botocore raises as
+    ``EventStreamError`` with that name as the code."""
+    code = str(exc.response.get("Error", {}).get("Code", ""))
+    return code[:1].upper() + code[1:]
+
+
 def _classify(exc: BaseException) -> bool | None:
     """True/False for an exception this policy recognises, None otherwise."""
     names = {klass.__name__ for klass in type(exc).__mro__}
     if not names.isdisjoint(_NON_RETRYABLE_NAMES):
         return False
     if isinstance(exc, ClientError):
-        error = exc.response.get("Error", {})
         status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
-        return error.get("Code", "") in _RETRYABLE_AWS_CODES or _is_transient_status(
+        return aws_error_code(exc) in _RETRYABLE_AWS_CODES or _is_transient_status(
             status
         )
     if isinstance(exc, _TRANSIENT_BOTO_ERRORS):
@@ -208,7 +216,7 @@ def stops_the_run(exc: BaseException) -> bool:
         if isinstance(link, (*CREDENTIAL_ERRORS, TokenBudgetExceeded)):
             return True
         if isinstance(link, ClientError):
-            if link.response.get("Error", {}).get("Code", "") in _DENIED_CODES:
+            if aws_error_code(link) in _DENIED_CODES:
                 return True
     return False
 

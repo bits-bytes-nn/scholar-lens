@@ -347,6 +347,7 @@ def test_a_retitled_arxiv_version_replaces_the_published_post() -> None:
         "review",
         branch_id=branch,
         known_tags=set(),
+        controlled=set(),
         published=BlogPost(path="_posts/2025-10-19-lora-low-rank-adaptation.md"),
     )
     assert request.branch_id == branch
@@ -414,3 +415,12 @@ async def test_the_sections_writers_get_the_configured_caps(  # type: ignore[no-
     assert review["translation_guideline"] == guideline
     assert summary["max_total_tokens"] == 7_654_321
     assert summary["translation_guideline"] == guideline
+
+
+def test_a_controlled_tag_the_paper_never_names_is_not_a_mis_tag() -> None:
+    from scholar_lens.application.use_cases.paper import _tag_notes
+
+    paper = SimpleNamespace(content=SimpleNamespace(text="We study tool use."))
+    document = "---\ntags:\n- Agentic-AI\n- Direct-Preference-Optimization\n---\n"
+    notes = _tag_notes(paper, document, {"Agentic-AI"})  # type: ignore[arg-type]
+    assert len(notes) == 1 and "Direct-Preference-Optimization" in notes[0]

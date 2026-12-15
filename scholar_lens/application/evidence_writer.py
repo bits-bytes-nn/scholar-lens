@@ -436,6 +436,13 @@ them all).
 """
 
 
+def _named(draft: str, title: str) -> str:
+    """How a PR note names a section: by the heading the post shows (the
+    outline's title may be in another language or worded otherwise), else
+    by its title."""
+    return section_heading(draft) or title
+
+
 def _removable(verdict: str) -> bool:
     """A sentence code removes when the writer could not fix it: one that
     contradicts its evidence or talks about the post's sources."""
@@ -1102,7 +1109,7 @@ class EvidenceWriter:
             unaddressed = []
         if unaddressed:
             self.notes.append(
-                f"Section '{title}': review problems no fix addressed: "
+                f"Section '{_named(draft, title)}': review problems no fix addressed: "
                 + " | ".join(i[:200] for i in unaddressed[:5])
             )
         draft = await self._settle(
@@ -1117,7 +1124,9 @@ class EvidenceWriter:
         draft = drop_empty_headings(draft)
         draft, unbalanced = balance_math(draft)
         if unbalanced:
-            self.notes.append(f"Section '{title}': a lone $$ was removed.")
+            self.notes.append(
+                f"Section '{_named(draft, title)}': a lone $$ was removed."
+            )
         self._note_leftovers(draft, title=title, verifiers=verifiers)
         self._block_unchecked(draft, title=title, checks=checks)
         return draft
@@ -1148,7 +1157,8 @@ class EvidenceWriter:
         """A PR note of the problems the section's verifier set still finds."""
         if leftover := verifiers.run(draft):
             self.notes.append(
-                f"Section '{title}' still has: " + " | ".join(messages(leftover)[:5])
+                f"Section '{_named(draft, title)}' still has: "
+                + " | ".join(messages(leftover)[:5])
             )
 
     async def _settle(
@@ -1229,7 +1239,7 @@ class EvidenceWriter:
             [p for p in checks.verifiers.run(settled) if p.kind == TOO_SHORT_PROBLEM],
         ):
             self.notes.append(
-                f"Section '{title}': removing its unsupported sentences left it "
+                f"Section '{_named(settled, title)}': removing its unsupported sentences left it "
                 "below its minimum length; develop it from its evidence by hand."
             )
         self._block_unchecked(settled, title=title, checks=checks)
@@ -1261,7 +1271,7 @@ class EvidenceWriter:
         units = claim_units(draft)
         if deleted and len(deleted) > self.limits.max_drop_share * len(units):
             self._block(
-                f"Section '{title}': the claim check objects to {len(deleted)} of "
+                f"Section '{_named(draft, title)}': the claim check objects to {len(deleted)} of "
                 f"{len(units)} sentences (more than "
                 f"{self.limits.max_drop_share:.0%}); none was deleted. Check the "
                 "section against its evidence: "
@@ -1278,7 +1288,7 @@ class EvidenceWriter:
             left = set(claim_units(draft))
             if removed := [(s, v) for s, v in deleted if s not in left]:
                 self.notes.append(
-                    f"Section '{title}': {len(removed)} sentence(s) removed that "
+                    f"Section '{_named(draft, title)}': {len(removed)} sentence(s) removed that "
                     "contradict their evidence, talk about the post's sources or "
                     "that their evidence does not support: "
                     + " | ".join(
@@ -1287,7 +1297,7 @@ class EvidenceWriter:
                 )
             if kept := [(s, v) for s, v in deleted if s in left]:
                 self.notes.append(
-                    f"Section '{title}': fix by hand, {len(kept)} sentence(s) "
+                    f"Section '{_named(draft, title)}': fix by hand, {len(kept)} sentence(s) "
                     "their evidence does not support could not be removed: "
                     + " | ".join(
                         f"{clip(s, 200)} ({clip(v, 120)})" for s, v in kept[:5]
@@ -1295,7 +1305,7 @@ class EvidenceWriter:
                 )
         if shown:
             self.notes.append(
-                f"Section '{title}': check {len(shown)} sentence(s) "
+                f"Section '{_named(draft, title)}': check {len(shown)} sentence(s) "
                 "the evidence may not support: "
                 + " | ".join(f"{clip(s, 200)} ({v})" for s, v in shown[:5])
             )
@@ -1339,7 +1349,7 @@ class EvidenceWriter:
             section,
             (
                 (
-                    f"The claim check of '{title}' gave no verdict for {len(left)} "
+                    f"The claim check of '{_named(draft, title)}' gave no verdict for {len(left)} "
                     "of its items, even when asked again: they are unchecked ("
                     + "; ".join(s[:80] for s in left)
                     + ")."
@@ -1408,7 +1418,7 @@ class EvidenceWriter:
             if checks is None:
                 # A fix no check would see is not taken.
                 self.notes.append(
-                    f"Section '{title}': whole-post review problems left as they "
+                    f"Section '{_named(md, title)}': whole-post review problems left as they "
                     "were (the section has no registered checks): "
                     + " | ".join(i[:160] for i in issues[:3])
                 )
@@ -1430,7 +1440,7 @@ class EvidenceWriter:
             )
             if not revision.taken or revision.text.strip() == md.strip():
                 self.notes.append(
-                    f"Section '{title}': whole-post review problems left as they "
+                    f"Section '{_named(md, title)}': whole-post review problems left as they "
                     "were"
                     + (f" ({revision.rejected})" if revision.rejected else "")
                     + ": "

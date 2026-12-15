@@ -143,6 +143,7 @@ class TestConfigLoading:
               github:
                 enabled: true
                 repo_name: owner/blog
+                author_email: bot@example.com
             explanation:
               paper_finalization_model_id: anthropic.claude-haiku-4-5-20251001-v1:0
               paper_synthesis_model_id: anthropic.claude-opus-4-8
@@ -221,7 +222,12 @@ def test_a_github_config_that_cannot_open_a_pr_fails_at_load() -> None:
         Github(enabled=True)
     with pytest.raises(ValidationError, match="branch_prefix"):
         Github(branch_prefix="/")
-    assert Github(enabled=True, repo_name="owner/owner.github.io").enabled
+    with pytest.raises(ValidationError, match="author_email"):
+        # A rerun could not find the post its branch published.
+        Github(enabled=True, repo_name="owner/owner.github.io")
+    assert Github(
+        enabled=True, repo_name="owner/owner.github.io", author_email="bot@example.com"
+    ).enabled
 
 
 @pytest.mark.parametrize("section", ["explanation", "summary", "tech_guide"])

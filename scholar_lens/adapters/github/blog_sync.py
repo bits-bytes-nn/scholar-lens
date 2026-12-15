@@ -25,6 +25,8 @@ from scholar_lens.domain.publishing import (
     BLOG_IMAGES_DIR,
     PublishError,
     PublishRequest,
+    generated_commit_message,
+    is_generated_message,
     is_post_file,
 )
 
@@ -163,7 +165,7 @@ class BlogBranchSync:
             ]
             tree = self.repo.create_git_tree(elements, base_tree=parent_tree)
             commit = self.repo.create_git_commit(
-                request.commit_message,
+                generated_commit_message(request.commit_message, request.branch_id),
                 tree,
                 [self.repo.get_git_commit(parent_sha)],
                 **self._identity(),
@@ -276,14 +278,17 @@ class BlogBranchSync:
         ]
 
     def _is_generator_commit(self, commit: Any) -> bool:
-        """Whether this tool made ``commit``: its author and committer are the
-        configured identity. Without an email the identity is the token's
-        account, which a person shares, so no commit counts as generated."""
+        """Whether this tool made ``commit``: its message is a generated one
+        (:func:`is_generated_message`) and its author and committer are the
+        configured identity. A person may commit under that identity too (it
+        is often their own), so the identity alone never decides. Without an
+        email the identity is the token's account, and no commit counts as
+        generated."""
         if not self.config.author_email:
             return False
         identity = (self.config.author_name, str(self.config.author_email))
         git = commit.commit
-        return all(
+        return is_generated_message(git.message) and all(
             (person.name, person.email) == identity
             for person in (git.author, git.committer)
         )

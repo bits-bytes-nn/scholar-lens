@@ -155,8 +155,10 @@ def build_parser() -> argparse.ArgumentParser:
             default=None,
             metavar="USD",
             help=(
-                "This run's cost ceiling instead of the configured one (a Batch "
-                "job otherwise uses the config.yaml of the last deploy)."
+                "This run's cost ceiling instead of the configured one; for a "
+                "review or summary it also lifts the token cap, so the ceiling "
+                "alone bounds the run (a Batch job otherwise uses the "
+                "config.yaml of the last deploy)."
             ),
         )
         sub.add_argument(
