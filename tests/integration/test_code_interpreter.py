@@ -9,7 +9,7 @@ import sys
 from typing import Any
 
 import pytest
-from botocore.exceptions import ClientError, SSOError
+from botocore.exceptions import ClientError, EventStreamError, SSOError
 
 from scholar_lens.adapters.agentcore.code_interpreter import (
     SYSTEM_INTERPRETER,
@@ -46,6 +46,20 @@ def _result(stdout: str, *, error: bool = False, stderr: str = "") -> dict[str, 
             "isError": error,
         }
     }
+
+
+def _stream_error(code: str, message: str) -> Any:
+    """What botocore does with an exception event of the stream: it raises
+    ``EventStreamError`` while iterating, its code the event's member name
+    (lower camel case, e.g. ``accessDeniedException``)."""
+
+    def events() -> Any:
+        raise EventStreamError(
+            {"Error": {"Code": code, "Message": message}}, "InvokeCodeInterpreter"
+        )
+        yield  # pragma: no cover
+
+    return events()
 
 
 class _Client:
@@ -108,13 +122,13 @@ def test_the_system_interpreter_installs_nothing() -> None:
 @pytest.mark.parametrize(
     "events",
     [
-        [{"throttlingException": {"message": "slow down"}}],
+        _stream_error("throttlingException", "slow down"),
         [_result("", error=True, stderr="kernel died")],
     ],
     ids=["exception-event", "driver-error"],
 )
 def test_a_sandbox_failure_is_unavailable_and_the_session_stops(
-    events: list[dict[str, Any]],
+    events: Any,
 ) -> None:
     client = _Client(events)
     with pytest.raises(SandboxUnavailable):
@@ -192,7 +206,7 @@ def test_an_access_denied_stream_event_ends_the_run() -> None:
     (``stops_the_run``) instead of noting the examples as not run."""
     from scholar_lens.adapters.retry import stops_the_run
 
-    client = _Client([{"accessDeniedException": {"message": "not allowed"}}])
+    client = _Client(_stream_error("accessDeniedException", "not allowed"))
     with pytest.raises(ClientError) as raised:
         asyncio.run(_runner(client).run("p", requirements=[], timeout_s=30))
     assert stops_the_run(raised.value)
@@ -222,7 +236,7 @@ def test_an_access_denied_event_stops_the_guide_review_not_a_note() -> None:
         _TypoFix,
     )
 
-    client = _Client([{"accessDeniedException": {"message": "not allowed"}}])
+    client = _Client(_stream_error("accessDeniedException", "not allowed"))
     engine = _run_engine(_TypoFix(), _runner(client))
     ledger = _ledger()
     written = _typo_post(engine, ledger)

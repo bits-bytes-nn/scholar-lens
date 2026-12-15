@@ -4,52 +4,110 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from eval.compare import compare, confirm_items
 
+_MAPPING = {
+    "a/X": "new",
+    "a/Y": "old",
+    "b/X": "old",
+    "b/Y": "new",
+    "c/X": "new",
+    "c/Y": "old",
+    "d/X": "old",
+    "d/Y": "new",
+}
 
-def _judge(run: Path, item: str, session: int, overall: str, f: str = "tie") -> None:
-    data = {"item": item, "preference": {"overall": overall, "per_criterion": {"F": f}}}
-    (run / f"{item}-{session}.json").write_text(json.dumps(data))
+
+def _judge(
+    run: Path, item: str, number: int, overall: str, f: str = "tie", **extra: Any
+) -> Path:
+    data = {
+        "item": item,
+        "session": number,
+        "judge_model": "judge-model",
+        "preference": {"overall": overall, "per_criterion": {"F": f}},
+        **extra,
+    }
+    path = run / f"{item}-{number}.json"
+    path.write_text(json.dumps(data))
+    return path
+
+
+def _run(tmp_path: Path, picks: dict[str, list[str]]) -> Path:
+    (tmp_path / "blind-mapping.json").write_text(json.dumps(_MAPPING))
+    for item, sessions in picks.items():
+        for s, pick in enumerate(sessions):
+            _judge(tmp_path, item, s, pick)
+    return tmp_path
 
 
 def test_two_of_three_sessions_decide_an_item_and_an_f_loss_vetoes(
     tmp_path: Path,
 ) -> None:
-    mapping = {"a/X": "new", "a/Y": "old", "b/X": "old", "b/Y": "new"}
-    (tmp_path / "blind-mapping.json").write_text(json.dumps(mapping))
-    for s, pick in enumerate(["X", "X", "Y"]):  # a: new 2, old 1
-        _judge(tmp_path, "a", s, pick)
-    for s, pick in enumerate(["Y", "tie", "X"]):  # b: new 1, old 1, tie 1
-        _judge(tmp_path, "b", s, pick)
-    out = compare(tmp_path, {"a", "b"})
+    run = _run(
+        tmp_path,
+        {
+            "a": ["X", "X", "Y"],  # new 2, old 1
+            "b": ["Y", "tie", "X"],  # new 1, old 1, tie 1
+            "c": ["tie", "tie", "X"],  # no majority
+        },
+    )
+    out = compare(run, {"a", "b", "c"})
     assert out["items"]["a"]["winner"] == "new"
     assert out["items"]["b"]["winner"] == "tie"
     assert out["decision"] == "new"
+    assert out["judge_models"] == ["judge-model"]
     for s in range(3):  # new loses item b on F in every session
-        _judge(tmp_path, "b", s, "tie", f="X")
-    assert compare(tmp_path, {"a", "b"})["decision"] == "no measurable difference"
+        _judge(run, "b", s, "tie", f="X")
+    assert compare(run, {"a", "b", "c"})["decision"] == "no measurable difference"
 
 
 def test_only_confirm_items_decide_and_bad_runs_fail(tmp_path: Path) -> None:
-    mapping = {"a/X": "new", "a/Y": "old", "b/X": "old", "b/Y": "new"}
-    (tmp_path / "blind-mapping.json").write_text(json.dumps(mapping))
-    for s in range(3):
-        _judge(tmp_path, "a", s, "X")  # new wins a
-        _judge(tmp_path, "b", s, "X")  # old wins b
-    assert compare(tmp_path, {"a"})["decision"] == "new"
-    assert compare(tmp_path, {"a"})["items"]["b"]["decides"] is False
-    with pytest.raises(ValueError, match="not judged: c"):
-        compare(tmp_path, {"a", "c"})
-    _judge(tmp_path, "b", 3, "X")
+    run = _run(
+        tmp_path,
+        {"a": ["X"] * 3, "b": ["tie"] * 3, "c": ["tie"] * 3, "d": ["X"] * 3},
+    )
+    (run / "e-0.json").write_text(json.dumps({"item": "e", "score": 7}))  # legacy
+    out = compare(run, {"a", "b", "c"})
+    assert out["decision"] == "new"  # old's win on d does not count
+    assert out["items"]["d"]["decides"] is False and "e" not in out["items"]
+    with pytest.raises(ValueError, match="not judged: z"):
+        compare(run, {"a", "b", "z"})
+    with pytest.raises(ValueError, match="a decision needs 3"):
+        compare(run, {"a", "b"})
+    _judge(run, "d", 3, "X")
     with pytest.raises(ValueError, match="4 sessions"):
-        compare(tmp_path, {"a"})
-    _judge(tmp_path, "b", 3, "Z")
-    (tmp_path / "b-0.json").unlink()
-    with pytest.raises(ValueError, match="not in the blind mapping"):
-        compare(tmp_path, {"a"})
+        compare(run, {"a", "b", "c"})
+    (run / "d-3.json").unlink()
+    (run / "d-copy.json").write_text((run / "d-2.json").read_text())
+    (run / "d-1.json").unlink()
+    with pytest.raises(ValueError, match="session 2 of d twice"):
+        compare(run, {"a", "b", "c"})
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"session": None},
+        {"judge_model": ""},
+        {"preference": {"per_criterion": {"F": "X"}}},  # no overall
+        {"preference": {"overall": "X"}},  # no F: would count as a tie
+        {"preference": {"overall": "Z", "per_criterion": {"F": "X"}}},
+        # An older run's per-criterion scores, not a preference.
+        {"preference": {"overall": "X", "per_criterion": {"F": {"X": 8, "Y": 7}}}},
+    ],
+)
+def test_a_malformed_judgment_fails_instead_of_counting_as_a_tie(
+    tmp_path: Path, broken: dict[str, Any]
+) -> None:
+    run = _run(tmp_path, {"a": ["X"] * 3, "b": ["X"] * 3, "c": ["X"] * 3})
+    _judge(run, "a", 0, "X", **broken)
+    with pytest.raises(ValueError, match="missing or invalid"):
+        compare(run, {"a", "b", "c"})
 
 
 def test_the_baseline_set_has_confirm_items() -> None:

@@ -129,6 +129,9 @@ class TestStackWiring:
             e["Name"] for e in job["Properties"]["ContainerProperties"]["Environment"]
         }
         assert "SCHOLAR_LENS_CODE_INTERPRETER_ID" in env
+        # The deployed revision is readable from the job definition
+        # (scripts/deployed_revision.py), not only from the image.
+        assert "SCHOLAR_LENS_REVISION" in env
 
     def test_guide_web_search_is_the_managed_tool_in_its_region(
         self, template: dict[str, Any]

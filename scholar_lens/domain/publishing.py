@@ -37,6 +37,33 @@ REJECTED_IMAGES_DIRNAME = "blog-images"
 _STAGED_IMAGES_DIRNAME = "blog-images"
 
 
+# Trailer on every commit this tool makes on the blog: what tells its commits
+# from a person's, who may commit under the same name and email.
+GENERATED_TRAILER = "Scholar-Lens-Artifact"
+# The headline of a commit made before the trailer existed (the use cases'
+# ``commit_message``: "feat: add paper review for '<title>'", "feat: add
+# technical guide for '<topic>'", "feat: add paper survey '<title>'"; until
+# 2026-06 "feat: Add paper review for '<title>'").
+_LEGACY_GENERATED_HEADLINE = re.compile(
+    r"^feat: [Aa]dd (?:paper (?:review|summary) for|technical guide for|paper survey)"
+    r" '.+'$"
+)
+
+
+def generated_commit_message(message: str, branch_id: str) -> str:
+    """``message`` with the trailer that marks a commit as this tool's."""
+    return f"{message.rstrip()}\n\n{GENERATED_TRAILER}: {branch_id}\n"
+
+
+def is_generated_message(message: str) -> bool:
+    """Whether a commit message is one this tool wrote: it carries the
+    trailer, or it predates the trailer and is exactly a generated headline."""
+    lines = message.strip().splitlines()
+    if any(line.startswith(f"{GENERATED_TRAILER}:") for line in lines):
+        return True
+    return len(lines) == 1 and bool(_LEGACY_GENERATED_HEADLINE.match(lines[0]))
+
+
 class PublishError(Exception):
     """Publishing to the blog repository failed."""
 
@@ -91,9 +118,13 @@ class PublishRequest:
         return self.work_dir / _STAGED_IMAGES_DIRNAME / self.slug
 
     def pr_body_with_checklist(self, extra_notes: Sequence[str] = ()) -> str:
+        """The PR body with its checklist: the publisher's ``extra_notes``
+        (the post it replaces, hand edits to carry over) first, as only the
+        PR shows them; then the validator and review notes, which the run's
+        result lists too."""
         return with_review_checklist(
             self.pr_body,
-            [*self.validation_warnings, *extra_notes],
+            [*extra_notes, *self.validation_warnings],
             blocking=self.blocking,
         )
 
@@ -114,22 +145,43 @@ def verify_post_links(markdown: str, sources: LinkSources) -> tuple[str, list[st
     ]
 
 
+# GitHub refuses a pull request body over 65,536 characters; the checklist is
+# cut to stay under it with room for GitHub's own additions.
+PR_BODY_MAX_CHARS = 60_000
+
+
 def with_review_checklist(
     body: str, warnings: Sequence[str], *, blocking: Sequence[str] = ()
 ) -> str:
     """Append the blocking problems, then the post-validation warnings, to a
-    PR body as unchecked items, as they are: a note built from an error
-    message is redacted where it is built (:func:`public_text`); the
-    others quote the post and its sources."""
+    PR body as unchecked items, each once and as it is: a note built from an
+    error message is redacted where it is built (:func:`public_text`); the
+    others quote the post and its sources. Warnings that would take the body
+    past :data:`PR_BODY_MAX_CHARS` are left out and counted, later ones
+    first; blocking problems never are."""
     parts = [body]
-    if blocking:
+    if blocking := list(dict.fromkeys(blocking)):
         items = "\n".join(f"- [ ] {b}" for b in blocking)
         parts.append(
             "### Blocking\nDo not merge before each of these is resolved:\n" + items
         )
-    if warnings:
-        items = "\n".join(f"- [ ] {w}" for w in warnings)
-        parts.append(f"### Review checklist\n{items}")
+    if warnings := list(dict.fromkeys(warnings)):
+        head = "### Review checklist\n"
+        room = PR_BODY_MAX_CHARS - len("\n\n".join(parts)) - len(head) - 200
+        shown: list[str] = []
+        for w in warnings:
+            item = f"- [ ] {w}"
+            if len(item) + 1 > room:
+                continue  # a shorter later item may still fit
+            shown.append(item)
+            room -= len(item) + 1
+        if left := len(warnings) - len(shown):
+            shown.append(
+                f"- [ ] {left} more item(s) not shown (GitHub's size limit for a "
+                "PR body); the run's result lists its validation and review "
+                "notes under `warnings`."
+            )
+        parts.append(head + "\n".join(shown))
     return "\n\n".join(parts)
 
 

@@ -502,6 +502,10 @@ class PaperReviewStack(Stack):
                     self.code_interpreter.attr_code_interpreter_id
                 ),
                 EnvVars.LOG_LEVEL.value: "INFO",
+                # The image's own value, on the job definition too, so the
+                # deployed revision is readable without pulling the image
+                # (scripts/deployed_revision.py).
+                EnvVars.REVISION.value: self.source_revision,
                 **env_vars,
             },
             logging=ecs.LogDrivers.aws_logs(

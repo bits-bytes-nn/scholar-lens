@@ -595,6 +595,29 @@ def test_review_problems_no_taken_fix_addressed_reach_the_notes(outcome: str) ->
     assert all(sentences[0][:20] in n for n in noted)
 
 
+def test_notes_name_a_section_by_its_heading_not_its_outline_title() -> None:
+    # The outline's titles may be English while the post is Korean: the PR
+    # checklist names the heading the reader of the post can find.
+    sentences = _sentences(5)
+    writer = _writer(_Reviewed(sentences[0], []))
+    asyncio.run(
+        writer.verify_and_fix(
+            _section(sentences),
+            title="Caching",
+            review_context="",
+            verifiers=VerifierSet((_subheadings,)),
+            ledger=_ledger(),
+            own=list(_ledger()),
+            earlier=[],
+            free="",
+            section=SECTION,
+        )
+    )
+    assert writer.notes
+    assert all("Section '캐시'" in n for n in writer.notes if n.startswith("Section"))
+    assert not any("Caching" in n for n in writer.notes)
+
+
 class _Contexts(Model):
     def __init__(self) -> None:
         super().__init__()

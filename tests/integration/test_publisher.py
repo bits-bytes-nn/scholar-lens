@@ -716,10 +716,16 @@ class FakeRepo:
         return [p for p in pulls if p.head == branch]
 
     def merge(
-        self, branch: str, posts: list[str], *, by_tool: bool = True, merged=True
+        self,
+        branch: str,
+        posts: list[str],
+        *,
+        by_tool: bool = True,
+        merged=True,
+        message: str = "feat: add paper review for 'X'\n\nScholar-Lens-Artifact: x",
     ) -> None:
         """A closed pull request from ``branch`` with one commit that wrote
-        ``posts`` (by the tool's identity or a person's)."""
+        ``posts`` (by the tool's identity or a person's, with ``message``)."""
         person = (
             {"name": "Bot", "email": "bot@example.com"}
             if by_tool
@@ -727,7 +733,7 @@ class FakeRepo:
         )
         actor = SimpleNamespace(**person, date=datetime(2026, 1, 1, tzinfo=UTC))
         commit = SimpleNamespace(
-            commit=SimpleNamespace(author=actor, committer=actor),
+            commit=SimpleNamespace(author=actor, committer=actor, message=message),
             files=[SimpleNamespace(filename=p, status="added") for p in posts],
         )
         self.closed.append(
@@ -1031,6 +1037,49 @@ class TestBlogBranchSync:
         assert image in notes[0]
         assert f'{fix[:7]} "Fix 7억"' in notes[1] and post in notes[1]
         assert image in repo.files_at(_BRANCH)  # a published image is kept
+
+    def test_a_hand_fix_under_the_tools_identity_is_a_hand_edit(
+        self, tmp_path: Path
+    ) -> None:
+        # The owner commits under the configured name and email (often their
+        # own) and pushes a fix to the tool's branch before merging: the fix is
+        # still a hand edit, so a rerun lists it instead of claiming none.
+        repo = FakeRepo({"README.md": b"blog"})
+        sync = BlogBranchSync(repo, _CONFIG)
+        post = "_posts/2026-10-10-my-guide.md"
+        sync.sync(_request(tmp_path / "d1"), _post(tmp_path / "d1", post[7:-3]))
+        generated = repo.refs[_BRANCH]
+        bot = InputGitAuthor("Bot", "bot@example.com")
+        tree = dict(repo.trees[repo.commits[generated][0]])
+        tree[post] = _blob_sha(b"# Post, fixed\n")
+        repo.blobs[tree[post]] = b"# Post, fixed\n"
+        fix = repo._new_commit(
+            repo._new_tree(tree), [generated], {"author": bot, "committer": bot}
+        )
+        repo.messages[fix] = "fix(post): swap the two accuracies"
+        repo.refs[_BRANCH] = fix
+        repo.refs["heads/main"] = fix  # merged with the fix
+        repo.pulls.clear()
+
+        sync.sync(
+            _request(tmp_path / "d2", published_path=post),
+            _post(tmp_path / "d2", post[7:-3]),
+        )
+        body = repo.pulls[0].body
+        assert f'{fix[:7]} "fix(post): swap the two accuracies"' in body
+        assert "No hand edits" not in body
+        assert generated[:7] not in body
+
+    def test_the_tools_commits_carry_the_trailer(self, tmp_path: Path) -> None:
+        repo = FakeRepo({"README.md": b"blog"})
+        BlogBranchSync(repo, _CONFIG).sync(
+            _request(tmp_path), _post(tmp_path, "2026-10-10-my-guide")
+        )
+        message = repo.messages[repo.refs[_BRANCH]]
+        assert message.splitlines()[0] == _request(tmp_path).commit_message
+        assert message.rstrip().endswith(
+            f"Scholar-Lens-Artifact: {_request(tmp_path).branch_id}"
+        )
 
     def test_a_post_never_generated_lists_all_its_commits(self, tmp_path: Path) -> None:
         old = "_posts/2025-01-01-my-guide.md"

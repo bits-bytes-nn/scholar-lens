@@ -1,0 +1,52 @@
+"""The PR body's blocking list and review checklist (domain/publishing.py)."""
+
+from __future__ import annotations
+
+from scholar_lens.domain.publishing import PR_BODY_MAX_CHARS, with_review_checklist
+
+
+def test_each_item_is_listed_once() -> None:
+    body = with_review_checklist("b", ["w1", "w2", "w1"], blocking=["x", "x"])
+    assert body.count("- [ ] w1") == 1 and body.count("- [ ] x") == 1
+    assert body.index("w1") < body.index("w2")
+
+
+def test_a_long_checklist_is_cut_under_githubs_limit() -> None:
+    warnings = [f"note {i}: " + "y" * 1_000 for i in range(200)]
+    body = with_review_checklist("b", warnings, blocking=["keep me"])
+    assert len(body) <= PR_BODY_MAX_CHARS
+    assert "- [ ] keep me" in body and "- [ ] note 0:" in body
+    shown = body.count("- [ ] note ")
+    assert 0 < shown < 200
+    assert f"{200 - shown} more item(s) not shown" in body
+
+
+def test_a_short_checklist_is_whole() -> None:
+    body = with_review_checklist("b", ["a", "b"])
+    assert "not shown" not in body
+    assert body.endswith("### Review checklist\n- [ ] a\n- [ ] b")
+
+
+def test_a_long_item_does_not_hide_the_short_ones_after_it() -> None:
+    warnings = ["first", "x" * (PR_BODY_MAX_CHARS + 1), "last"]
+    body = with_review_checklist("b", warnings)
+    assert "- [ ] first" in body and "- [ ] last" in body
+    assert "1 more item(s) not shown" in body
+
+
+def test_the_publishers_notes_lead_and_survive_a_cut(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from scholar_lens.domain.publishing import PublishRequest
+
+    request = PublishRequest(
+        title="t",
+        markdown="",
+        work_dir=tmp_path,
+        branch_id="b",
+        pr_title="t",
+        pr_body="body",
+        commit_message="m",
+    )
+    request.validation_warnings = [f"warning {i}: " + "y" * 1_000 for i in range(100)]
+    body = request.pr_body_with_checklist(["Replaces the published post `p`."])
+    assert body.index("Replaces the published post") < body.index("warning 0:")
+    assert "more item(s) not shown" in body

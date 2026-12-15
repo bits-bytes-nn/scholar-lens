@@ -68,7 +68,9 @@ The contract between Scholar-Lens and a Jekyll blog is small:
 
 With GitHub enabled, a run reads this file from the blog's `base_branch` and never falls back to the reference spec: a blog without the file is a setup error, and a blog that cannot be read stops the run too, after three tries for a transient failure (connection, timeout, 429, 5xx) or at once for a 401 or 403 (the message says whether the token is missing or the API rate limit is used up; else check the token and `repo_name`); both say so before any model call. Runs with GitHub disabled use the reference spec. Your blog's own CI can lint posts against the same file, as the reference blog does (`script/lint-posts.rb`).
 
-Then set `resources.github` in `config.yaml`: `enabled: true`, `repo_name` (`owner/name`), `base_branch`, `branch_prefix` and `author_email` (the commit identity of generated posts; without it a rerun cannot find the post its branch published).
+Then set `resources.github` in `config.yaml`: `enabled: true`, `repo_name` (`owner/name`), `base_branch`, `branch_prefix` and `author_email` (the commit identity of generated posts, required when GitHub is enabled: without it a rerun cannot find the post its branch published). It may be your own: the tool marks its commits with a `Scholar-Lens-Artifact:` trailer, so a fix you push to its branch is still listed as a hand edit when the post is regenerated.
+
+Merge the tool's pull requests with a merge commit. A squash or rebase merge rewrites its commits, so a later regeneration can no longer tell them apart and lists every commit to the post as a hand edit.
 
 ## 5. GitHub token
 

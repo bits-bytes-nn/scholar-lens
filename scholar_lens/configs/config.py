@@ -101,6 +101,13 @@ class Github(_Section):
         owner, _, name = (self.repo_name or "").partition("/")
         if self.enabled and not (owner and name and "/" not in name):
             raise ValueError("github.enabled needs repo_name as 'owner/name'.")
+        if self.enabled and not self.author_email:
+            # Without it a rerun cannot find the post its branch published and
+            # publishes a second copy under a new title.
+            raise ValueError(
+                "github.enabled needs author_email (the commit identity of "
+                "generated posts)."
+            )
         if not self.branch_prefix.strip("/"):
             raise ValueError("github.branch_prefix must not be empty.")
         return self

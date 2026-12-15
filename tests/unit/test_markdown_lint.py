@@ -870,6 +870,21 @@ def test_publish_body_straightens_curly_string_quotes_in_code() -> None:
     )  # prose
 
 
+def test_publish_body_backticks_a_pdfs_quoted_name_in_code() -> None:
+    # LaTeX renders ` as ‘, so a PDF's `Retrieve` reaches a comment as ‘Retrieve‘.
+    body = (
+        "Text ‘x‘ stays.\n\n```python\n"
+        "# ‘Retrieve‘ will use the user’s default\n"
+        "# We set ‘teacher=compiled_rag‘ to compose.\n```\n"
+    )
+    out = publish_body(body, warn=False)
+    assert "# `Retrieve` will use the user’s default" in out
+    assert "# We set `teacher=compiled_rag` to compose." in out
+    assert "Text ‘x‘ stays." in out  # prose is left alone
+    code = publish_body("```python\nprint ‘x‘\n```\n", warn=False)
+    assert "print ‘x‘" in code  # outside a comment it is not a name
+
+
 def test_the_prose_patterns_are_the_conventions() -> None:
     # The blog's lint compiles the same strings from post_conventions.yml.
     import yaml

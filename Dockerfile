@@ -19,7 +19,11 @@ FROM ${PYTHON_IMAGE}
 # git: repository cloning for code-grounded reviews. tzdata: zone data for TZ
 # (UTC: log timestamps; post dates are computed in UTC regardless).
 # fonts-dejavu-core: text in SVG figures rasterized for the blog.
+# upgrade: the base image's Debian packages as of the build that ran this
+# layer (the tag is rebuilt upstream only now and then); a cached layer keeps
+# its packages, so clear the builder's cache to take newer fixes.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends git tzdata fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 ENV TZ=UTC \

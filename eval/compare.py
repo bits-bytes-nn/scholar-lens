@@ -21,17 +21,61 @@ from typing import Any
 import yaml
 
 SESSIONS = 3
+# The decision is a majority over the confirm items: fewer than this cannot
+# outvote one noisy item.
+MIN_CONFIRM_ITEMS = 3
 _PICKS = {"X", "Y", "tie"}
+
+
+def _pick(value: object) -> bool:
+    return isinstance(value, str) and value in _PICKS
+
+
+def _judgment(path: Path) -> dict[str, Any] | None:
+    """A pairwise judgment file, validated; None for a file that is not one
+    (an absolute-score judgment of an older run).
+
+    Raises:
+        ValueError: A pairwise judgment without its session, judge model, an
+            overall preference or a preference on F (a missing one would
+            count as a tie and could never veto).
+    """
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if "preference" not in data or "item" not in data:
+        return None
+    preference = data["preference"]
+    problems = [
+        name
+        for name, ok in (
+            ("session", data.get("session") not in (None, "")),
+            ("judge_model", bool(data.get("judge_model"))),
+            ("preference.overall", _pick(preference.get("overall"))),
+            (
+                "preference.per_criterion.F",
+                _pick((preference.get("per_criterion") or {}).get("F")),
+            ),
+        )
+        if not ok
+    ]
+    if problems:
+        raise ValueError(f"{path.name}: missing or invalid {', '.join(problems)}")
+    return data
 
 
 def _sessions(run: Path) -> dict[str, list[dict[str, Any]]]:
     out: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    seen: set[tuple[str, str]] = set()
     for path in sorted(run.glob("*.json")):
         if path.name == "blind-mapping.json":
             continue
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if "preference" in data and "item" in data:
-            out[data["item"]].append(data)
+        data = _judgment(path)
+        if data is None:
+            continue
+        key = (data["item"], str(data["session"]))
+        if key in seen:
+            raise ValueError(f"{path.name}: session {key[1]} of {key[0]} twice")
+        seen.add(key)
+        out[data["item"]].append(data)
     return out
 
 
@@ -53,13 +97,19 @@ def compare(run: Path, confirm: set[str]) -> dict[str, Any]:
     the totals and the decision over the ``confirm`` items.
 
     Raises:
-        ValueError: a confirm item not judged, an item without exactly three
-            sessions, or a preference the mapping does not resolve.
+        ValueError: fewer than ``MIN_CONFIRM_ITEMS`` confirm items, a confirm
+            item not judged, an item without exactly three distinct sessions,
+            a judgment missing a field (:func:`_judgment`), or a preference
+            the mapping does not resolve.
     """
     mapping = json.loads((run / "blind-mapping.json").read_text(encoding="utf-8"))
     items: dict[str, Any] = {}
     totals: Counter[str] = Counter()
     lost_on_f: set[str] = set()
+    if len(confirm) < MIN_CONFIRM_ITEMS:
+        raise ValueError(
+            f"{len(confirm)} confirm item(s); a decision needs {MIN_CONFIRM_ITEMS}"
+        )
     judged = _sessions(run)
     if missing := sorted(confirm - set(judged)):
         raise ValueError(f"confirm items not judged: {', '.join(missing)}")
@@ -70,9 +120,8 @@ def compare(run: Path, confirm: set[str]) -> dict[str, Any]:
         f_votes: Counter[str] = Counter()
         for judgment in sessions:
             preference = judgment["preference"]
-            pick = preference.get("overall", "tie")
-            votes[_version(mapping, item, pick)] += 1
-            f_pick = preference.get("per_criterion", {}).get("F", "tie")
+            votes[_version(mapping, item, preference["overall"])] += 1
+            f_pick = preference["per_criterion"]["F"]
             f_votes[_version(mapping, item, f_pick)] += 1
         need = len(sessions) // 2 + 1
         winner = next((v for v, n in votes.items() if v != "tie" and n >= need), "tie")
@@ -103,6 +152,9 @@ def compare(run: Path, confirm: set[str]) -> dict[str, Any]:
         "items": items,
         "totals": dict(totals),
         "lost_on_f": sorted(lost_on_f),
+        "judge_models": sorted(
+            {str(j["judge_model"]) for js in judged.values() for j in js}
+        ),
         "decision": decided[0] if decided else "no measurable difference",
     }
 

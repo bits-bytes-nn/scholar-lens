@@ -68,9 +68,10 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-# Bump when the reader's prompt or the evidence schema changes meaning; the
-# prompt's wording alone does not invalidate cached evidence.
-READER_VERSION = 10
+# Bump when the reader's prompt or the evidence schema changes meaning; a
+# wording edit may keep it, so cached evidence survives (each edit is decided:
+# tests/unit/test_reader_versions.py pins the version to both).
+READER_VERSION = 11
 
 SURVEY_PROMPTS = WriterPrompts(
     reader=prompts.READER_SYSTEM,

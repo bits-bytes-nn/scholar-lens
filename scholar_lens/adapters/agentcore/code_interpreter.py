@@ -118,30 +118,19 @@ print("\\n".join(l for l in _out.splitlines() if {RESULT_MARK!r} in l))
 def read_stream(response: dict[str, Any]) -> tuple[str, str, bool]:
     """(stdout, stderr, is_error) of an InvokeCodeInterpreter response.
 
+    An exception event of the stream (refused access, throttling) is raised
+    by botocore while iterating, as ``EventStreamError`` (a ``ClientError``):
+    the caller classifies it like any other (``retry.stops_the_run``).
+
     Raises:
-        ClientError: The stream carried an access-denied event: refused
-            access ends the run (``retry.stops_the_run``), as a refused
-            session start does; ``run_examples`` asked for the sandbox.
-        SandboxUnavailable: The stream carried another exception event.
+        SandboxUnavailable: The stream carried an event that is not a result.
     """
     stdout: list[str] = []
     stderr: list[str] = []
     is_error = False
     for event in response["stream"]:
         if "result" not in event:
-            name, detail = next(iter(event.items()))
-            message = detail.get("message", detail)
-            if name.lower().startswith("accessdenied"):
-                raise ClientError(
-                    {
-                        "Error": {
-                            "Code": "AccessDeniedException",
-                            "Message": str(message),
-                        }
-                    },
-                    "InvokeCodeInterpreter",
-                )
-            raise SandboxUnavailable(f"{name}: {message}")
+            raise SandboxUnavailable(f"unexpected stream event: {sorted(event)}")
         result = event["result"]
         content = result.get("structuredContent") or {}
         stdout.append(content.get("stdout") or "")

@@ -402,9 +402,11 @@ items:
     post: _posts/2026-10-18-ray-serve-building-and-operating-scalable-model-serving-apps.md
     sources: ["#109 checklist", "942baa6"]
     notes: >-
-      PR #109 is open. The checklist item's quoted text is absent from the PR
-      head (the generator's targeted fix removed it); no human edit beyond
-      942baa6.
+      PR #109 was closed unmerged on 2026-11-18, so the post path names a file
+      that never reached the blog (read it from the PR's branch). The
+      checklist item's quoted text is absent from the PR head (the generator's
+      targeted fix removed it); no human edit beyond 942baa6, which a
+      2026-11-12 rerun dropped.
     fixes:
       - id: arch-diagram-relative-link
         category: image
@@ -545,7 +547,9 @@ items:
     post: _posts/2026-10-18-from-rlhf-to-dpo-and-grpo-a-lineage-map-of-llm-preference.md
     sources: ["#110 checklist (ef86b82)"]
     notes: >-
-      PR #110 is open with one generated commit; no human edits yet. Entries
+      PR #110 was closed unmerged on 2026-11-18 with one generated commit and
+      no human edits, so the post path names a file that never reached the
+      blog. Entries
       come from its review checklist, whose text is truncated, and one section
       reported 4 blocking issues of which 4 are listed below (2 headings + 2
       claims). In the PR head the copy-cause, DAA-quantification and GRPO-row
