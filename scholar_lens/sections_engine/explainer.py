@@ -1042,8 +1042,8 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
     def _note_claims(self, where: str, problems: list[str]) -> None:
         """The claim problems left, on the PR checklist: each disputed claim
         first; those a second reading of the paper found supported wait for
-        one note after all the others (``run``), each with its objection so
-        it can be confirmed."""
+        one note after the engine's other notes (``run``), each with its
+        objection so it can be confirmed."""
         open_ = [p for p in problems if not p.endswith(_SUPPORTED_MARK)]
         self.notes[:0] = claim_items(where, open_)
         self.supported_claims += [
@@ -1061,7 +1061,8 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 clip(
                     "Claims the checker disputed and a second reading of the paper "
                     f"found supported ({len(self.supported_claims)}; confirm if "
-                    "you like): " + " | ".join(self.supported_claims),
+                    "you like): "
+                    + " | ".join(clip(c, 400) for c in self.supported_claims),
                     _CLAIM_NOTE_CHARS * 3,
                 )
             )
@@ -1089,6 +1090,8 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
         budget stops resolving and keeps the written text; a sentence that
         cannot be located, a failed call or a failed recheck leaves it as it
         was. Only refused access stops the run."""
+        # The mark is this method's: a checker line never brings its own.
+        problems = [p.removesuffix(_SUPPORTED_MARK) for p in problems]
         if not problems:
             return parts, problems
         paper = self._source().text
