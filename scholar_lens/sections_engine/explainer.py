@@ -333,6 +333,8 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
         self.max_code_results = max_code_results
         self.planning_model_id = planning_model_id
         self.notes: list[str] = []
+        # Claims a second reading found supported: one note at the end.
+        self.supported_claims: list[str] = []
         # Defects a below-bar section still carries, quoted for the editor,
         # and the coverage it still lacks (nothing to quote).
         self.open_defects: list[str] = []
@@ -1039,20 +1041,31 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
 
     def _note_claims(self, where: str, problems: list[str]) -> None:
         """The claim problems left, on the PR checklist: each disputed claim
-        first; those a second reading of the paper found supported in one
-        note after the others (confirm them if you like)."""
+        first; those a second reading of the paper found supported wait for
+        one note after all the others (``run``), each with its objection so
+        it can be confirmed."""
         open_ = [p for p in problems if not p.endswith(_SUPPORTED_MARK)]
-        settled = [p.removesuffix(_SUPPORTED_MARK) for p in problems if p not in open_]
         self.notes[:0] = claim_items(where, open_)
-        if settled:
-            self.notes.append(
+        self.supported_claims += [
+            f"{where}: {p.removesuffix(_SUPPORTED_MARK).removeprefix('- ')}"
+            for p in problems
+            if p not in open_
+        ]
+
+    def _supported_note(self) -> list[str]:
+        """One note naming every claim a second reading found supported."""
+        if not self.supported_claims:
+            return []
+        return [
+            neutralize_prompt_tags(
                 clip(
-                    f"{where} claims the checker disputed and a second reading of "
-                    f"the paper found supported ({len(settled)}): "
-                    + " | ".join(" ".join(disputed(p)) for p in settled),
-                    _CLAIM_NOTE_CHARS * 2,
+                    "Claims the checker disputed and a second reading of the paper "
+                    f"found supported ({len(self.supported_claims)}; confirm if "
+                    "you like): " + " | ".join(self.supported_claims),
+                    _CLAIM_NOTE_CHARS * 3,
                 )
             )
+        ]
 
     async def _resolve_claims(
         self,
@@ -1139,7 +1152,7 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             logger.info(
                 "%s claim resolution: %s on %r -> %r",
                 label,
-                verdict or "no verdict",
+                clip(verdict, 20) or "no verdict",
                 clip(sentence, 120),
                 clip(new, 120) if new else "",
             )
@@ -1563,7 +1576,7 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             closing=final["closing"],
             subtitle=final["subtitle"],
             description=final["description"],
-            notes=tuple(self.notes),
+            notes=tuple([*self.notes, *self._supported_note()]),
             link_sources=tuple(
                 sorted(self.cited_urls | {paper_url(k) for k in self.linkable_arxiv})
             ),
@@ -1607,14 +1620,11 @@ _SUPPORTED_MARK = " [a second reading found the paper supports it]"
 
 
 def _with_second_reading(problems: list[str], supported: list[str]) -> list[str]:
-    """``problems``, those about a sentence a second reading of the paper
-    found supported marked so (the same sentence, also in a recheck's own
-    line about it)."""
-    sentences = {" ".join(disputed(p)) for p in supported} - {""}
-    return [
-        (f"{p}{_SUPPORTED_MARK}" if " ".join(disputed(p)) in sentences else p)
-        for p in problems
-    ]
+    """``problems``, those a second reading of the paper judged and found
+    supported marked so. Only the very lines it judged: another objection
+    to the same sentence, or a recheck's line, stays a claim to check."""
+    judged = set(supported)
+    return [f"{p}{_SUPPORTED_MARK}" if p in judged else p for p in problems]
 
 
 def claim_items(where: str, problems: list[str]) -> list[str]:

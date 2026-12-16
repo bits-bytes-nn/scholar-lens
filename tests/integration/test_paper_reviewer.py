@@ -1840,3 +1840,21 @@ async def test_a_rewrite_the_recheck_quotes_with_its_neighbour_is_undone() -> No
         [f"- {rewrite} 다음 문장입니다. || wrong: 여전히"],
     )
     assert body == text and left
+
+
+async def test_only_the_judged_objection_is_marked_supported() -> None:
+    # Two objections to one sentence: the resolver reads the first only, so
+    # the second stays a claim to check with its own reason.
+    target = "문제와 동기 본문입니다."
+    first = f"- {target} || wrong: 숫자 A가 다릅니다"
+    second = f"- {target} || unsupported: 인과 주장 B는 논문에 없습니다"
+    checks = iter([{"problems": f"{first}\n{second}"}, {"problems": "- none"}])
+    review = await _reviewer(
+        body_checker=FakeChain(lambda _: next(checks)),
+        resolver=FakeChain({"verdict": "correct", "sentence": ""}),
+    ).run()
+    items = [n for n in review.notes if "Review body claim to check" in n]
+    assert len(items) == 1 and "인과 주장 B" in items[0]
+    supported = [n for n in review.notes if "second reading of the paper found" in n]
+    assert len(supported) == 1 and "숫자 A가 다릅니다" in supported[0]
+    assert review.notes[-1] == supported[0]
