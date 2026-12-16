@@ -43,7 +43,7 @@ from scholar_lens.domain.validation import (
     paper_page_title,
     unsourced_numbers,
 )
-from scholar_lens.sections_engine.explainer import NO_CODEBASE
+from scholar_lens.sections_engine.explainer import NO_CODEBASE, claim_items
 from scholar_lens.sections_engine.prompts.review import PaperTextCheckPrompt
 from scholar_lens.sections_engine.prompts.summary import (
     PaperSummaryFixPrompt,
@@ -412,11 +412,7 @@ class PaperSummarizer(RetryableBase, TokenBudgetGuard):
             problems = kept_problems(problems, after, {"s": fixed})
             summary = fixed
         if problems:
-            self.notes.append(
-                "Summary claims to check against the paper: "
-                + neutralize_prompt_tags(" | ".join(p[:200] for p in problems[:5]))
-                + (f" (+{len(problems) - 5} more)" if len(problems) > 5 else "")
-            )
+            self.notes[:0] = claim_items("Summary", problems)
         return summary
 
     @RetryableBase._retry("paper_summary_claim_check")

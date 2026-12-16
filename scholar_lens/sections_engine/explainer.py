@@ -38,6 +38,7 @@ from scholar_lens.adapters.bedrock.prompts.base import BasePrompt, with_cache_po
 from scholar_lens.adapters.bedrock.usage import TokenBudgetGuard
 from scholar_lens.adapters.retry import RetryableBase, is_access_error
 from scholar_lens.domain.constants import LanguageModelId
+from scholar_lens.domain.evidence_draft import section_heading
 from scholar_lens.domain.ids import arxiv_link_key, paper_url
 from scholar_lens.domain.markdown.lint import writing_issues
 from scholar_lens.domain.markdown.math import fence_roles, indented_code_lines
@@ -233,12 +234,19 @@ class _OpenSection:
     must_fix: list[str]
     rule_items: frozenset[str]
 
+    @property
+    def heading(self) -> str:
+        """The heading the section was written under (the writer's own may
+        differ from the plan's title), which the post shows."""
+        return section_heading(ensure_section_heading(self.draft, self.title))
+
     def still_open(self, article: str) -> list[str]:
         """The must-fix lines this section of ``article`` still carries: a
         rule's line when the rule still reports the same hit, a checker's
-        line unless the passage it quotes from the draft is gone (one that
+        line unless every passage it quotes from the draft is gone (a line
+        may object to any of its quotes, so one left keeps it open; one that
         quotes nothing stays)."""
-        text = _section_text(article, self.title, self.draft)
+        text = _section_text(article, self.heading, self.draft)
         hits = _rule_keys(text)
         return [
             item
@@ -729,12 +737,11 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                     f"\n{rejected}" if rejected and rejected != feedback else ""
                 )
         if best_check is not None and not best_check.passes(self.min_quality_score):
-            self.open_defects += [
-                f"[{section.title}] {item}" for item in best_check.must_fix
-            ]
-            self.open_gaps += [
-                f"[{section.title}] {item}" for item in best_check.missing
-            ]
+            # The editor reads the article, so a section is named by the
+            # heading it shows there.
+            shown = section_heading(ensure_section_heading(best_draft, section.title))
+            self.open_defects += [f"[{shown}] {item}" for item in best_check.must_fix]
+            self.open_gaps += [f"[{shown}] {item}" for item in best_check.missing]
             # Noted once the edit pass has run (_open_section_notes): what it
             # fixed is no longer open.
             rules = set(writing_issues(best_draft)) | set(publish_blockers(best_draft))
@@ -753,8 +760,9 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             # excerpt lacks them), but the plan chose them from the whole
             # paper: the editor, who reads all of it, adds what it supports.
             # Listed after every checker's own gaps (the editor's cap).
+            shown = section_heading(ensure_section_heading(best_draft, section.title))
             self.source_gaps += [
-                f"[{section.title}] {item} (not in this section's source excerpt)"
+                f"[{shown}] {item} (not in this section's source excerpt)"
                 for item in best_lacking
             ]
         return ensure_section_heading(best_draft, section.title) if best_draft else ""
@@ -762,37 +770,44 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
     def _open_section_notes(self, article: str, *, edited: bool) -> list[str]:
         """One review note per section kept below the bar, listing only the
         items ``article`` still carries after the edit pass (all of them when
-        none ran); a section with none left gets a short note with its score.
+        none ran); sections with none left are named with their scores in
+        two shared notes (items edited, no item listed).
         Missing coverage cannot be told apart from a reworded addition, so it
         stays."""
         if not self.open_sections:
             return []
         notes: list[str] = []
+        settled: list[str] = []
+        unlisted: list[str] = []
         for section in self.open_sections:
             # Without an edit pass nothing changed since the check.
             must_fix = section.still_open(article) if edited else section.must_fix
             edited_items = len(section.must_fix) - len(must_fix)
             open_items = [*section.missing, *must_fix]
-            # A below-bar section always keeps a note: an item counts as
-            # settled when its passage was edited, which is not proof of a fix.
+            # A below-bar section always keeps a mention: an item counts as
+            # settled when its passage was edited, which is not proof of a
+            # fix. Those without an open item share one note.
             if not open_items:
-                listed = (
-                    f"its {edited_items} item(s) were edited by the edit pass"
-                    if edited_items
-                    else "no item listed"
-                )
-                notes.append(
-                    f"Review section '{section.title}' was kept below the "
-                    f"quality bar (score {section.score}); {listed}: check it."
-                )
+                named = f"'{section.heading}' ({section.score})"
+                (settled if edited_items else unlisted).append(named)
                 continue
             when = "after the edit pass" if edited else "(no edit pass ran)"
             done = f", {edited_items} more edited by it" if edited_items else ""
             notes.append(
-                f"Review section '{section.title}' still has {len(open_items)} "
+                f"Review section '{section.heading}' still has {len(open_items)} "
                 f"open must-fix/missing item(s) {when} (score {section.score}"
                 f"{done}): check it. Open: "
                 + "; ".join(clip(item) for item in open_items[:3])
+            )
+        if settled:
+            notes.append(
+                "Sections kept below the quality bar whose listed items the edit "
+                "pass changed (score): " + ", ".join(settled) + "; skim them."
+            )
+        if unlisted:
+            notes.append(
+                "Sections kept below the quality bar with no item listed "
+                "(score): " + ", ".join(unlisted) + "; skim them."
             )
         return notes
 
@@ -975,9 +990,8 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
         except Exception as e:  # noqa: BLE001 - the review is written
             if is_access_error(e):
                 raise
-            self.notes.append(
-                "Review body claims to check against the paper (the fix failed: "
-                f"{type(e).__name__}): " + _listed(problems)
+            self.notes[:0] = claim_items(
+                f"Review body (not fixed: {type(e).__name__})", problems
             )
             return article
         edited, applied, _ = apply_edits(
@@ -993,9 +1007,9 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 problems = kept_problems(problems, after, {"body": edited})
                 article = edited
         if problems:
-            self.notes.append(
-                "Review body claims to check against the paper: " + _listed(problems)
-            )
+            # First on the checklist: what the checks found and could not fix
+            # is the item most worth the reviewer's time.
+            self.notes[:0] = claim_items("Review body", problems)
         return article
 
     def _closing_points(self, plan: ReviewPlan) -> str:
@@ -1199,9 +1213,8 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 else f"the fix failed: {type(e).__name__}"
             )
             # Keep the written review and say what is left to check.
-            self.notes.append(
-                f"TL;DR, closing or description claims to check against the "
-                f"paper ({why}): " + _listed(problems)
+            self.notes[:0] = claim_items(
+                f"TL;DR, closing or description (not fixed: {why})", problems
             )
             return final
         answer = {k: (result.get(k) or "").strip() for k in _FINAL_PARTS}
@@ -1228,10 +1241,7 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 problems = kept_problems(problems, after, candidate)
                 final = candidate
         if problems:
-            self.notes.append(
-                "TL;DR, closing or description claims to check against the "
-                "paper: " + _listed(problems)
-            )
+            self.notes[:0] = claim_items("TL;DR, closing or description", problems)
         return final
 
     def _fitting_description(
@@ -1315,12 +1325,21 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
 _LINK_URL = re.compile(r"\]\((https?://[^)\s]+)\)")
 
 
-def _listed(problems: list[str]) -> str:
-    """Claim problems for a PR note: the first five, each shortened, tags
-    defanged (they quote the paper)."""
-    shown = " | ".join(p[:200] for p in problems[:5])
-    more = f" (+{len(problems) - 5} more)" if len(problems) > 5 else ""
-    return neutralize_prompt_tags(shown + more)
+# A claim problem's reason is kept whole up to this length on the PR
+# checklist (one item each, so the reviewer sees what the checker read).
+_CLAIM_NOTE_CHARS = 600
+
+
+def claim_items(where: str, problems: list[str]) -> list[str]:
+    """One PR checklist item per claim problem the fix round left, each led
+    by ``where`` (tags defanged: they quote the paper)."""
+    return [
+        clip(
+            neutralize_prompt_tags(f"{where} claim to check against the paper: {p}"),
+            _CLAIM_NOTE_CHARS,
+        )
+        for p in problems
+    ]
 
 
 def _split_writer_output(raw: str) -> tuple[str, bool]:

@@ -3,6 +3,7 @@
 Notable changes, newest first. Undated entries predate November 2026. Design decisions are recorded in [docs/adr/](./docs/adr/) and measurement results in [eval/RESULTS.md](./eval/RESULTS.md).
 
 - 2026-12-16: second review round.
+  - The sections engine's checklist, measured on three regenerated reviews (about 26% of its items were actionable): each claim the fix round left is its own item (up to 600 characters), first among the engine's notes, instead of five clipped in one; an open item is found and named by the heading the writer gave the section, for the PR and for the edit pass (15 of 19 notes named the plan's title, absent from the post); below-bar sections without open items share a note.
   - A commit from before the trailer counts as the tool's by its generated headline and author alone (Batch committed as `root@ip-…`, and four posts came through an older branch prefix), so a regeneration of the 13 posts it missed no longer lists the tool's own commit as a hand edit.
   - A rerun onto an open PR's branch lists the hand edits of the post it replaces there.
   - The blog's post listing retries a transient failure per request, and a post still unread fails the listing instead of being left out (a missed post would be written as a second copy).
