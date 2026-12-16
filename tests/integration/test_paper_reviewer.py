@@ -141,6 +141,7 @@ def _reviewer(
     finalizer: FakeChain | None = None,
     final_checker: FakeChain | None = None,
     body_checker: FakeChain | None = None,
+    resolver: FakeChain | None = None,
     citations: list[Citation] | None = None,
     code_retriever: Any = None,
     max_edit_rounds: int = 2,
@@ -185,6 +186,7 @@ def _reviewer(
     r.finalizer = finalizer or FakeChain(_final)  # type: ignore[assignment]
     r.final_checker = final_checker or FakeChain({"problems": "- none"})  # type: ignore[assignment]
     r.body_checker = body_checker or FakeChain({"problems": "- none"})  # type: ignore[assignment]
+    r.resolver = resolver or FakeChain({"verdict": "correct", "sentence": ""})  # type: ignore[assignment]
     r._source = lambda: SourceText.from_sentences(SENTENCES)  # type: ignore[method-assign]
     return r
 
@@ -1639,3 +1641,54 @@ async def test_notes_and_the_editor_name_a_section_by_the_writers_heading() -> N
     notes = [n for n in review.notes if "open must-fix/missing item" in n]
     assert notes and all("'작성자 제목" in n for n in notes)
     assert seen and "[작성자 제목" in seen[0]
+
+
+def _body_with(sentence: str) -> FakeChain:
+    """An editor whose only edit leaves the article as is (the claim fix
+    round changes nothing), so the resolver gets the disputed sentence."""
+    return FakeChain("<missing_coverage>none</missing_coverage>")
+
+
+async def _resolved_review(
+    resolver: FakeChain, rechecks: list[str]
+) -> tuple[Any, FakeChain]:
+    target = "문제와 동기 본문입니다."
+    checks = iter(
+        [{"problems": f"- {target} || wrong: 논문은 다르게 말합니다"}]
+        + [{"problems": r} for r in rechecks]
+    )
+    body_checker = FakeChain(lambda _: next(checks))
+    review = await _reviewer(
+        body_checker=body_checker, resolver=resolver, editor=_body_with(target)
+    ).run()
+    return review, body_checker
+
+
+async def test_a_disputed_sentence_is_rewritten_and_kept_when_the_recheck_passes() -> (
+    None
+):
+    fixed = "문제와 동기를 논문대로 좁힌 본문입니다."
+    resolver = FakeChain({"verdict": "fix", "sentence": fixed})
+    review, _ = await _resolved_review(resolver, ["- none", "- none"])
+    assert fixed in review.body and "문제와 동기 본문입니다." not in review.body
+    assert not any("claim to check" in n for n in review.notes)
+    assert "문제와 동기 본문입니다." in resolver.calls[0]["sentence"]  # type: ignore[attr-defined]
+
+
+async def test_a_rewrite_the_recheck_disputes_goes_back_and_is_noted() -> None:
+    fixed = "문제와 동기를 고친 본문입니다."
+    resolver = FakeChain({"verdict": "fix", "sentence": fixed})
+    again = f"- {fixed} || unsupported: 여전히 근거 없음"
+    review, _ = await _resolved_review(resolver, [again, again])
+    assert "문제와 동기 본문입니다." in review.body and fixed not in review.body
+    notes = [n for n in review.notes if "claim to check" in n]
+    assert notes and "문제와 동기 본문입니다." in notes[0]
+
+
+async def test_a_sentence_the_rewriter_finds_supported_stays_and_is_marked() -> None:
+    review, _ = await _resolved_review(
+        FakeChain({"verdict": "correct", "sentence": ""}), ["- none"]
+    )
+    assert "문제와 동기 본문입니다." in review.body
+    (note,) = [n for n in review.notes if "Review body claim to check" in n]
+    assert "a second reading found the paper supports it" in note

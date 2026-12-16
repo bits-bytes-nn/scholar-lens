@@ -170,3 +170,28 @@ def kept_problems(
         if fragments and all(f in text for f in fragments) and not again:
             kept.append(problem)
     return kept
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?。])\s+")
+
+
+def locate_disputed(text: str, problem: str) -> tuple[str, str] | None:
+    """The sentence of ``text`` a claim-check line disputes, exactly as it
+    stands there (markup kept), and the paragraph it is in: the shortest
+    run of sentences of one line whose words hold every fragment the line
+    copies. None when no line holds them all, or the line copies too
+    little to tell (a sentence is then left as it is)."""
+    fragments = disputed(problem)
+    if not fragments:
+        return None
+    for line in text.split("\n"):
+        if not all(f in squash(line) for f in fragments):
+            continue
+        sentences = _SENTENCE_END.split(line.strip())
+        for size in range(1, len(sentences) + 1):
+            for start in range(len(sentences) - size + 1):
+                span = " ".join(sentences[start : start + size])
+                if all(f in squash(span) for f in fragments) and span in line:
+                    return span, line
+        return line.strip(), line
+    return None

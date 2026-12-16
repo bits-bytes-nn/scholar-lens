@@ -210,3 +210,21 @@ def test_a_word_starting_with_wrong_is_not_a_wrong_verdict() -> None:
     after = ["- C는 D입니다. || wrongly attributed? no: unsupported, y"]
     # Not a new "wrong": one problem for one, the old sentence gone, so kept.
     assert fix_kept(before, after, {"t": "A는 B입니다."}, {"t": "C는 D입니다."})
+
+
+def test_a_disputed_sentence_is_found_with_its_markup() -> None:
+    from scholar_lens.domain.quoted import locate_disputed
+
+    text = (
+        "## 결과\n\n첫 문장입니다. GEPA는 **두 모델** 모두에서 9.2배 짧았습니다. "
+        "끝 문장입니다.\n\n다른 문단입니다."
+    )
+    problem = (
+        "- GEPA는 두 모델 모두에서 9.2배 짧았습니다. || wrong: GPT-4.1 Mini는 7.5배"
+    )
+    found = locate_disputed(text, problem)
+    assert found is not None
+    sentence, paragraph = found
+    assert sentence == "GEPA는 **두 모델** 모두에서 9.2배 짧았습니다."
+    assert paragraph.startswith("첫 문장입니다.")
+    assert locate_disputed(text, "- 어디에도 없는 문장입니다. || wrong: x") is None

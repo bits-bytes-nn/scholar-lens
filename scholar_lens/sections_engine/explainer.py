@@ -21,6 +21,7 @@ from __future__ import annotations
 import html
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -36,7 +37,7 @@ from scholar_lens.adapters.bedrock.chat_models import BedrockLanguageModelFactor
 from scholar_lens.adapters.bedrock.output_parsers import HTMLTagOutputParser
 from scholar_lens.adapters.bedrock.prompts.base import BasePrompt, with_cache_points
 from scholar_lens.adapters.bedrock.usage import TokenBudgetGuard
-from scholar_lens.adapters.retry import RetryableBase, is_access_error
+from scholar_lens.adapters.retry import RetryableBase, is_access_error, stops_the_run
 from scholar_lens.domain.constants import LanguageModelId
 from scholar_lens.domain.evidence_draft import section_heading
 from scholar_lens.domain.ids import arxiv_link_key, paper_url
@@ -51,10 +52,13 @@ from scholar_lens.domain.post_spec import sentence_title_problems
 from scholar_lens.domain.prompt_safety import fenced, neutralize_prompt_tags
 from scholar_lens.domain.quality_gate import publish_blockers
 from scholar_lens.domain.quoted import (
+    disputed,
     finding_fixed,
     fix_kept,
     kept_problems,
+    locate_disputed,
     reported_claims,
+    squash,
 )
 from scholar_lens.domain.review_plan import (
     RANGE_PADDING,
@@ -103,6 +107,7 @@ from scholar_lens.domain.validation import (
 from scholar_lens.sections_engine.citation_summarizer import CitationSummarizer
 from scholar_lens.sections_engine.code_index import CodeIndex
 from scholar_lens.sections_engine.prompts.review import (
+    PaperClaimResolvePrompt,
     PaperEditPrompt,
     PaperFinalCheckPrompt,
     PaperFinalizationPrompt,
@@ -402,6 +407,16 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             PaperTextCheckPrompt,
             evaluation_model_id,
             HTMLTagOutputParser(tag_names=PaperTextCheckPrompt.output_variables),
+            enable_thinking=True,
+            thinking_effort=thinking_effort,
+            supports_1m_context_window=True,
+        )
+
+        # One disputed sentence at a time, from the paper (the editor model).
+        self.resolver = self._chain(
+            PaperClaimResolvePrompt,
+            planning_model_id,
+            HTMLTagOutputParser(tag_names=PaperClaimResolvePrompt.output_variables),
             enable_thinking=True,
             thinking_effort=thinking_effort,
             supports_1m_context_window=True,
@@ -1007,10 +1022,135 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 problems = kept_problems(problems, after, {"body": edited})
                 article = edited
         if problems:
+            parts, problems = await self._resolve_claims(
+                {"body": article}, problems, self._recheck_body, label="Review body"
+            )
+            article = parts["body"]
+        if problems:
             # First on the checklist: what the checks found and could not fix
             # is the item most worth the reviewer's time.
             self.notes[:0] = claim_items("Review body", problems)
         return article
+
+    async def _recheck_body(self, parts: dict[str, str]) -> list[str] | None:
+        return await self._body_problems(parts["body"])
+
+    async def _resolve_claims(
+        self,
+        parts: dict[str, str],
+        problems: list[str],
+        recheck: Callable[[dict[str, str]], Awaitable[list[str] | None]],
+        *,
+        label: str,
+    ) -> tuple[dict[str, str], list[str]]:
+        """``parts`` with each sentence a claim check still disputes rewritten
+        from the paper, one call per sentence, and the problems left to note.
+
+        The rewriter first judges the sentence itself (the checker is often
+        wrong): a sentence it finds supported stays, noted as such. One
+        recheck reads the rewritten text; a rewrite it disputes again goes
+        back to the original sentence, whose problem is then noted. A
+        sentence that cannot be located, a failed call or a failed recheck
+        leaves the text and the problems as they were."""
+        if not problems or self._over_soft_token_budget():
+            return parts, problems
+        paper = self._source().text
+        fitted = self.llm_factory.fit_text(
+            self.planning_model_id,
+            paper,
+            reserve_tokens=20_000,
+            label=f"{label} claim resolution",
+        )
+        rewrites: dict[str, tuple[str, str]] = {}  # problem -> (old, new)
+        supported: set[str] = set()
+        for problem in problems:
+            where = next(
+                (
+                    (key, found)
+                    for key, text in parts.items()
+                    if (found := locate_disputed(text, problem))
+                ),
+                None,
+            )
+            if where is None:
+                continue
+            _, (sentence, paragraph) = where
+            try:
+                with usage_stage("claim_resolve"):
+                    answer = await self._call(
+                        self.resolver,
+                        {
+                            "paper_text": fitted,
+                            "number_sources": number_sources(sentence, paper)
+                            or "- none",
+                            "paragraph": neutralize_prompt_tags(paragraph),
+                            "sentence": neutralize_prompt_tags(sentence),
+                            "objection": neutralize_prompt_tags(
+                                problem.split("||", 1)[-1].strip()
+                            ),
+                            "language": self.language,
+                        },
+                    )
+            except Exception as e:  # noqa: BLE001 - the text stays as written
+                if stops_the_run(e):
+                    raise
+                logger.warning("%s claim resolution failed: %s", label, e)
+                continue
+            verdict = str(answer.get("verdict") or "").strip().lower()
+            new = " ".join(str(answer.get("sentence") or "").split())
+            if verdict == "correct":
+                supported.add(problem)
+            elif verdict == "fix" and new and new != sentence:
+                rewrites[problem] = (sentence, new)
+        if not rewrites:
+            logger.info(
+                "%s: %d claim problem(s), none rewritten (%d judged supported).",
+                label,
+                len(problems),
+                len(supported),
+            )
+            return parts, _with_second_reading(problems, supported)
+        candidate = dict(parts)
+        for old, new in rewrites.values():
+            for key, text in candidate.items():
+                if old in text:
+                    candidate[key] = text.replace(old, new, 1)
+                    break
+        if any(lost_structure(parts[k], candidate[k]) for k in parts):
+            logger.warning("%s claim rewrites rejected (structure lost).", label)
+            return parts, _with_second_reading(problems, supported)
+        with usage_stage("claim_check"):
+            after = await recheck(candidate)
+        if after is None:
+            logger.warning("%s claim rewrites not kept: the recheck failed.", label)
+            return parts, _with_second_reading(problems, supported)
+        disputed_again = [
+            (old, new)
+            for old, new in rewrites.values()
+            if any(
+                (fragments := disputed(p)) and all(f in squash(new) for f in fragments)
+                for p in after
+            )
+        ]
+        for old, new in disputed_again:
+            for key, text in candidate.items():
+                if new in text:
+                    candidate[key] = text.replace(new, old, 1)
+                    break
+        text = squash("\n".join(candidate.values()))
+        standing = [p for p in after if all(f in text for f in disputed(p))]
+        left = kept_problems(problems, standing, candidate)
+        logger.info(
+            "%s: %d claim problem(s); %d rewritten and kept, %d rewritten and "
+            "undone, %d judged supported; %d left.",
+            label,
+            len(problems),
+            len(rewrites) - len(disputed_again),
+            len(disputed_again),
+            len(supported),
+            len(left),
+        )
+        return candidate, _with_second_reading(left, supported)
 
     def _closing_points(self, plan: ReviewPlan) -> str:
         """The planner's closing points plus the paper's own conclusion text,
@@ -1241,6 +1381,17 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 problems = kept_problems(problems, after, candidate)
                 final = candidate
         if problems:
+            parts = {k: final[k] for k in ("key_takeaways", "closing", "description")}
+
+            async def recheck(candidate: dict[str, str]) -> list[str] | None:
+                with usage_stage("claim_check"):
+                    return await self._claim_problems({**final, **candidate})
+
+            parts, problems = await self._resolve_claims(
+                parts, problems, recheck, label="TL;DR, closing or description"
+            )
+            final = {**final, **parts}
+        if problems:
             self.notes[:0] = claim_items("TL;DR, closing or description", problems)
         return final
 
@@ -1328,6 +1479,15 @@ _LINK_URL = re.compile(r"\]\((https?://[^)\s]+)\)")
 # A claim problem's reason is kept whole up to this length on the PR
 # checklist (one item each, so the reviewer sees what the checker read).
 _CLAIM_NOTE_CHARS = 600
+
+
+def _with_second_reading(problems: list[str], supported: set[str]) -> list[str]:
+    """``problems``, those a second reading of the paper found supported
+    marked so (the reviewer may only need to confirm them)."""
+    return [
+        f"{p} [a second reading found the paper supports it]" if p in supported else p
+        for p in problems
+    ]
 
 
 def claim_items(where: str, problems: list[str]) -> list[str]:
