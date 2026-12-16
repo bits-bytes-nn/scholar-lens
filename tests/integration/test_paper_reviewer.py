@@ -186,7 +186,8 @@ def _reviewer(
     r.finalizer = finalizer or FakeChain(_final)  # type: ignore[assignment]
     r.final_checker = final_checker or FakeChain({"problems": "- none"})  # type: ignore[assignment]
     r.body_checker = body_checker or FakeChain({"problems": "- none"})  # type: ignore[assignment]
-    r.resolver = resolver or FakeChain({"verdict": "correct", "sentence": ""})  # type: ignore[assignment]
+    # A resolver that changes nothing unless a test gives one.
+    r.resolver = resolver or FakeChain({"verdict": "fix", "sentence": ""})  # type: ignore[assignment]
     r._source = lambda: SourceText.from_sentences(SENTENCES)  # type: ignore[method-assign]
     return r
 
@@ -1690,8 +1691,10 @@ async def test_a_sentence_the_rewriter_finds_supported_stays_and_is_marked() -> 
         FakeChain({"verdict": "correct", "sentence": ""}), ["- none"]
     )
     assert "문제와 동기 본문입니다." in review.body
-    (note,) = [n for n in review.notes if "Review body claim to check" in n]
-    assert "a second reading found the paper supports it" in note
+    # Not a claim to check: one note after the others names it.
+    assert not any("Review body claim to check" in n for n in review.notes)
+    (note,) = [n for n in review.notes if "a second reading of the paper found" in n]
+    assert "문제와 동기 본문입니다" in note and note == review.notes[-1]
 
 
 async def test_a_spent_budget_stops_resolving_and_keeps_the_review() -> None:

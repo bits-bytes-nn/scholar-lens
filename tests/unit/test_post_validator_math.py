@@ -344,3 +344,18 @@ def test_math_between_single_dollars_is_an_error_as_in_the_blog(
 ) -> None:
     found = [m for m in math_errors(body) if "single `$`s" in m]
     assert bool(found) is flagged
+
+
+def test_a_margin_display_between_steps_moves_into_its_item() -> None:
+    # The step's own continuation is already indented: the display between
+    # it and the item's first line still moves in, or kramdown restarts the
+    # next step at 1 (a regenerated GEPA review, 2026-12-17).
+    from scholar_lens.domain.markdown.lint import publish_body
+
+    text = (
+        "1. **첫 단계**: 설명입니다.\n\n$$\nx=1\n$$\n\n   이어지는 설명입니다.\n\n"
+        "2. **둘째 단계**: 설명입니다.\n"
+    )
+    out = publish_body(text, warn=False)
+    assert "\n   $$\n   x=1\n   $$\n" in out
+    assert "\n2. **둘째 단계**" in out

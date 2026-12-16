@@ -2,6 +2,7 @@
 
 Notable changes, newest first. Undated entries predate November 2026. Design decisions are recorded in [docs/adr/](./docs/adr/) and measurement results in [eval/RESULTS.md](./eval/RESULTS.md).
 
+- 2026-12-17: claims the second reading found supported leave the front of the checklist for one note at its end (7 of 7 such judgements were right on three regenerated reviews; eval/RESULTS.md section 19); each resolver verdict is logged with its sentences; a display at the margin between ordered steps whose text continues indented moves into its step (the next step no longer restarts at 1).
 - 2026-12-16: claim resolution for reviews. A claim the body or TL;DR/closing check still disputes after the fix round is taken one sentence at a time (`_resolve_claims`): the rewriter judges the sentence against the paper first (the checks' precision was about 44% on three regenerated reviews, where 4 detected errors were fixed 0 times), keeps a supported one (marked on the checklist) or narrows it, and one recheck undoes a rewrite it disputes again.
 - 2026-12-16: second review round.
   - The sections engine's checklist, measured on three regenerated reviews (about 26% of its items were actionable): each claim the fix round left is its own item (up to 600 characters), first among the engine's notes, instead of five clipped in one; an open item is found and named by the heading the writer gave the section, for the PR and for the edit pass (15 of 19 notes named the plan's title, absent from the post); below-bar sections without open items share a note.

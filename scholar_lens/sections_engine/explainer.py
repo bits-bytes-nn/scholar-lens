@@ -1031,11 +1031,28 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
         if problems:
             # First on the checklist: what the checks found and could not fix
             # is the item most worth the reviewer's time.
-            self.notes[:0] = claim_items("Review body", problems)
+            self._note_claims("Review body", problems)
         return article
 
     async def _recheck_body(self, parts: dict[str, str]) -> list[str] | None:
         return await self._body_problems(parts["body"])
+
+    def _note_claims(self, where: str, problems: list[str]) -> None:
+        """The claim problems left, on the PR checklist: each disputed claim
+        first; those a second reading of the paper found supported in one
+        note after the others (confirm them if you like)."""
+        open_ = [p for p in problems if not p.endswith(_SUPPORTED_MARK)]
+        settled = [p.removesuffix(_SUPPORTED_MARK) for p in problems if p not in open_]
+        self.notes[:0] = claim_items(where, open_)
+        if settled:
+            self.notes.append(
+                clip(
+                    f"{where} claims the checker disputed and a second reading of "
+                    f"the paper found supported ({len(settled)}): "
+                    + " | ".join(" ".join(disputed(p)) for p in settled),
+                    _CLAIM_NOTE_CHARS * 2,
+                )
+            )
 
     async def _resolve_claims(
         self,
@@ -1119,6 +1136,13 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 continue
             verdict = str(answer.get("verdict") or "").strip(" .\n").lower()
             new = " ".join(str(answer.get("sentence") or "").split())
+            logger.info(
+                "%s claim resolution: %s on %r -> %r",
+                label,
+                verdict or "no verdict",
+                clip(sentence, 120),
+                clip(new, 120) if new else "",
+            )
             if verdict == "correct":
                 supported.append(problem)
                 continue
@@ -1466,7 +1490,7 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             )
             final = {**final, **parts}
         if problems:
-            self.notes[:0] = claim_items("TL;DR, closing or description", problems)
+            self._note_claims("TL;DR, closing or description", problems)
         return final
 
     def _fitting_description(
@@ -1579,17 +1603,16 @@ _BLOCK_MARKUP = ("#", "|", ">", "- ", "* ", "+ ", "```", "$$", "![", "<")
 _ORDERED_ITEM = re.compile(r"^\d+[.)]\s")
 
 
+_SUPPORTED_MARK = " [a second reading found the paper supports it]"
+
+
 def _with_second_reading(problems: list[str], supported: list[str]) -> list[str]:
     """``problems``, those about a sentence a second reading of the paper
     found supported marked so (the same sentence, also in a recheck's own
     line about it)."""
     sentences = {" ".join(disputed(p)) for p in supported} - {""}
     return [
-        (
-            f"{p} [a second reading found the paper supports it]"
-            if " ".join(disputed(p)) in sentences
-            else p
-        )
+        (f"{p}{_SUPPORTED_MARK}" if " ".join(disputed(p)) in sentences else p)
         for p in problems
     ]
 
