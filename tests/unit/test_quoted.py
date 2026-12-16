@@ -228,3 +228,24 @@ def test_a_disputed_sentence_is_found_with_its_markup() -> None:
     assert sentence == "GEPA는 **두 모델** 모두에서 9.2배 짧았습니다."
     assert paragraph.startswith("첫 문장입니다.")
     assert locate_disputed(text, "- 어디에도 없는 문장입니다. || wrong: x") is None
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("- GEPA는 9.2배 짧았습니다.", "GEPA는 9.2배 짧았습니다."),
+        ("1. GEPA는 9.2배 짧았습니다.", "GEPA는 9.2배 짧았습니다."),
+        ("> GEPA는 9.2배 짧았습니다.", "GEPA는 9.2배 짧았습니다."),
+        ("**결과.** GEPA는 9.2배 짧았습니다. 다음 문장.", "GEPA는 9.2배 짧았습니다."),
+        ("| A | GEPA는 9.2배 짧았습니다. |", None),
+        ("### GEPA는 9.2배 짧았습니다.", None),
+        ("```\nGEPA는 9.2배 짧았습니다.\n```", None),
+    ],
+)
+def test_the_locator_leaves_line_markup_out_or_skips_the_line(
+    line: str, expected: str | None
+) -> None:
+    from scholar_lens.domain.quoted import locate_disputed
+
+    found = locate_disputed(line, "- GEPA는 9.2배 짧았습니다. || wrong: 7.5배")
+    assert (found[0] if found else None) == expected

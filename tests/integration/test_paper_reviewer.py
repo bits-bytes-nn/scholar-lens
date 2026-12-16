@@ -1692,3 +1692,47 @@ async def test_a_sentence_the_rewriter_finds_supported_stays_and_is_marked() -> 
     assert "문제와 동기 본문입니다." in review.body
     (note,) = [n for n in review.notes if "Review body claim to check" in n]
     assert "a second reading found the paper supports it" in note
+
+
+async def test_a_spent_budget_stops_resolving_and_keeps_the_review() -> None:
+    from scholar_lens.domain.usage import TokenBudgetExceeded
+
+    def spent(_: dict[str, Any]) -> dict[str, str]:
+        raise TokenBudgetExceeded("cost ceiling")
+
+    review, _ = await _resolved_review(FakeChain(spent), [])
+    assert "문제와 동기 본문입니다." in review.body
+    assert any("Review body claim to check" in n for n in review.notes)
+
+
+async def test_a_closing_claim_is_rewritten_when_the_fix_round_leaves_it() -> None:
+    # The finalizer's fix answer repeats the claim; the resolver narrows it.
+    narrowed = "LoRA는 GLUE의 일부 과제에서 전체 미세 조정과 비슷합니다."
+    verdicts = iter(
+        [
+            {"problems": f"- {WRONG_CLAIM} || wrong: 일부 과제에서만 앞섭니다"},
+            {"problems": f"- {WRONG_CLAIM} || wrong: 일부 과제에서만 앞섭니다"},
+            {"problems": "- none"},
+        ]
+    )
+    review = await _reviewer(
+        finalizer=FakeChain(_final_with(WRONG_CLAIM)),
+        final_checker=FakeChain(lambda _: next(verdicts)),
+        resolver=FakeChain({"verdict": "fix", "sentence": narrowed}),
+    ).run()
+    assert narrowed in review.closing and WRONG_CLAIM not in review.closing
+    assert not any("claim to check" in n for n in review.notes)
+
+
+async def test_a_rewrite_that_breaks_a_parts_rule_is_not_used() -> None:
+    # A closing rewrite that opens with a heading breaks the part's shape.
+    verdicts = iter(
+        [{"problems": f"- {WRONG_CLAIM} || wrong: x"}] * 2 + [{"problems": "- none"}]
+    )
+    review = await _reviewer(
+        finalizer=FakeChain(_final_with(WRONG_CLAIM)),
+        final_checker=FakeChain(lambda _: next(verdicts)),
+        resolver=FakeChain({"verdict": "fix", "sentence": "## 새 제목 줄입니다."}),
+    ).run()
+    assert WRONG_CLAIM in review.closing
+    assert any("claim to check" in n for n in review.notes)
