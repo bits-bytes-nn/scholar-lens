@@ -1266,12 +1266,15 @@ def _fold_spaced_runs(markdown: str) -> str:
             and int(number.group(1)) > 1
             and indent_width(after) == indent_width(lines[item])
             and _list_goes_on(lines[item], after)
-            and any(_opens_display(lines[k]) for k in run)
-            and all(indent_width(lines[k]) < column for k in run if lines[k].strip())
+            and any(
+                _opens_display(lines[k]) and indent_width(lines[k]) < column
+                for k in run
+            )
         ):
+            # Lines already at the item's column (its own continuation) stay.
             pad = " " * column
             for k in run:
-                if lines[k].strip():
+                if lines[k].strip() and indent_width(lines[k]) < column:
                     out[k] = pad + lines[k].lstrip(" \t")
         item = None
         # The run's lines hold no item, so the scan resumes at the next one.

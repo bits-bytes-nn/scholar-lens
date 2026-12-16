@@ -21,6 +21,7 @@ from __future__ import annotations
 import html
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -51,10 +52,13 @@ from scholar_lens.domain.post_spec import sentence_title_problems
 from scholar_lens.domain.prompt_safety import fenced, neutralize_prompt_tags
 from scholar_lens.domain.quality_gate import publish_blockers
 from scholar_lens.domain.quoted import (
+    disputed,
     finding_fixed,
     fix_kept,
     kept_problems,
+    locate_disputed,
     reported_claims,
+    squash,
 )
 from scholar_lens.domain.review_plan import (
     RANGE_PADDING,
@@ -103,6 +107,7 @@ from scholar_lens.domain.validation import (
 from scholar_lens.sections_engine.citation_summarizer import CitationSummarizer
 from scholar_lens.sections_engine.code_index import CodeIndex
 from scholar_lens.sections_engine.prompts.review import (
+    PaperClaimResolvePrompt,
     PaperEditPrompt,
     PaperFinalCheckPrompt,
     PaperFinalizationPrompt,
@@ -277,6 +282,8 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
     """Generates a :class:`ReviewText` for one :class:`Paper`."""
 
     MAX_CONTINUATIONS = 4
+    # Disputed sentences rewritten per text, one paper-length call each.
+    MAX_RESOLVED_CLAIMS = 6
     MAX_EDITS = 40
     MAX_REFERENCES = 300
 
@@ -326,6 +333,8 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
         self.max_code_results = max_code_results
         self.planning_model_id = planning_model_id
         self.notes: list[str] = []
+        # Claims a second reading found supported: one note at the end.
+        self.supported_claims: list[str] = []
         # Defects a below-bar section still carries, quoted for the editor,
         # and the coverage it still lacks (nothing to quote).
         self.open_defects: list[str] = []
@@ -402,6 +411,16 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             PaperTextCheckPrompt,
             evaluation_model_id,
             HTMLTagOutputParser(tag_names=PaperTextCheckPrompt.output_variables),
+            enable_thinking=True,
+            thinking_effort=thinking_effort,
+            supports_1m_context_window=True,
+        )
+
+        # One disputed sentence at a time, from the paper (the editor model).
+        self.resolver = self._chain(
+            PaperClaimResolvePrompt,
+            planning_model_id,
+            HTMLTagOutputParser(tag_names=PaperClaimResolvePrompt.output_variables),
             enable_thinking=True,
             thinking_effort=thinking_effort,
             supports_1m_context_window=True,
@@ -1007,10 +1026,225 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 problems = kept_problems(problems, after, {"body": edited})
                 article = edited
         if problems:
+            parts, problems = await self._resolve_claims(
+                {"body": article}, problems, self._recheck_body, label="Review body"
+            )
+            article = parts["body"]
+        if problems:
             # First on the checklist: what the checks found and could not fix
             # is the item most worth the reviewer's time.
-            self.notes[:0] = claim_items("Review body", problems)
+            self._note_claims("Review body", problems)
         return article
+
+    async def _recheck_body(self, parts: dict[str, str]) -> list[str] | None:
+        return await self._body_problems(parts["body"])
+
+    def _note_claims(self, where: str, problems: list[str]) -> None:
+        """The claim problems left, on the PR checklist: each disputed claim
+        first; those a second reading of the paper found supported wait for
+        one note after the engine's other notes (``run``), each with its
+        objection so it can be confirmed."""
+        open_ = [p for p in problems if not p.endswith(_SUPPORTED_MARK)]
+        self.notes[:0] = claim_items(where, open_)
+        self.supported_claims += [
+            f"{where}: {p.removesuffix(_SUPPORTED_MARK).removeprefix('- ')}"
+            for p in problems
+            if p not in open_
+        ]
+
+    def _supported_note(self) -> list[str]:
+        """One note naming every claim a second reading found supported."""
+        if not self.supported_claims:
+            return []
+        return [
+            neutralize_prompt_tags(
+                clip(
+                    "Claims the checker disputed and a second reading of the paper "
+                    f"found supported ({len(self.supported_claims)}; confirm if "
+                    "you like): "
+                    + " | ".join(clip(c, 400) for c in self.supported_claims),
+                    _CLAIM_NOTE_CHARS * 3,
+                )
+            )
+        ]
+
+    async def _resolve_claims(
+        self,
+        parts: dict[str, str],
+        problems: list[str],
+        recheck: Callable[[dict[str, str]], Awaitable[list[str] | None]],
+        *,
+        label: str,
+        acceptable: Callable[[dict[str, str]], bool] = lambda _: True,
+    ) -> tuple[dict[str, str], list[str]]:
+        """``parts`` with each sentence a claim check still disputes rewritten
+        from the paper, one call per sentence (at most
+        ``MAX_RESOLVED_CLAIMS``), and the problems left to note.
+
+        The rewriter first judges the sentence itself (the checker is often
+        wrong): a sentence it finds supported stays, noted as such. A rewrite
+        that breaks its part's structure, or leaves the parts failing
+        ``acceptable`` (the final parts' own checks), is not used. One
+        recheck reads the rewritten text; a rewrite it disputes again goes
+        back to the original sentence, whose problem is then noted. A spent
+        budget stops resolving and keeps the written text; a sentence that
+        cannot be located, a failed call or a failed recheck leaves it as it
+        was. Only refused access stops the run."""
+        # The mark is this method's: a checker line never brings its own.
+        problems = [p.removesuffix(_SUPPORTED_MARK) for p in problems]
+        if not problems:
+            return parts, problems
+        paper = self._source().text
+        fitted = ""
+        # (part, the located line, that line with the rewrite, the new sentence)
+        rewrites: list[tuple[str, str, str, str]] = []
+        supported: list[str] = []
+        seen: list[tuple[str, str]] = []  # (line, sentence) already handled
+        for problem in problems[: self.MAX_RESOLVED_CLAIMS]:
+            found = next(
+                (
+                    (key, hit)
+                    for key, text in parts.items()
+                    if (hit := locate_disputed(text, problem))
+                ),
+                None,
+            )
+            if found is None:
+                continue
+            key, (sentence, line) = found
+            if any(line == done for done, _ in seen):
+                # One rewrite per line and pass: a second would be applied to
+                # a line the first already changed. Its problem is noted.
+                continue
+            seen.append((line, sentence))
+            if self._over_soft_token_budget():
+                logger.info("%s claim resolution stopped: token budget.", label)
+                break
+            fitted = fitted or self.llm_factory.fit_text(
+                self.planning_model_id,
+                paper,
+                reserve_tokens=20_000,
+                label=f"{label} claim resolution",
+            )
+            try:
+                with usage_stage("claim_resolve"):
+                    answer = await self._call(
+                        self.resolver,
+                        {
+                            "paper_text": fitted,
+                            "number_sources": number_sources(sentence, paper)
+                            or "- none",
+                            "paragraph": neutralize_prompt_tags(line),
+                            "sentence": neutralize_prompt_tags(sentence),
+                            "objection": neutralize_prompt_tags(
+                                problem.split("||", 1)[-1].strip()
+                            ),
+                            "language": self.language,
+                        },
+                    )
+            except TokenBudgetExceeded as e:
+                logger.warning("%s claim resolution stopped: %s", label, e)
+                break
+            except Exception as e:  # noqa: BLE001 - the text stays as written
+                if is_access_error(e):
+                    raise
+                logger.warning("%s claim resolution failed: %s", label, e)
+                continue
+            verdict = str(answer.get("verdict") or "").strip(" .\n").lower()
+            new = " ".join(str(answer.get("sentence") or "").split())
+            logger.info(
+                "%s claim resolution: %s on %r -> %r",
+                label,
+                clip(verdict, 20) or "no verdict",
+                clip(sentence, 120),
+                clip(new, 120) if new else "",
+            )
+            if verdict == "correct":
+                supported.append(problem)
+                continue
+            if verdict != "fix" or not new or new == sentence:
+                continue
+            if (
+                new.startswith(_BLOCK_MARKUP)
+                or _ORDERED_ITEM.match(new)
+                or any(new.count(m) % 2 for m in ("**", "$", "`"))
+                or _inline_tokens(new) - _inline_tokens(sentence)
+            ):
+                # A sentence goes back as a sentence: no heading, list,
+                # table, quote, code or math block of its own, no unbalanced
+                # emphasis, math or code, and no link or math it lacked.
+                logger.info("%s claim rewrite skipped (block markup).", label)
+                continue
+            if lost := _inline_tokens(sentence) - _inline_tokens(new):
+                # Links, inline math and code the sentence carries stay.
+                logger.info(
+                    "%s claim rewrite skipped (drops %s).", label, sorted(lost)[0]
+                )
+                continue
+            new_line = line.replace(sentence, new, 1)
+            changed = _replace_line(parts[key], line, new_line)
+            if lost_structure(parts[key], changed):
+                logger.info("%s claim rewrite skipped (structure lost).", label)
+                continue
+            rewrites.append((key, line, new_line, new))
+        if not rewrites:
+            logger.info(
+                "%s: %d claim problem(s), none rewritten (%d judged supported).",
+                label,
+                len(problems),
+                len(supported),
+            )
+            return parts, _with_second_reading(problems, supported)
+
+        def applied(kept: list[tuple[str, str, str, str]]) -> dict[str, str]:
+            out = dict(parts)
+            for key, old_line, new_line, _ in kept:
+                out[key] = _replace_line(out[key], old_line, new_line)
+            return out
+
+        candidate = applied(rewrites)
+        if not acceptable(candidate):
+            logger.info("%s claim rewrites not kept: the parts' checks fail.", label)
+            return parts, _with_second_reading(problems, supported)
+        try:
+            after = await recheck(candidate)
+        except TokenBudgetExceeded as e:
+            logger.warning("%s claim rewrites not kept: %s", label, e)
+            after = None
+        if after is None:
+            logger.warning("%s claim rewrites not kept: no recheck.", label)
+            return parts, _with_second_reading(problems, supported)
+
+        def about(problem: str, sentence: str) -> bool:
+            # A recheck line copying the rewrite, alone or with a neighbour.
+            own = squash(sentence).rstrip(".!?。 ")
+            fragments = disputed(problem)
+            return bool(fragments) and (
+                all(f in squash(sentence) for f in fragments)
+                or any(own and own in f for f in fragments)
+            )
+
+        undone = [r for r in rewrites if any(about(p, r[3]) for p in after)]
+        if undone:
+            # Rebuilt from the original with the kept rewrites only.
+            candidate = applied([r for r in rewrites if r not in undone])
+        if undone and not acceptable(candidate):
+            return parts, _with_second_reading(problems, supported)
+        # The recheck's lines about an undone rewrite no longer apply (its
+        # original sentence's problem is noted instead); every other stays.
+        standing = [p for p in after if not any(about(p, r[3]) for r in undone)]
+        left = kept_problems(problems, standing, candidate)
+        logger.info(
+            "%s: %d claim problem(s); %d rewritten and kept, %d rewritten and "
+            "undone, %d judged supported; %d left.",
+            label,
+            len(problems),
+            len(rewrites) - len(undone),
+            len(undone),
+            len(supported),
+            len(left),
+        )
+        return candidate, _with_second_reading(left, supported)
 
     def _closing_points(self, plan: ReviewPlan) -> str:
         """The planner's closing points plus the paper's own conclusion text,
@@ -1241,7 +1475,38 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 problems = kept_problems(problems, after, candidate)
                 final = candidate
         if problems:
-            self.notes[:0] = claim_items("TL;DR, closing or description", problems)
+            parts = {k: final[k] for k in ("key_takeaways", "closing", "description")}
+
+            async def recheck(candidate: dict[str, str]) -> list[str] | None:
+                with usage_stage("claim_check"):
+                    return await self._claim_problems({**final, **candidate})
+
+            def problems_of(candidate: dict[str, str]) -> set[tuple[str, str]]:
+                return set(
+                    _finalization_problems(
+                        {**final, **candidate},
+                        self.paper.title,
+                        source=self.paper.content.text,
+                    ).items()
+                )
+
+            before = problems_of({})
+
+            def acceptable(candidate: dict[str, str]) -> bool:
+                # A rewrite may not break the parts' own rules (structure,
+                # the description's length, numbers, markup).
+                return problems_of(candidate) <= before
+
+            parts, problems = await self._resolve_claims(
+                parts,
+                problems,
+                recheck,
+                label="TL;DR, closing or description",
+                acceptable=acceptable,
+            )
+            final = {**final, **parts}
+        if problems:
+            self._note_claims("TL;DR, closing or description", problems)
         return final
 
     def _fitting_description(
@@ -1314,7 +1579,7 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             closing=final["closing"],
             subtitle=final["subtitle"],
             description=final["description"],
-            notes=tuple(self.notes),
+            notes=tuple([*self.notes, *self._supported_note()]),
             link_sources=tuple(
                 sorted(self.cited_urls | {paper_url(k) for k in self.linkable_arxiv})
             ),
@@ -1328,6 +1593,41 @@ _LINK_URL = re.compile(r"\]\((https?://[^)\s]+)\)")
 # A claim problem's reason is kept whole up to this length on the PR
 # checklist (one item each, so the reviewer sees what the checker read).
 _CLAIM_NOTE_CHARS = 600
+
+
+_INLINE_TOKEN = re.compile(r"\]\(([^)\s]+)\)|\$[^$\n]+\$|`[^`\n]+`|\[\^[^\]]+\]")
+
+
+def _replace_line(text: str, old: str, new: str) -> str:
+    """``text`` with its first line equal to ``old`` replaced by ``new``."""
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if line == old:
+            lines[i] = new
+            break
+    return "\n".join(lines)
+
+
+def _inline_tokens(sentence: str) -> set[str]:
+    """The link targets, inline math, code spans and footnote marks of a
+    sentence: what a rewrite must keep."""
+    return {m.group(1) or m.group(0) for m in _INLINE_TOKEN.finditer(sentence)}
+
+
+# Line starts that make a rewritten sentence a block of its own.
+_BLOCK_MARKUP = ("#", "|", ">", "- ", "* ", "+ ", "```", "$$", "![", "<")
+_ORDERED_ITEM = re.compile(r"^\d+[.)]\s")
+
+
+_SUPPORTED_MARK = " [a second reading found the paper supports it]"
+
+
+def _with_second_reading(problems: list[str], supported: list[str]) -> list[str]:
+    """``problems``, those a second reading of the paper judged and found
+    supported marked so. Only the very lines it judged: another objection
+    to the same sentence, or a recheck's line, stays a claim to check."""
+    judged = set(supported)
+    return [f"{p}{_SUPPORTED_MARK}" if p in judged else p for p in problems]
 
 
 def claim_items(where: str, problems: list[str]) -> list[str]:

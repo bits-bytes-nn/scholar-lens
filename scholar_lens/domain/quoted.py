@@ -15,6 +15,8 @@ from __future__ import annotations
 import logging
 import re
 
+from scholar_lens.domain.markdown.math import fence_roles
+
 logger = logging.getLogger(__name__)
 
 # A double-quoted span (backslash escapes allowed) or a curly-quoted one.
@@ -170,3 +172,48 @@ def kept_problems(
         if fragments and all(f in text for f in fragments) and not again:
             kept.append(problem)
     return kept
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?。])\s+")
+# What a line carries before its prose: a list marker or a quote, then a bold
+# lead-in label ("**결과.** "). A rewrite replaces only what follows it.
+_LINE_PREFIX = re.compile(
+    r"^(?:\s*(?:[-*+]|\d+[.)])\s+|\s*>\s*)*"
+    r"(?:\*\*[^*\n]+\*\*(?:\((?:[^()\n]|\([^()\n]*\))*\))?\s*[:：—–-]?\s*)?"
+)
+
+
+def locate_disputed(text: str, problem: str) -> tuple[str, str] | None:
+    """The sentence of ``text`` a claim-check line disputes, exactly as it
+    stands there (inline markup kept, a line's list marker, quote mark and
+    bold lead-in label left out), and the line it is in: the shortest run of
+    sentences of one prose line whose words hold every fragment the line
+    copies. None when no prose line holds them all (headings, table rows,
+    code and display math are not rewritten), or the run would split
+    emphasis; the sentence is then left as it is."""
+    fragments = disputed(problem)
+    if not fragments:
+        return None
+    lines = text.split("\n")
+    for line, role in zip(lines, fence_roles(lines), strict=True):
+        stripped = line.strip()
+        if (
+            role != "prose"
+            or stripped.startswith(("#", "|", "$$", "!["))
+            or not all(f in squash(line) for f in fragments)
+        ):
+            continue
+        prose = stripped[_LINE_PREFIX.match(stripped).end() :]  # type: ignore[union-attr]
+        sentences = _SENTENCE_END.split(prose)
+        for size in range(1, len(sentences) + 1):
+            for start in range(len(sentences) - size + 1):
+                span = " ".join(sentences[start : start + size])
+                if all(f in squash(span) for f in fragments) and span in line:
+                    # A span that splits emphasis, inline math or code is not
+                    # a sentence to replace on its own.
+                    balanced = all(
+                        span.count(mark) % 2 == 0 for mark in ("**", "$", "`")
+                    )
+                    return (span, line) if balanced else None
+        return None
+    return None
