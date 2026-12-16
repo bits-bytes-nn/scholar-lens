@@ -1806,3 +1806,34 @@ async def test_a_final_part_rewrite_that_breaks_its_rules_is_not_used() -> None:
         acceptable=lambda candidate: "고친" not in candidate["closing"],
     )
     assert WRONG_CLAIM in parts["closing"] and len(left) == 1
+
+
+@pytest.mark.parametrize(
+    "rewrite",
+    [
+        "성능이 $5 예산으로 2배 좋았습니다.",
+        "1. 성능이 2배 좋았습니다.",
+        "성능이 [2배](https://x.org) 좋았습니다.",
+    ],
+)
+async def test_a_rewrite_that_adds_markup_is_not_used(rewrite: str) -> None:
+    text = "앞 문장입니다. 성능이 9배 좋았습니다."
+    body, left = await _resolve(
+        text,
+        "- 성능이 9배 좋았습니다. || wrong: 2배",
+        {"verdict": "fix", "sentence": rewrite},
+        [],
+    )
+    assert body == text and len(left) == 1
+
+
+async def test_a_rewrite_the_recheck_quotes_with_its_neighbour_is_undone() -> None:
+    text = "GEPA는 모든 과제에서 앞섰습니다. 다음 문장입니다."
+    rewrite = "GEPA는 다섯 과제에서 앞섰습니다."
+    body, left = await _resolve(
+        text,
+        "- GEPA는 모든 과제에서 앞섰습니다. || wrong: 여섯 중 다섯",
+        {"verdict": "fix", "sentence": rewrite},
+        [f"- {rewrite} 다음 문장입니다. || wrong: 여전히"],
+    )
+    assert body == text and left

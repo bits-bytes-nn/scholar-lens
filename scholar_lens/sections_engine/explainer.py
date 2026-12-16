@@ -1117,16 +1117,22 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                     raise
                 logger.warning("%s claim resolution failed: %s", label, e)
                 continue
-            verdict = str(answer.get("verdict") or "").strip().lower()
+            verdict = str(answer.get("verdict") or "").strip(" .\n").lower()
             new = " ".join(str(answer.get("sentence") or "").split())
             if verdict == "correct":
                 supported.append(problem)
                 continue
             if verdict != "fix" or not new or new == sentence:
                 continue
-            if new.startswith(_BLOCK_MARKUP) or new.count("**") % 2:
+            if (
+                new.startswith(_BLOCK_MARKUP)
+                or _ORDERED_ITEM.match(new)
+                or any(new.count(m) % 2 for m in ("**", "$", "`"))
+                or _inline_tokens(new) - _inline_tokens(sentence)
+            ):
                 # A sentence goes back as a sentence: no heading, list,
-                # table, quote, code or math block of its own.
+                # table, quote, code or math block of its own, no unbalanced
+                # emphasis, math or code, and no link or math it lacked.
                 logger.info("%s claim rewrite skipped (block markup).", label)
                 continue
             if lost := _inline_tokens(sentence) - _inline_tokens(new):
@@ -1170,8 +1176,13 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             return parts, _with_second_reading(problems, supported)
 
         def about(problem: str, sentence: str) -> bool:
+            # A recheck line copying the rewrite, alone or with a neighbour.
+            own = squash(sentence).rstrip(".!?。 ")
             fragments = disputed(problem)
-            return bool(fragments) and all(f in squash(sentence) for f in fragments)
+            return bool(fragments) and (
+                all(f in squash(sentence) for f in fragments)
+                or any(own and own in f for f in fragments)
+            )
 
         undone = [r for r in rewrites if any(about(p, r[3]) for p in after)]
         if undone:
@@ -1564,23 +1575,19 @@ def _inline_tokens(sentence: str) -> set[str]:
 
 
 # Line starts that make a rewritten sentence a block of its own.
-_BLOCK_MARKUP = ("#", "|", ">", "-", "*", "+", "```", "$$", "![", "<")
+_BLOCK_MARKUP = ("#", "|", ">", "- ", "* ", "+ ", "```", "$$", "![", "<")
+_ORDERED_ITEM = re.compile(r"^\d+[.)]\s")
 
 
 def _with_second_reading(problems: list[str], supported: list[str]) -> list[str]:
     """``problems``, those about a sentence a second reading of the paper
-    found supported marked so (matched by the sentence the lines copy, so a
-    recheck's own line about it is marked too)."""
-    sentences = [" ".join(disputed(p)) for p in supported]
-
-    def about_supported(problem: str) -> bool:
-        own = " ".join(disputed(problem))
-        return bool(own) and any(s and (s in own or own in s) for s in sentences)
-
+    found supported marked so (the same sentence, also in a recheck's own
+    line about it)."""
+    sentences = {" ".join(disputed(p)) for p in supported} - {""}
     return [
         (
             f"{p} [a second reading found the paper supports it]"
-            if about_supported(p)
+            if " ".join(disputed(p)) in sentences
             else p
         )
         for p in problems
