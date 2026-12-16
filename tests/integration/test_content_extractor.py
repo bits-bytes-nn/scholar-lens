@@ -314,3 +314,11 @@ class TestVerifyArxivIds:
             ("Gemini 1.", "2403.05530"),
             ("Measuring", None),
         ]
+
+
+def test_an_empty_vocabulary_is_the_blogs_not_the_reference_specs() -> None:
+    # A blog without controlled tags is offered none, not the bundled list.
+    extractor = _extractor(category_options=["Topic-A"], controlled_tags=[])
+    assert extractor._taxonomy["controlled_tags"] == ""
+    assert extractor._taxonomy["category_options"] == "Topic-A"
+    assert "controlled_tags" not in _extractor()._taxonomy  # None: the defaults

@@ -4,7 +4,7 @@
 
 - 상태: 채택
 - 대체: ADR 0003의 삭제 기준(`legacy/`와 전용 설정 삭제)
-- 관련: `docs/engine.md` 5.1절, 8장 E9, `explanation.engine`, `summary.engine`
+- 관련: `docs/engine.md` 5.1절, `docs/history/engine-transition.md` E9, `explanation.engine`, `summary.engine`
 
 ## 배경
 

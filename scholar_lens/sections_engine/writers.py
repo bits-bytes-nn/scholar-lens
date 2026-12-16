@@ -4,7 +4,7 @@ and the code index and citation summarizer the paper reader builds for it.
 
 The settings are the configuration's ``explanation``, ``summary``, ``code``
 and ``citations`` sections, read as they are (this package goes with them,
-docs/engine.md E9).
+docs/history/engine-transition.md E9).
 """
 
 from __future__ import annotations

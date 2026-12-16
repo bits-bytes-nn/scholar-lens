@@ -3,10 +3,10 @@
 Each role (read, outline, write, evaluate) has its model, effort and output
 limit. Every model call is recorded as a :class:`UsageEvent` under the current
 stage (one per agent cycle), also when the call fails. Retries are bounded:
-botocore retries a request once (a dropped connection, a throttled start),
-and Strands retries a throttle up to three attempts with backoff, also one
-that arrives inside the response stream, which botocore never sees: at most
-six requests per attempt. A content-filtered answer adds attempts (the same
+botocore sends a request at most twice (a dropped connection, a throttled
+start), and Strands retries a throttle up to three attempts with backoff,
+also one that arrives inside the response stream, which botocore never sees:
+at most six requests per attempt. A content-filtered answer adds attempts (the same
 model twice more, once without thinking, then the role's fallback model). Strands also retries a structured
 answer that fails its schema. An answer cut at the
 output limit is returned as such (``stop_reason="max_tokens"``), not raised:
@@ -37,6 +37,7 @@ from strands.models.model import CacheConfig
 from strands.telemetry.metrics import EventLoopMetrics
 from strands.types.exceptions import MaxTokensReachedException
 
+from scholar_lens.adapters.retry import boto_retries
 from scholar_lens.application.ports import (
     MAX_CONTEXT_PARTS,
     AgentLimits,
@@ -54,7 +55,7 @@ logger = logging.getLogger(__name__)
 
 _ATTEMPTS = 3
 _CLIENT_CONFIG = Config(
-    retries={"max_attempts": 2, "mode": "standard"},
+    retries=boto_retries(2),
     read_timeout=600,
     connect_timeout=20,
 )

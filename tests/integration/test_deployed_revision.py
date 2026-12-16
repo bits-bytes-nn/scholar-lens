@@ -47,22 +47,24 @@ class _Batch:
         }
 
 
-def test_the_revision_is_the_latest_active_job_definitions() -> None:
+def test_the_environment_is_the_latest_active_job_definitions() -> None:
     ssm = _Ssm()
     batch = _Batch(
         [{"name": "X", "value": "1"}, {"name": "SCHOLAR_LENS_REVISION", "value": "abc"}]
     )
-    assert drift.deployed_revision(ssm, batch, "lens", "dev") == "abc"
+    env = drift.deployed_environment(ssm, batch, "lens", "dev")
+    assert env == {"X": "1", "SCHOLAR_LENS_REVISION": "abc"}
     assert ssm.asked == ["/lens/dev/batch-job-definition"]
     assert batch.asked == [{"jobDefinitionName": "lens-dev-worker", "status": "ACTIVE"}]
-    assert drift.deployed_revision(ssm, _Batch([]), "lens", "dev") == ""
-    assert drift.deployed_revision(ssm, _Batch(None), "lens", "dev") == ""
+    assert drift.deployed_environment(ssm, _Batch([]), "lens", "dev") == {}
+    assert drift.deployed_environment(ssm, _Batch(None), "lens", "dev") == {}
 
 
 def test_an_arn_parameter_is_described_as_it_is() -> None:
     batch = _Batch([{"name": "SCHOLAR_LENS_REVISION", "value": "abc"}])
     arn = "arn:aws:batch:r:1:job-definition/w:44"
-    assert drift.deployed_revision(_Ssm(arn), batch, "lens", "dev") == "abc"
+    env = drift.deployed_environment(_Ssm(arn), batch, "lens", "dev")
+    assert env["SCHOLAR_LENS_REVISION"] == "abc"
     assert batch.asked == [{"jobDefinitions": [arn]}]
 
 
@@ -72,17 +74,44 @@ def test_the_source_head_is_the_last_image_source_commit() -> None:
 
 
 @pytest.mark.parametrize(
-    ("deployed", "code"), [("abc123", 0), ("old456", 1), ("abc123+dirty", 1)]
+    ("revision", "config", "code"),
+    [
+        ("abc123", "cfg1", 0),
+        ("old456", "cfg1", 1),
+        ("abc123+dirty", "cfg1", 1),
+        ("abc123", "cfg0", 1),  # a config edit not deployed
+        ("abc123", "", 1),  # a job definition from before the digest
+    ],
 )
-def test_it_exits_1_when_the_image_is_behind(
-    deployed: str, code: int, capsys: pytest.CaptureFixture[str]
+def test_it_exits_1_when_the_image_or_config_is_behind(
+    revision: str, config: str, code: int, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    environment = {"SCHOLAR_LENS_REVISION": revision, "SCHOLAR_LENS_CONFIG_SHA": config}
     with (
         mock.patch.object(drift, "deploy_config", return_value=Config()),
         mock.patch.object(drift, "deploy_session"),
-        mock.patch.object(drift, "deployed_revision", return_value=deployed),
+        mock.patch.object(drift, "deployed_environment", return_value=environment),
         mock.patch.object(drift, "source_head", return_value="abc123"),
+        mock.patch.object(drift, "config_digest", return_value="cfg1"),
     ):
         assert drift.main() == code
     printed = json.loads(capsys.readouterr().out)
-    assert printed == {"deployed": deployed, "source": "abc123", "current": code == 0}
+    assert printed == {
+        "deployed": revision,
+        "source": "abc123",
+        "deployed_config": config,
+        "config": "cfg1",
+        "current": code == 0,
+    }
+
+
+def test_the_config_digest_names_the_file_or_none(tmp_path: Path) -> None:
+    from scripts.deploy_infra import config_digest
+
+    path = tmp_path / "config.yaml"
+    assert config_digest(path) == "none"
+    path.write_text("a: 1\n")
+    assert len(config_digest(path)) == 12
+    before = config_digest(path)
+    path.write_text("a: 2\n")
+    assert config_digest(path) != before

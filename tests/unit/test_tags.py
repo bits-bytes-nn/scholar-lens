@@ -170,3 +170,18 @@ def test_a_post_without_a_controlled_tag_gets_a_note() -> None:
     )
     assert controlled_tag_notes(["LoRA", "Quantization"], spec) == []
     assert "no related reading" in controlled_tag_notes(["LoRA"], spec)[0]
+
+
+def test_a_blog_without_controlled_tags_gets_no_controlled_tag_note() -> None:
+    from scholar_lens.domain.conventions import PostConventions
+    from scholar_lens.domain.tags import controlled_tag_notes
+
+    spec = PostConventions.model_validate(
+        {
+            "types": {"Paper Reviews": {"paper": True}},
+            "topics": {"Language-Models": "/x.jpg"},
+            "tags": {"controlled": []},
+            "languages": ["en"],
+        }
+    )
+    assert controlled_tag_notes(["LoRA"], spec) == []

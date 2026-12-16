@@ -30,8 +30,6 @@ Every post is Jekyll Markdown in your blog's conventions (its `_data/post_conven
 
 ## How it works
 
-![Generation pipelines](./docs/diagrams/pipeline.png)
-
 Guides, surveys and (optionally) reviews and summaries are written by one evidence-ledger engine:
 
 1. Reading agents record evidence from each source, quoted verbatim and checked in code.

@@ -594,7 +594,7 @@ class TestSummaryClaims:
         assert (
             sent["request"].startswith("CLAIM FIX") and "wrong: 70.2" in sent["request"]
         )
-        assert not any("claims to check" in n for n in summarizer.notes)
+        assert not any("claim to check" in n for n in summarizer.notes)
         checked = summarizer.claim_chain.ainvoke.await_args_list[0].args[0]
         assert checked["text_name"] == "summary" and "number_sources" in checked
 
@@ -606,7 +606,7 @@ class TestSummaryClaims:
         )
         result = await summarizer.summarize(sample_paper)
         assert "64.8 대 70.2" in result["summary"] and "본문" in result["summary"]
-        assert any("Summary claims to check" in n for n in summarizer.notes)
+        assert any("Summary claim to check" in n for n in summarizer.notes)
 
     async def test_the_check_can_be_turned_off(self, sample_paper: Paper) -> None:
         summarizer = self._summarizer(RIGHT, [PROBLEM])

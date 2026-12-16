@@ -28,14 +28,14 @@ class _Response:
 
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
-            raise requests.HTTPError(f"{self.status_code}")
+            raise requests.HTTPError(f"{self.status_code}", response=self)  # type: ignore[arg-type]
 
     def json(self) -> Any:
         return self._payload
 
 
 class TestFetchBlogPosts:
-    def test_reads_front_matter_and_skips_unreadable_posts(
+    def test_reads_front_matter_and_retries_a_transient_failure(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         posts = {
@@ -45,11 +45,12 @@ class TestFetchBlogPosts:
                 "lang: ko\ntranslation_id: a\n---\nbody"
             ),
             "b": '---\ntitle: "B"\ntags: ["GraphRAG"]\n---\nbody',
+            "flaky": '---\ntitle: "C"\n---\nbody',
         }
         tree = [
             {"type": "blob", "path": "_posts/2025-01-01-a.md", "sha": "a"},
             {"type": "blob", "path": "_posts/2024/2024-01-01-b.md", "sha": "b"},
-            {"type": "blob", "path": "_posts/2024-01-02-gone.md", "sha": "gone"},
+            {"type": "blob", "path": "_posts/2024-01-02-flaky.md", "sha": "flaky"},
             {"type": "blob", "path": "README.md", "sha": "r"},
             {"type": "tree", "path": "_posts/2024", "sha": "t"},
         ]
@@ -61,13 +62,17 @@ class TestFetchBlogPosts:
                 assert kwargs["params"] == {"recursive": "1"}
                 return _Response({"tree": tree, "truncated": False})
             sha = url.rsplit("/", 1)[1]
-            return _Response(text=posts[sha]) if sha in posts else _Response(status=500)
+            if sha == "flaky" and requested.count(url) == 1:
+                return _Response(status=502)  # once
+            return _Response(text=posts[sha])
 
         monkeypatch.setattr(post_conventions.requests, "get", fake_get)
+        monkeypatch.setattr(post_conventions, "_sleep", lambda seconds: None)
         posts_read = post_conventions.fetch_blog_posts("o/r", "main", None)
         assert [p.path for p in posts_read] == [
             "_posts/2025-01-01-a.md",
             "_posts/2024/2024-01-01-b.md",
+            "_posts/2024-01-02-flaky.md",
         ]
         first = posts_read[0]
         assert first.description == "Graph RAG는 전역 질문에 답합니다."
@@ -78,6 +83,23 @@ class TestFetchBlogPosts:
             ("Knowledge-Graph", 1),
         ]
         assert not any(url.endswith("/r") for url in requested)
+
+
+def test_a_post_that_stays_unreadable_fails_the_listing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A partial list could miss the post a rerun replaces (a second copy).
+    tree = [{"type": "blob", "path": "_posts/2025-01-01-a.md", "sha": "a"}]
+
+    def fake_get(url: str, **kwargs: Any) -> _Response:
+        if "/git/trees/" in url:
+            return _Response({"tree": tree})
+        return _Response(status=500)
+
+    monkeypatch.setattr(post_conventions.requests, "get", fake_get)
+    monkeypatch.setattr(post_conventions, "_sleep", lambda seconds: None)
+    with pytest.raises(RuntimeError, match="could not read 1 of 1"):
+        post_conventions.fetch_blog_posts("o/r", "main", None)
 
 
 @pytest.mark.parametrize(

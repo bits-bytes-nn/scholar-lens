@@ -13,6 +13,7 @@ truncated output, programming errors).
 import logging
 import random
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import httpx
 import requests
@@ -33,6 +34,9 @@ from botocore.exceptions import (
 )
 
 from scholar_lens.domain.usage import TokenBudgetExceeded
+
+if TYPE_CHECKING:
+    from botocore.config import _RetryDict
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +110,13 @@ _MAX_CAUSE_DEPTH = 6
 
 def _is_transient_status(status: int) -> bool:
     return status == 429 or status >= 500
+
+
+def boto_retries(total_attempts: int) -> "_RetryDict":
+    """botocore's ``retries`` setting for ``total_attempts`` requests in all
+    (the first included). Its ``max_attempts`` key counts retries, not
+    requests, so ``max_attempts: 1`` sends a request twice."""
+    return {"mode": "standard", "total_max_attempts": total_attempts}
 
 
 def aws_error_code(exc: ClientError) -> str:

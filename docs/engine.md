@@ -1,17 +1,10 @@
-# 일반화한 근거 장부 엔진과 아키텍처 재설계
+# 근거 장부 엔진
 
 > Maintainer design notes, in Korean. The English overview is [architecture.md](./architecture.md); setup is in [getting-started.md](./getting-started.md).
 
-리뷰·요약·가이드·서베이를 하나의 엔진으로 쓰고, 글 종류별 차이는 선언적 명세(`PostSpec`)로만 표현하는 설계입니다. 출력물 품질, 코드·아키텍처 위생, 운영(AWS Well-Architected), 테스트·CI·문서를 함께 다룹니다. 현재 구조는 `docs/design.md`, 재설계 경과는 `docs/history/redesign.md`, 평가 결과는 `eval/RESULTS.md`에 있습니다.
+리뷰·요약·가이드·서베이를 하나의 엔진으로 쓰고, 글 종류별 차이는 선언적 명세(`PostSpec`)로만 표현하는 설계입니다. 출력물 품질, 코드·아키텍처 위생, 운영(AWS Well-Architected), 테스트·CI·문서를 함께 다룹니다. 현재 구조는 `docs/design.md`, 재설계와 전환 경과는 `docs/history/`, 평가 결과는 `eval/RESULTS.md`에 있습니다.
 
-## 1. 배경
-
-이 엔진은 재설계 전 구조의 다음 문제를 풀려고 만들었습니다. 경과는 `docs/history/redesign.md`, 평가 결과는 `eval/RESULTS.md`에 있습니다.
-
-- **출력물**: 판정(`eval/runs/`)에서 반복된 결함은 사례가 달라도 원인 단계가 같았습니다. 근거보다 넓은 서술과 출처에 없는 귀속, 같은 사실·예제의 반복, 핵심 결과 누락, 없는 API 인자와 붙여 넣으면 깨지는 코드, 한 실행 안에 섞인 문서·패키지 버전, 엔진마다 다른 형식 검사였습니다.
-- **코드·아키텍처**: 세 엔진이 같은 흐름(읽기, 개요, 작성·검사·수정, 전체 검토, TL;DR, 마무리)을 따로 구현했고, 근거 규칙과 상수가 엔진 코드에 박혀 있었습니다. 레거시 계층 `scholar_lens/src`에는 유스케이스, 입출력, 이전 엔진과 프롬프트가 섞여 있었고 계층 계약이 걸려 있지 않았습니다.
-- **숨는 실패**: 답하지 못한 사실 확인을 통과로 쳤고, PR 생성에 실패한 실행도 `succeeded`로 끝났습니다. 근거 장부 엔진은 읽기 단계만 저장해 실패한 실행을 재개할 수 없었습니다.
-- **평가**: 한 세션에서 나온 "3회 판정"은 독립적이지 않았고, 개발용과 확인용 항목이 나뉘지 않았으며, 판정 편차(F 평균 1.2점)보다 작은 차이로 결정했습니다.
+장 번호는 예전 문서를 따릅니다. 1장(배경)과 8장(전환 단계)은 [docs/history/engine-transition.md](./history/engine-transition.md)로 옮겼습니다.
 
 ## 2. 원칙
 
@@ -198,13 +191,7 @@ PostSpec ──┐            SourceSet ──┐
 
 ### 5.1 계층
 
-| 계층 | 위치 | 담는 것 | 의존 가능 대상 |
-| --- | --- | --- | --- |
-| domain | `scholar_lens/domain` | 근거·개요·명세, 검증기 중 코드 판정, 편집 트랜잭션, Markdown, 블로그 규칙 | 표준 라이브러리, pydantic, PyYAML |
-| application | `scholar_lens/application` | `PostEngine`, 유스케이스(생성, 발행, 재개, 상태, 비용), 포트 | domain |
-| adapters | `scholar_lens/adapters` | Bedrock·Strands, 웹 수집·검색, 학술 색인·문서, 패키지 색인, S3, GitHub, Batch | domain, application의 포트 |
-| sections_engine | `scholar_lens/sections_engine` | 리뷰·요약의 sections 엔진(계획, 절 집필·검수, 편집, 마무리), `SectionsWriter` 포트 구현 | domain, application의 포트, adapters |
-| entrypoints | `scholar_lens/cli.py`, worker, `bootstrap` | 인자 해석, 설정 로드, 의존성 조립 | 모두 |
+계층과 그 의존 방향의 정본은 `pyproject.toml`의 import-linter 계약이고, 영어 설명은 [architecture.md](./architecture.md)에 있습니다.
 
 - **포트**(`scholar_lens/application/ports.py`):
   - 공통: `LanguageModel`, `EvidenceModels`, `UsageTracker`, `TextStore`(근거 캐시와 단계 저장본, `CheckpointStore`는 같은 포트의 별칭), `ObjectStore`, `Files`(로컬 경로와 `s3://` 위치의 파일. 유스케이스는 파일을 이 포트로만 읽고 씁니다), `BlogSource`, `PostPublisher`, `FigureCheck`, `RunLedger`, `JobQueue`, `BilledCosts`
@@ -212,14 +199,14 @@ PostSpec ──┐            SourceSet ──┐
   - 가이드: `WebResearch`(수집·검색), `GuideResearch`, `PackageIndex`, `GuideTools`
   - 리뷰·요약: `PaperOrigin`(arXiv ID·PDF URL), `SectionsWriter`(sections 엔진), `PaperTools`
   - 서베이: `DocumentSource`, `SurveyDocuments`, `SurveyPlanning`, `CandidateSearch`, `PlanIndex`, `ReferenceReader`, `SurveyFinalizer`, `SurveyPlanTools`, `SurveyWriteTools`
-- **sections 엔진**: 리뷰·요약의 두 엔진 중 하나로 `scholar_lens/sections_engine`에 있습니다(ADR 0004). 설정의 `engine` 값으로 근거 장부 엔진과 고릅니다. `scholar_lens/src`는 해체했습니다(8장 E8).
+- **sections 엔진**: 리뷰·요약의 두 엔진 중 하나로 `scholar_lens/sections_engine`에 있습니다(ADR 0004). 설정의 `engine` 값으로 근거 장부 엔진과 고릅니다.
 - **계층 계약**: import-linter로 고정합니다. 엔트리포인트 외에는 설정 모듈(`configs`)을 읽지 않고, 설정은 생성자 인자로 받습니다.
 
 ### 5.2 AWS Well-Architected
 
 | 기둥 | 대응 |
 | --- | --- |
-| 운영 우수성 | 구조화 로그(요청 id, 단계, 모델, 지연, 토큰, 비용), 실행 기록과 `costs`, Checkpoint 재개, 운영 절차는 README와 `docs/design.md` |
+| 운영 우수성 | 구조화 로그(요청 id, 단계, 모델, 지연, 토큰, 비용), 실행 기록과 `costs`, Checkpoint 재개, 운영 절차는 `docs/usage.md`와 `docs/getting-started.md` |
 | 보안 | 최소 권한 IAM(S3 접두부 범위), 비밀값은 SSM, 고정 IP SSRF 방지, 출처 본문은 신뢰하지 않는 데이터로 다룸(프롬프트 주입 규칙), 공개 ACL 제거 |
 | 안정성 | 재시도는 한 계층이 소유(어댑터), 연결·읽기·전체 제한 시간, 출처 하나의 실패를 실행 실패와 구분, 멱등 발행(브랜치 키), 비용 상한으로 폭주 차단 |
 | 성능 효율성 | 읽기 병렬화, 사실 확인 판정 캐시, 프롬프트 캐시 정책 |
@@ -237,27 +224,14 @@ PostSpec ──┐            SourceSet ──┐
   - 커버리지 하한: 현재 수준
   - 의존성 취약점 검사(pip-audit)
 - **문서**:
-  - `docs/design.md`: 현재 구조로 다시 씀
-  - 이 문서: 엔진과 아키텍처 정본
+  - `docs/design.md`: 단계와 규칙
+  - 이 문서: 엔진 정본
   - `docs/adr/`: 결정 이력(엔진 통합, 평가 절차, 리뷰·요약의 두 엔진)
-  - README: 사용법과 운영 절차
+  - `docs/usage.md`·`docs/getting-started.md`: 사용법과 운영 절차
+  - `docs/history/`: 재설계와 엔진 전환 기록
 
 ## 7. 과적합 방지와 평가
 
 - **평가셋 분리**: 프롬프트와 검사를 맞춘 항목은 개발용, 그렇지 않은 항목은 확인용입니다(`eval/sets/baseline.yaml`의 `split`). 지금 확인용은 리뷰 3건(Mamba, FlashAttention-2, KAN)뿐이라, 요약·가이드·서베이의 기본값 변경은 확인용 항목을 먼저 정해야 판단할 수 있습니다.
 - **판정 절차**: 판정마다 새 세션을 쓰고 X·Y로 가립니다. 수집 자료를 고정하고, 설정마다 생성을 2회 합니다. F는 주장 오류율로 봅니다. 차이가 잡음의 2배 이상일 때만 채택합니다.
 - **결정 지표**: 결정적 지표(반복률, 규칙 위반, 근거 없는 문장 수, 단계별 토큰·비용)와 A·C·T1을 우선합니다.
-
-## 8. 전환 단계
-
-E1–E8은 끝났고, 단계마다 전체 테스트가 통과한 상태로 커밋했습니다.
-
-- **E1 완료**(4985ee1): `PostSpec`, 공통 `Section`·`Outline`·용어집, 개요 검사·길이 배분 하나, `PostEngine`의 공통 흐름. 근거 규칙 함수 셋을 `evidence_policy` 하나로
-- **E2 완료**(9537ea0): Verifier 묶음, EditTransaction, VerdictCache, 근거 없는 문장 처리, 검사 실패 차단
-- **E3 완료**(9acc2c0, bf2febe): 글 전체 단계 통일(서베이 포함), coverage, 앞 절 맥락 목록(`ast` 기반 코드 정의)
-- **E4 완료**(1a192cd): `api_surface` 일반화, `numbers`의 `scope` 제외와 표 머리
-- **E5 완료**(71f4f21): 호출이 명시하는 캐시 지점, PR 실패 종료 코드, 검색하는 생성기에만 코드 색인 생성, `public_assets` 삭제
-- **E6 완료**(cc5e971): Checkpoint 저장소, 재개, `publish` 명령
-- **E7 완료**(e217c65, a00f258): SourceSet(신뢰도·버전·날짜 한곳에서), 검색 순위·상한, 수집 자료 저장본
-- **E8 완료**: `src` 해체(4628866, 6ec2b4e, 3e28643, 8d9a7ed), 계층 계약 강화(64ea1dc), 테스트 디렉터리 분리(474fcc9), CI 보강(3abb160), 문서(4fb9609)
-- **E9 평가 완료, 두 엔진 유지**(0757957): 7장 절차의 평가에서 리뷰·요약의 근거 장부 엔진이 기준선에 미치지 못해 기본값은 `sections`로 둡니다(ADR 0003, `eval/RESULTS.md` 8·9절). 두 엔진은 지우지 않고 대등한 선택지로 둡니다(ADR 0004). 기본값은 같은 평가 절차의 결과로만 바꿉니다.

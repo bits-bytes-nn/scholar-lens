@@ -5,6 +5,7 @@ the CloudFormation template; secrets are written to SSM separately by
 ``scripts/put_secrets.py`` so a read-only synth/diff never touches them.
 """
 
+import hashlib
 import os
 import re
 import subprocess
@@ -28,6 +29,9 @@ from aws_cdk import (
 )
 from aws_cdk import (
     aws_bedrockagentcore as agentcore,
+)
+from aws_cdk import (
+    aws_budgets as budgets,
 )
 from aws_cdk import (
     aws_cloudwatch as cloudwatch,
@@ -126,6 +130,7 @@ class PaperReviewStack(Stack):
         bedrock_region_name: str | None = None,
         environment_vars: dict[str, str] | None = None,
         cost_alarm_usd: float,
+        monthly_budget_usd: float | None = None,
         web_search_region: str | None = None,
         source_revision: str = "unknown",
         **kwargs: Any,
@@ -138,6 +143,8 @@ class PaperReviewStack(Stack):
         self.s3_prefix = s3_prefix
         self.bedrock_region_name = bedrock_region_name
         self.cost_alarm_usd = cost_alarm_usd
+        self.monthly_budget_usd = monthly_budget_usd
+        self.email_address = email_address
         self.web_search_region = web_search_region
         self.source_revision = source_revision
         # Keep encryption keys and logs when a prod stack is deleted.
@@ -159,6 +166,48 @@ class PaperReviewStack(Stack):
         self.job_queue = self._create_job_queue()
         self._store_ssm_parameters()
         self._create_observability()
+        self._create_budget()
+
+    def _create_budget(self) -> None:
+        """A monthly cost budget over everything tagged with the project
+        (``ProjectName``, a cost allocation tag): Bedrock calls of local runs
+        too, which send no metric to the hourly alarm. Alerts e-mail the
+        configured address at 80% and 100% of actual spend and at a forecast
+        over 100%. Without an amount or an address there is no budget."""
+        if not (self.monthly_budget_usd and self.email_address):
+            return
+        subscriber = budgets.CfnBudget.SubscriberProperty(
+            address=self.email_address, subscription_type="EMAIL"
+        )
+        budgets.CfnBudget(
+            self,
+            "MonthlyCostBudget",
+            budget=budgets.CfnBudget.BudgetDataProperty(
+                budget_name=self._get_resource_name("monthly-cost"),
+                budget_type="COST",
+                time_unit="MONTHLY",
+                budget_limit=budgets.CfnBudget.SpendProperty(
+                    amount=self.monthly_budget_usd, unit="USD"
+                ),
+                cost_filters={"TagKeyValue": [f"user:ProjectName${self.project_name}"]},
+            ),
+            notifications_with_subscribers=[
+                budgets.CfnBudget.NotificationWithSubscribersProperty(
+                    notification=budgets.CfnBudget.NotificationProperty(
+                        notification_type=kind,
+                        comparison_operator="GREATER_THAN",
+                        threshold=threshold,
+                        threshold_type="PERCENTAGE",
+                    ),
+                    subscribers=[subscriber],
+                )
+                for kind, threshold in (
+                    ("ACTUAL", 80),
+                    ("ACTUAL", 100),
+                    ("FORECASTED", 100),
+                )
+            ],
+        )
 
     def _get_resource_name(self, suffix: str) -> str:
         return f"{self.project_name}-{self.stage}-{suffix}"
@@ -506,6 +555,9 @@ class PaperReviewStack(Stack):
                 # deployed revision is readable without pulling the image
                 # (scripts/deployed_revision.py).
                 EnvVars.REVISION.value: self.source_revision,
+                # The revision leaves out the gitignored config the image bakes
+                # in; its digest tells a config-only deploy apart.
+                EnvVars.CONFIG_DIGEST.value: config_digest(CONFIG_PATH),
                 **env_vars,
             },
             logging=ecs.LogDrivers.aws_logs(
@@ -791,6 +843,14 @@ class BedrockProfilesStack(Stack):
                 Tags.of(profile).add("Kind", kind)
 
 
+def config_digest(path: Path) -> str:
+    """The first 12 hex digits of the sha256 of the config file the image
+    bakes in ("none" without one: the image runs on the defaults)."""
+    if not path.exists():
+        return "none"
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+
+
 def web_search_region(config: Config) -> str | None:
     """The region the guide's AgentCore Web Search calls go to (None: the
     guide does not search with it)."""
@@ -992,6 +1052,7 @@ def main() -> None:
             bedrock_region_name=resources.bedrock_region_name,
             environment_vars=env_vars,
             cost_alarm_usd=cost_alarm_usd(config),
+            monthly_budget_usd=resources.monthly_budget_usd,
             web_search_region=web_search_region(config),
             source_revision=source_revision(
                 Path(__file__).parent.parent, resources.stage

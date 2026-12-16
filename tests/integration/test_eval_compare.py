@@ -114,3 +114,26 @@ def test_the_baseline_set_has_confirm_items() -> None:
     assert {"review-mamba", "review-flashattention2", "review-kan"} <= confirm_items(
         Path("eval/sets/baseline.yaml")
     )
+
+
+def test_an_item_needs_exactly_three_sessions(tmp_path: Path) -> None:
+    run = _run(tmp_path, {"a": ["X"] * 2, "b": ["X"] * 3, "c": ["X"] * 3})
+    with pytest.raises(ValueError, match="2 sessions"):
+        compare(run, {"a", "b", "c"})
+
+
+def test_a_tie_in_items_won_adopts_nothing(tmp_path: Path) -> None:
+    # new wins a, old wins b, c is a tie: no version wins more items.
+    run = _run(tmp_path, {"a": ["X"] * 3, "b": ["X"] * 3, "c": ["tie"] * 3})
+    assert compare(run, {"a", "b", "c"})["decision"] == "no measurable difference"
+
+
+def test_an_f_loss_on_a_dev_item_does_not_veto(tmp_path: Path) -> None:
+    run = _run(
+        tmp_path,
+        {"a": ["X"] * 3, "b": ["tie"] * 3, "c": ["tie"] * 3, "d": ["tie"] * 3},
+    )
+    for n in range(3):  # new ("Y" on d) loses dev item d on F
+        _judge(run, "d", n, "tie", f="X")
+    out = compare(run, {"a", "b", "c"})
+    assert out["decision"] == "new" and out["lost_on_f"] == []

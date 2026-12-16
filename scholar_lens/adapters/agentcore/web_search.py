@@ -19,7 +19,7 @@ from botocore.config import Config as BotoConfig
 from botocore.exceptions import BotoCoreError, ClientError
 
 from scholar_lens.adapters.aws.session import AwsSession
-from scholar_lens.adapters.retry import CREDENTIAL_ERRORS
+from scholar_lens.adapters.retry import CREDENTIAL_ERRORS, boto_retries
 from scholar_lens.adapters.web.research import WebSearchProvider
 from scholar_lens.domain.research import SearchResult
 from scholar_lens.domain.sources import iso_date
@@ -70,13 +70,13 @@ class AgentCoreSearchProvider(WebSearchProvider):
         self.failed_searches = 0
         self.exhausted = False
         self.stop_reason = ""
-        # One retry for a throttled or failed call (a search is a read);
-        # the fallback backend takes a query that fails again.
+        # Two requests at most for a throttled or failed call (a search is a
+        # read); the fallback backend takes a query that fails again.
         self._client = session.client(
             "bedrock-agentcore",
             region_name=region_name,
             config=BotoConfig(
-                retries={"mode": "standard", "max_attempts": 2},
+                retries=boto_retries(2),
                 connect_timeout=10,
                 read_timeout=30,
             ),

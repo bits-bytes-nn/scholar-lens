@@ -189,8 +189,8 @@ def controlled_tag_notes(tags: Sequence[str], spec: PostConventions) -> list[str
     """A PR note for a post without a controlled tag (none fit, or the
     model's was not on the list): it shows no related reading, which a
     reviewer may fix by adding one that names its topic."""
-    if set(map(str, tags)) & set(spec.tags.controlled):
-        return []
+    if not spec.tags.controlled or set(map(str, tags)) & set(spec.tags.controlled):
+        return []  # a blog without controlled tags has nothing to add
     return [
         "No controlled tag: the post shows no related reading. Add one from "
         "tags.controlled in _data/post_conventions.yml if one names its topic."

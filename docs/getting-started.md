@@ -120,7 +120,7 @@ poetry run python -m scholar_lens status <job-id> --wait
 
 ## 9. What a run costs
 
-Each artifact has a hard ceiling on its estimated model cost (list prices; `max_cost_usd`): review $40, summary $12, guide $60, survey write $60. The maintainer's baseline runs with the default models (2026-11, [eval/RESULTS.md](../eval/RESULTS.md)) cost about $0.3–0.4 for a summary, $6–16 for a review, $16–19 for a guide and $15–19 for a survey; yours vary with the paper and the settings. On top of the models:
+Each artifact has a hard ceiling on its estimated model cost (list prices; `max_cost_usd`): review $40, summary $12, guide $60, survey write $60. The maintainer's Batch runs with the default models (2026-10 to 2026-11, from their result manifests; [eval/RESULTS.md](../eval/RESULTS.md)) cost about $0.3–1 for a summary (the claim check on by default since 2026-11-18 adds up to about $0.6; one run measured after it), $6–16 for a review, $16–19 for a guide and $15–19 for a survey; yours vary with the paper and the settings. This section is the one place these figures are kept. On top of the models:
 
 - Upstage Document Parse, billed by Upstage, for PDFs it parses.
 - AgentCore Web Search: 5,000 free queries a month per organization, then charged per query.

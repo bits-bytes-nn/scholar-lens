@@ -344,3 +344,18 @@ def test_engine_settings_defaults_are_the_configurations() -> None:
         cfg.min_total_chars,
         cfg.max_total_chars,
     )
+
+
+def test_a_budget_needs_an_address_to_alert() -> None:
+    from pydantic import ValidationError
+
+    from scholar_lens.configs.config import Resources
+
+    with pytest.raises(ValidationError, match="needs email_address"):
+        Resources(project_name="p", monthly_budget_usd=100)
+    assert (
+        Resources(
+            project_name="p", monthly_budget_usd=100, email_address="a@example.com"
+        ).monthly_budget_usd
+        == 100
+    )

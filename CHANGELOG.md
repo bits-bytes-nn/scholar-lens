@@ -2,6 +2,15 @@
 
 Notable changes, newest first. Undated entries predate November 2026. Design decisions are recorded in [docs/adr/](./docs/adr/) and measurement results in [eval/RESULTS.md](./eval/RESULTS.md).
 
+- 2026-12-16: second review round.
+  - The sections engine's checklist, measured on three regenerated reviews (about 26% of its items were actionable): each claim the fix round left is its own item (up to 600 characters), first among the engine's notes, instead of five clipped in one; an open item is found and named by the heading the writer gave the section, for the PR and for the edit pass (15 of 19 notes named the plan's title, absent from the post); below-bar sections without open items share a note.
+  - A commit from before the trailer counts as the tool's by its generated headline and author alone (Batch committed as `root@ip-…`, and four posts came through an older branch prefix), so a regeneration of the 13 posts it missed no longer lists the tool's own commit as a hand edit.
+  - A rerun onto an open PR's branch lists the hand edits of the post it replaces there.
+  - The blog's post listing retries a transient failure per request, and a post still unread fails the listing instead of being left out (a missed post would be written as a second copy).
+  - `resources.monthly_budget_usd` (needs `email_address`) adds a monthly AWS Budget over the `ProjectName` tag, local runs' calls through the tagged inference profiles included; the job definition carries the baked `config.yaml`'s digest, and `scripts/deployed_revision.py` compares it too.
+  - botocore clients state their total requests (`retry.boto_retries`): `max_attempts` counts retries, so the sandbox's program run, documented as not retried, was sent twice on a timeout or 5xx.
+  - A blog without controlled tags is offered none in the attributes prompt (it got the reference blog's list) and gets no "no controlled tag" note.
+  - Docs: a review or summary on `engine: evidence` does not resume past its reading (its figure analyses are regenerated each run and key the reading cache); the stale pipeline diagram is gone; the engine's transition history moved to `docs/history/engine-transition.md`; the layer table points at the import contracts; typical costs live in getting-started section 9 only.
 - 2026-12-16: review of outputs and operations.
   - Regeneration keeps the owner's fixes: the tool's blog commits carry a `Scholar-Lens-Artifact:` trailer, and a commit counts as the tool's only with it (or, before it, with exactly a generated headline, `feat: add …` or the older `feat: Add …`) and the configured identity. A fix pushed to a bot branch under the same name and email is listed as a hand edit instead of being dropped silently (six published posts had one).
   - `resources.github.author_email` is required when GitHub is enabled; without it a rerun of a guide or survey published a second copy. A config with `enabled: true` and no `author_email` now fails to load for every command: add the address (your own works).

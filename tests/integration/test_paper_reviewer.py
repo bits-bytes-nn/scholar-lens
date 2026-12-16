@@ -1082,7 +1082,7 @@ async def test_a_tldr_or_closing_claim_the_paper_does_not_support_is_fixed_once(
     review = await _reviewer(finalizer=finalizer, final_checker=checker).run()
     assert WRONG_CLAIM not in review.closing
     assert "wrong: 일부 과제에서만" in finalizer.calls[1]["repair_note"]
-    assert not any("claims to check" in n for n in review.notes)
+    assert not any("claim to check" in n for n in review.notes)
     # The check reads the paper itself, not the review.
     assert checker.calls[0]["paper_text"] == " ".join(SENTENCES)
 
@@ -1094,7 +1094,7 @@ async def test_a_fix_that_does_not_reduce_claim_problems_is_not_kept() -> None:
         finalizer=finalizer, final_checker=FakeChain(problem)
     ).run()
     assert WRONG_CLAIM in review.closing
-    assert any("closing or description claims to check" in n for n in review.notes)
+    assert any("closing or description claim to check" in n for n in review.notes)
 
 
 async def test_a_failed_recheck_keeps_the_original_and_its_problems() -> None:
@@ -1113,7 +1113,7 @@ async def test_a_failed_recheck_keeps_the_original_and_its_problems() -> None:
         finalizer=FakeChain(lambda _: next(answers)), final_checker=FakeChain(check)
     ).run()
     assert WRONG_CLAIM in review.closing
-    assert any("closing or description claims to check" in n for n in review.notes)
+    assert any("closing or description claim to check" in n for n in review.notes)
 
 
 async def test_the_claim_check_reads_the_defanged_paper(
@@ -1285,7 +1285,7 @@ async def test_a_fix_whose_disputed_sentence_is_gone_is_kept_on_a_tie() -> None:
         final_checker=FakeChain(lambda _: next(verdicts)),
     ).run()
     assert WRONG_CLAIM not in review.closing
-    note = next(n for n in review.notes if "claims to check" in n)
+    note = next(n for n in review.notes if "claim to check" in n)
     assert "unsupported: 범위" in note and WRONG_CLAIM not in note
 
 
@@ -1317,7 +1317,9 @@ async def test_an_open_defect_the_edit_pass_edited_gets_a_short_note() -> None:
     assert passage not in review.body
     assert not any("open must-fix/missing item" in n for n in review.notes)
     # Edited is not proof of fixed: the section keeps a short note.
-    assert sum("1 item(s) were edited by the edit pass" in n for n in review.notes) == 1
+    assert (
+        sum("whose listed items the edit pass changed" in n for n in review.notes) == 1
+    )
 
 
 async def test_an_open_defect_the_edit_pass_left_is_noted() -> None:
@@ -1392,8 +1394,9 @@ async def test_a_section_below_the_bar_with_no_item_listed_is_noted() -> None:
 
     review = await _reviewer(checker=FakeChain(check), max_synthesis_attempts=1).run()
     sections = len(json.loads(_plan()[6:-7])["sections"])
-    notes = [n for n in review.notes if "below the quality bar (score 50)" in n]
-    assert len(notes) == sections
+    (note,) = [n for n in review.notes if "kept below the quality bar" in n]
+    assert "with no item listed" in note
+    assert note.count("(50)") == sections  # one note names them all
 
 
 PASSAGE = "하지만 보상 계산이 느리면 강화학습은 표본 효율이 떨어집니다."
@@ -1433,6 +1436,53 @@ def test_a_sub_heading_in_a_section_does_not_cut_it_short() -> None:
 def test_a_quoted_passage_only_in_another_section_is_settled() -> None:
     article = f"## 개요\n\n고친 설명입니다.\n\n## 다음\n\n{PASSAGE}"
     assert _open("개요", f"## 개요\n\n{PASSAGE}").still_open(article) == []
+
+
+def test_a_section_is_found_under_the_heading_its_writer_gave_it() -> None:
+    # The writer's own heading differs from the plan's title: the section is
+    # read (and named in the note) by the heading the post shows.
+    draft = f"## 왜 강화학습인가\n\n{PASSAGE}"
+    article = f"## 다른 절\n\n고친 문장.\n\n{draft}"
+    section = _open("Motivation", draft)
+    assert section.heading == "왜 강화학습인가"
+    assert section.still_open(article)
+    # Fixed in its own section, the passage left only in another: settled
+    # (a lookup by the plan's title finds no section and reads the whole
+    # article, which keeps it open).
+    moved = f"## 다른 절\n\n{PASSAGE}\n\n## 왜 강화학습인가\n\n고침."
+    assert section.still_open(moved) == []
+
+
+def test_an_item_stays_open_while_any_sentence_it_quotes_remains() -> None:
+    # A real checker line (MIPROv2 rerun): it quotes a correct sentence first
+    # and objects to the second. Rewording only the first leaves the defect.
+    from scholar_lens.sections_engine.explainer import _OpenSection
+
+    correct = "부록에는 이 단계가 본문의 기술과 다릅니다."
+    draft = f"## 개요\n\n{correct}\n\n{PASSAGE}"
+    section = _OpenSection(
+        title="개요",
+        score=70,
+        draft=draft,
+        missing=[],
+        must_fix=[
+            f'- "{correct}" 이 대조는 사실입니다. 그러나 "{PASSAGE}"는 근거가 없습니다'
+        ],
+        rule_items=frozenset(),
+    )
+    assert section.still_open(f"## 개요\n\n다르게 쓴 문장입니다.\n\n{PASSAGE}")
+    assert section.still_open("## 개요\n\n다르게 쓴 문장입니다.\n\n고친 문장.") == []
+
+
+def test_each_claim_left_is_its_own_checklist_item() -> None:
+    from scholar_lens.sections_engine.explainer import claim_items
+
+    items = claim_items(
+        "Review body", ["a || wrong: x", "b || unsupported: " + "y" * 900]
+    )
+    assert len(items) == 2
+    assert items[0] == "Review body claim to check against the paper: a || wrong: x"
+    assert len(items[1]) == 600
 
 
 async def test_gaps_the_last_edit_round_reports_are_noted() -> None:
@@ -1508,7 +1558,7 @@ async def test_a_body_fix_that_does_not_help_is_undone_and_noted() -> None:
     ).run()
     assert WRONG_BODY in review.body
     assert "LoRA의 핵심 아이디어 본문입니다." in review.body  # the edit was undone
-    assert any("Review body claims to check" in n for n in review.notes)
+    assert any("Review body claim to check" in n for n in review.notes)
 
 
 async def test_a_withdrawn_body_check_line_is_no_problem() -> None:
@@ -1521,7 +1571,7 @@ async def test_a_withdrawn_body_check_line_is_no_problem() -> None:
     withdrawn = FakeChain({"problems": f"- {WRONG_BODY} || none"})
     review = await _reviewer(editor=FakeChain(edit), body_checker=withdrawn).run()
     assert WRONG_BODY in review.body
-    assert not any("Review body claims to check" in n for n in review.notes)
+    assert not any("Review body claim to check" in n for n in review.notes)
 
 
 async def test_a_failed_body_check_is_noted() -> None:
@@ -1554,4 +1604,38 @@ async def test_a_body_fix_that_guts_the_prose_is_rejected() -> None:
     checker = FakeChain(problem)
     review = await _reviewer(editor=FakeChain(edit), body_checker=checker).run()
     assert WRONG_BODY in review.body and "## 실험 결과" in review.body
-    assert any("Review body claims to check" in n for n in review.notes)
+    assert any("Review body claim to check" in n for n in review.notes)
+
+
+async def test_notes_and_the_editor_name_a_section_by_the_writers_heading() -> None:
+    # The writer heads its section otherwise than the plan's title: the PR
+    # note and the edit pass's list name the heading the article shows.
+    def write(payload: dict[str, Any]) -> str:
+        title = payload["section_brief"].splitlines()[0].split(": ", 1)[1]
+        return (
+            f"<explanation>## 작성자 제목 {title[:4]}\n\n{title} 본문입니다."
+            "</explanation><has_more>n</has_more>"
+        )
+
+    def check(_: dict[str, Any]) -> dict[str, str]:
+        return {
+            "quality_score": "50",
+            "missing_items": "- 핵심 수치",
+            "must_fix": "none",
+        }
+
+    seen: list[str] = []
+
+    def edit(payload: dict[str, Any]) -> str:
+        seen.append(payload["round_note"])
+        return "<missing_coverage>none</missing_coverage>"
+
+    review = await _reviewer(
+        writer=FakeChain(write),
+        checker=FakeChain(check),
+        editor=FakeChain(edit),
+        max_synthesis_attempts=1,
+    ).run()
+    notes = [n for n in review.notes if "open must-fix/missing item" in n]
+    assert notes and all("'작성자 제목" in n for n in notes)
+    assert seen and "[작성자 제목" in seen[0]
