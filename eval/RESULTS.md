@@ -325,7 +325,7 @@ main과 v3 실행은 실행 시점의 철회 줄 필터(첫 판정어만 보던 
 
 ## 18. 재생성 3편의 사람 수정 재현(2026-12-16, main `d38bdfd`, Batch rev 45)
 
-DSPy, MIPROv2, GEPA 리뷰(2026-11-17 게시, 사람이 고친 글)를 `--no-pr`로 다시 생성해 `eval/sets/claim_truth.yaml`의 사람 수정과 대조했습니다(비용 $38.5, 판정은 사람이 논문 원문과 대조).
+DSPy, MIPROv2, GEPA 리뷰(2026-11-17 게시, 사람이 고친 글)를 `--no-pr`로 다시 생성해(Batch 작업 `46df2995-3668-4b71-8f50-da943aa45c69`, `1df1915b-26d1-4ce9-b807-489b36e57762`, `0fef143e-f01b-4be7-8a5c-1a244a1677e0`: 결과는 `<s3_prefix>/results/<작업 ID>.json`, 글은 그 결과의 `s3_uri`) `eval/sets/claim_truth.yaml`의 사람 수정과 대조했습니다(비용 $38.5, 판정은 사람이 논문 원문과 대조).
 
 | 항목 | 결과 |
 | --- | --- |

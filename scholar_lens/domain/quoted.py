@@ -178,7 +178,8 @@ _SENTENCE_END = re.compile(r"(?<=[.!?。])\s+")
 # What a line carries before its prose: a list marker or a quote, then a bold
 # lead-in label ("**결과.** "). A rewrite replaces only what follows it.
 _LINE_PREFIX = re.compile(
-    r"^(?:\s*(?:[-*+]|\d+[.)])\s+|\s*>\s*)*(?:\*\*[^*\n]+\*\*\s*)?"
+    r"^(?:\s*(?:[-*+]|\d+[.)])\s+|\s*>\s*)*"
+    r"(?:\*\*[^*\n]+\*\*(?:\((?:[^()\n]|\([^()\n]*\))*\))?\s*[:：—–-]?\s*)?"
 )
 
 
@@ -208,6 +209,11 @@ def locate_disputed(text: str, problem: str) -> tuple[str, str] | None:
             for start in range(len(sentences) - size + 1):
                 span = " ".join(sentences[start : start + size])
                 if all(f in squash(span) for f in fragments) and span in line:
-                    return (span, line) if span.count("**") % 2 == 0 else None
+                    # A span that splits emphasis, inline math or code is not
+                    # a sentence to replace on its own.
+                    balanced = all(
+                        span.count(mark) % 2 == 0 for mark in ("**", "$", "`")
+                    )
+                    return (span, line) if balanced else None
         return None
     return None

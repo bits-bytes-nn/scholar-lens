@@ -899,6 +899,7 @@ class PaperClaimResolvePrompt(BasePrompt):
       it. Keep every number only with the model, benchmark, setting and
       method the paper gives it (number_sources lists the passages stating
       each number); drop a number, a comparison or a cause the paper does not
-      state rather than guess one. Do not add citations, links, markup or a
+      state rather than guess one. Keep the sentence's links, inline math,
+      code spans and footnote marks as they are; add none, and no markup or
       remark about the correction.
 """ + NUMBER_RULES

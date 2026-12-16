@@ -1063,9 +1063,10 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             return parts, problems
         paper = self._source().text
         fitted = ""
-        rewrites: list[tuple[str, str, str]] = []  # (part, old, new)
+        # (part, the located line, that line with the rewrite, the new sentence)
+        rewrites: list[tuple[str, str, str, str]] = []
         supported: list[str] = []
-        seen: set[str] = set()
+        seen: list[tuple[str, str]] = []  # (line, sentence) already handled
         for problem in problems[: self.MAX_RESOLVED_CLAIMS]:
             found = next(
                 (
@@ -1075,10 +1076,14 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 ),
                 None,
             )
-            if found is None or found[1][0] in seen:
+            if found is None:
                 continue
             key, (sentence, line) = found
-            seen.add(sentence)
+            if any(line == done for done, _ in seen):
+                # One rewrite per line and pass: a second would be applied to
+                # a line the first already changed. Its problem is noted.
+                continue
+            seen.append((line, sentence))
             if self._over_soft_token_budget():
                 logger.info("%s claim resolution stopped: token budget.", label)
                 break
@@ -1124,11 +1129,18 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 # table, quote, code or math block of its own.
                 logger.info("%s claim rewrite skipped (block markup).", label)
                 continue
-            changed = parts[key].replace(sentence, new, 1)
+            if lost := _inline_tokens(sentence) - _inline_tokens(new):
+                # Links, inline math and code the sentence carries stay.
+                logger.info(
+                    "%s claim rewrite skipped (drops %s).", label, sorted(lost)[0]
+                )
+                continue
+            new_line = line.replace(sentence, new, 1)
+            changed = _replace_line(parts[key], line, new_line)
             if lost_structure(parts[key], changed):
                 logger.info("%s claim rewrite skipped (structure lost).", label)
                 continue
-            rewrites.append((key, sentence, new))
+            rewrites.append((key, line, new_line, new))
         if not rewrites:
             logger.info(
                 "%s: %d claim problem(s), none rewritten (%d judged supported).",
@@ -1137,9 +1149,14 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 len(supported),
             )
             return parts, _with_second_reading(problems, supported)
-        candidate = dict(parts)
-        for key, old, new in rewrites:
-            candidate[key] = candidate[key].replace(old, new, 1)
+
+        def applied(kept: list[tuple[str, str, str, str]]) -> dict[str, str]:
+            out = dict(parts)
+            for key, old_line, new_line, _ in kept:
+                out[key] = _replace_line(out[key], old_line, new_line)
+            return out
+
+        candidate = applied(rewrites)
         if not acceptable(candidate):
             logger.info("%s claim rewrites not kept: the parts' checks fail.", label)
             return parts, _with_second_reading(problems, supported)
@@ -1151,20 +1168,20 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
         if after is None:
             logger.warning("%s claim rewrites not kept: no recheck.", label)
             return parts, _with_second_reading(problems, supported)
-        undone = [
-            (key, old, new)
-            for key, old, new in rewrites
-            if any(
-                (fragments := disputed(p)) and all(f in squash(new) for f in fragments)
-                for p in after
-            )
-        ]
-        for key, old, new in undone:
-            candidate[key] = candidate[key].replace(new, old, 1)
+
+        def about(problem: str, sentence: str) -> bool:
+            fragments = disputed(problem)
+            return bool(fragments) and all(f in squash(sentence) for f in fragments)
+
+        undone = [r for r in rewrites if any(about(p, r[3]) for p in after)]
+        if undone:
+            # Rebuilt from the original with the kept rewrites only.
+            candidate = applied([r for r in rewrites if r not in undone])
         if undone and not acceptable(candidate):
             return parts, _with_second_reading(problems, supported)
-        text = squash("\n".join(candidate.values()))
-        standing = [p for p in after if all(f in text for f in disputed(p))]
+        # The recheck's lines about an undone rewrite no longer apply (its
+        # original sentence's problem is noted instead); every other stays.
+        standing = [p for p in after if not any(about(p, r[3]) for r in undone)]
         left = kept_problems(problems, standing, candidate)
         logger.info(
             "%s: %d claim problem(s); %d rewritten and kept, %d rewritten and "
@@ -1413,13 +1430,13 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 with usage_stage("claim_check"):
                     return await self._claim_problems({**final, **candidate})
 
-            def problems_of(candidate: dict[str, str]) -> set[str]:
+            def problems_of(candidate: dict[str, str]) -> set[tuple[str, str]]:
                 return set(
                     _finalization_problems(
                         {**final, **candidate},
                         self.paper.title,
                         source=self.paper.content.text,
-                    )
+                    ).items()
                 )
 
             before = problems_of({})
@@ -1525,6 +1542,25 @@ _LINK_URL = re.compile(r"\]\((https?://[^)\s]+)\)")
 # A claim problem's reason is kept whole up to this length on the PR
 # checklist (one item each, so the reviewer sees what the checker read).
 _CLAIM_NOTE_CHARS = 600
+
+
+_INLINE_TOKEN = re.compile(r"\]\(([^)\s]+)\)|\$[^$\n]+\$|`[^`\n]+`|\[\^[^\]]+\]")
+
+
+def _replace_line(text: str, old: str, new: str) -> str:
+    """``text`` with its first line equal to ``old`` replaced by ``new``."""
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if line == old:
+            lines[i] = new
+            break
+    return "\n".join(lines)
+
+
+def _inline_tokens(sentence: str) -> set[str]:
+    """The link targets, inline math, code spans and footnote marks of a
+    sentence: what a rewrite must keep."""
+    return {m.group(1) or m.group(0) for m in _INLINE_TOKEN.finditer(sentence)}
 
 
 # Line starts that make a rewritten sentence a block of its own.

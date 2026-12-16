@@ -237,6 +237,12 @@ def test_a_disputed_sentence_is_found_with_its_markup() -> None:
         ("1. GEPA는 9.2배 짧았습니다.", "GEPA는 9.2배 짧았습니다."),
         ("> GEPA는 9.2배 짧았습니다.", "GEPA는 9.2배 짧았습니다."),
         ("**결과.** GEPA는 9.2배 짧았습니다. 다음 문장.", "GEPA는 9.2배 짧았습니다."),
+        ("- **EvoPrompt**: GEPA는 9.2배 짧았습니다.", "GEPA는 9.2배 짧았습니다."),
+        (
+            "- **APE**([Zhou](https://arxiv.org/abs/1)): GEPA는 9.2배 짧았습니다.",
+            "GEPA는 9.2배 짧았습니다.",
+        ),
+        ("성능이 $x. y$ GEPA는 9.2배 짧았습니다.", None),
         ("| A | GEPA는 9.2배 짧았습니다. |", None),
         ("### GEPA는 9.2배 짧았습니다.", None),
         ("```\nGEPA는 9.2배 짧았습니다.\n```", None),

@@ -1736,3 +1736,73 @@ async def test_a_rewrite_that_breaks_a_parts_rule_is_not_used() -> None:
     ).run()
     assert WRONG_CLAIM in review.closing
     assert any("claim to check" in n for n in review.notes)
+
+
+async def _resolve(
+    text: str, problem: str, answer: dict[str, str], after: list[str] | None
+) -> tuple[str, list[str]]:
+    reviewer = _reviewer(resolver=FakeChain(answer))
+
+    async def recheck(_: dict[str, str]) -> list[str] | None:
+        return after
+
+    parts, left = await reviewer._resolve_claims(
+        {"body": text}, [problem], recheck, label="test"
+    )
+    return parts["body"], left
+
+
+async def test_a_rewrite_that_drops_the_sentences_link_is_not_used() -> None:
+    text = "- **APE**([Zhou](https://arxiv.org/abs/1)): [Wei](https://x.org/2)가 9배 앞섭니다."
+    body, left = await _resolve(
+        text,
+        "- [Wei](https://x.org/2)가 9배 앞섭니다. || wrong: 2배",
+        {"verdict": "fix", "sentence": "Wei가 2배 앞섭니다."},
+        [],
+    )
+    assert body == text and len(left) == 1
+
+
+async def test_a_rewrite_keeps_the_items_label_and_link() -> None:
+    text = "- **APE**([Zhou](https://arxiv.org/abs/1)): 성능이 9배 좋았습니다."
+    body, left = await _resolve(
+        text,
+        "- 성능이 9배 좋았습니다. || wrong: 2배",
+        {"verdict": "fix", "sentence": "성능이 2배 좋았습니다."},
+        [],
+    )
+    assert body == "- **APE**([Zhou](https://arxiv.org/abs/1)): 성능이 2배 좋았습니다."
+    assert left == []
+
+
+async def test_an_undo_restores_the_located_line_not_an_earlier_copy() -> None:
+    text = "앞 문단: 성능은 비슷했습니다.\n\nGEPA는 모든 과제에서 앞섰습니다."
+    rewrite = "성능은 비슷했습니다."
+    body, left = await _resolve(
+        text,
+        "- GEPA는 모든 과제에서 앞섰습니다. || wrong: 일부",
+        {"verdict": "fix", "sentence": rewrite},
+        [f"- {rewrite} || unsupported: 근거 없음"],
+    )
+    assert body == text
+    assert len(left) == 1 and "GEPA는 모든 과제에서" in left[0]
+
+
+async def test_a_final_part_rewrite_that_breaks_its_rules_is_not_used() -> None:
+    # The closing's rewrite is a plain sentence, but the parts' own check
+    # (acceptable) fails on it: the original stays and is noted.
+    reviewer = _reviewer(
+        resolver=FakeChain({"verdict": "fix", "sentence": "고친 문장입니다."})
+    )
+
+    async def recheck(_: dict[str, str]) -> list[str] | None:
+        return []
+
+    parts, left = await reviewer._resolve_claims(
+        {"closing": f"## 한계\n\n{WRONG_CLAIM}"},
+        [f"- {WRONG_CLAIM} || wrong: x"],
+        recheck,
+        label="test",
+        acceptable=lambda candidate: "고친" not in candidate["closing"],
+    )
+    assert WRONG_CLAIM in parts["closing"] and len(left) == 1
