@@ -117,11 +117,13 @@ class ContentExtractor(RetryableBase):
     ) -> None:
         # Checks the arXiv ids the citation model writes (verify_arxiv_ids).
         self.arxiv_handler = arxiv_handler or ArxivHandler()
-        # Taxonomy overrides for the attributes prompt; None keeps its defaults.
+        # Taxonomy overrides for the attributes prompt; None keeps its defaults
+        # (the reference spec's). An empty list is the blog's own answer (no
+        # controlled tags): never another blog's list in its place.
         self._taxonomy: dict[str, str] = {}
-        if category_options:
+        if category_options is not None:
             self._taxonomy["category_options"] = ", ".join(category_options)
-        if controlled_tags:
+        if controlled_tags is not None:
             self._taxonomy["controlled_tags"] = ", ".join(controlled_tags)
         if title_max_length:
             self._taxonomy["title_max_length"] = str(title_max_length)

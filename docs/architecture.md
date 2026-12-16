@@ -54,7 +54,7 @@ A blog's rules are data: its `_data/post_conventions.yml` (types, topics and cov
 - `PaperReview<Stage>Stack` in `resources.default_region_name`: an on-demand Batch compute environment, queue and job definition (8 GiB, 3 h, retried only when the host is lost), the job image (built from this checkout, `config.yaml` baked in), the job role (Bedrock in the configured regions, S3 under the prefix, SSM, AgentCore), SNS notifications, EventBridge failure rules, CloudWatch alarms (including an hourly cost alarm), SSM parameters, and a VPC with one NAT gateway unless `vpc_id`/`subnet_ids` are given.
 - `ScholarLensBedrockProfiles<Stage>Stack` in `resources.bedrock_region_name`: application inference profiles per artifact kind and model, tagged for cost allocation.
 
-Secrets live in SSM SecureString parameters under `/<project_name>/<stage>/`, written by `scripts/put_secrets.py`. Runs store posts, evidence caches, checkpoints, progress and result manifests in the configured S3 bucket. Diagrams: [pipeline](./diagrams/pipeline.png), [AWS architecture](./diagrams/aws-architecture.png).
+Secrets live in SSM SecureString parameters under `/<project_name>/<stage>/`, written by `scripts/put_secrets.py`. Runs store posts, evidence caches, checkpoints, progress and result manifests in the configured S3 bucket. Diagram: [AWS architecture](./diagrams/aws-architecture.png).
 
 ## Tests and CI
 

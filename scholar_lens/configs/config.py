@@ -130,6 +130,9 @@ class Resources(_Section):
     vpc_id: str | None = Field(default=None)
     subnet_ids: list[str] | None = Field(default=None)
     email_address: EmailStr | None = Field(default=None)
+    # Monthly cost budget (USD) over everything tagged with the project, local
+    # runs' Bedrock calls included; alerts go to email_address. None: none.
+    monthly_budget_usd: float | None = Field(default=None, gt=0)
     github: Github = Field(default_factory=Github)
 
     @model_validator(mode="after")
@@ -138,6 +141,10 @@ class Resources(_Section):
         # would build a new VPC with a NAT gateway instead.
         if bool(self.vpc_id) != bool(self.subnet_ids):
             raise ValueError("resources.vpc_id and subnet_ids go together.")
+        if self.monthly_budget_usd and not self.email_address:
+            # The budget alerts by e-mail; without an address there would be
+            # no budget at all, silently.
+            raise ValueError("resources.monthly_budget_usd needs email_address.")
         return self
 
 
@@ -241,7 +248,7 @@ class Explanation(_Section):
     # the last one.
     max_sections: int = Field(default=20, ge=1, le=60)
     # Sections engine: whole-article edit passes; a second pass runs only for
-    # reported coverage gaps. 0 disables editing.
+    # reported coverage gaps or skipped edits. 0 disables editing.
     max_edit_rounds: int = Field(default=2, ge=0, le=3)
     # Sections engine: after the edit pass, check the whole body against the
     # paper (numbers with their sources) and fix what it finds in one editor
@@ -253,7 +260,7 @@ class Explanation(_Section):
     # 5.5) and stops a runaway run near $40.
     max_total_tokens: int | None = Field(default=8_000_000, gt=0)
     # Both engines: hard ceiling on one run's estimated cost (list prices,
-    # USD; None = no limit). A review costs about $6-15 with its claim checks.
+    # USD; None = no limit). Typical costs: docs/getting-started.md, section 9.
     max_cost_usd: float | None = Field(default=40.0, gt=0)
     # Evidence engine: paper characters one reading agent covers (a longer
     # paper gets more readers, each on its own part).
@@ -285,7 +292,7 @@ class Summary(_Section):
     # limit; max_cost_usd applies too); a typical summary uses ~0.13M tokens.
     max_total_tokens: int | None = Field(default=1_000_000, gt=0)
     # Both engines: hard ceiling on one run's estimated cost (list prices,
-    # USD; None = no limit). A summary costs about $1-3.5 with its claim check.
+    # USD; None = no limit). Typical costs: docs/getting-started.md, section 9.
     max_cost_usd: float | None = Field(default=12.0, gt=0)
     # Evidence engine: paper characters one reading agent covers; a summary
     # needs fewer details, so one reader covers more of the paper.
@@ -383,7 +390,7 @@ class TechGuide(_Section):
     # facts and code are checked; more sections, more places to slip).
     max_sections: int = Field(default=11, ge=3, le=30)
     # Hard ceiling on one run's estimated cost (list prices, USD; None = no
-    # limit). A guide costs about $15-23.
+    # limit). Typical costs: docs/getting-started.md, section 9.
     max_cost_usd: float | None = Field(default=60.0, gt=0)
     # Pages read (the docs and reference material first) and the guide's
     # prose characters (Korean).
@@ -458,7 +465,7 @@ class Survey(_Section):
     min_total_chars: int = Field(default=20_000, ge=5_000, le=200_000)
     max_total_chars: int = Field(default=70_000, ge=5_000, le=200_000)
     # Hard ceiling on one write run's estimated cost (list prices, USD; None
-    # = no limit). A survey costs about $15-18.
+    # = no limit). Typical costs: docs/getting-started.md, section 9.
     write_max_cost_usd: float | None = Field(default=60.0, gt=0)
 
     @model_validator(mode="after")

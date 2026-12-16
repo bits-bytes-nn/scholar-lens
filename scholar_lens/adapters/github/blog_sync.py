@@ -26,6 +26,7 @@ from scholar_lens.domain.publishing import (
     PublishError,
     PublishRequest,
     generated_commit_message,
+    has_generated_trailer,
     is_generated_message,
     is_post_file,
 )
@@ -71,8 +72,9 @@ class BlogBranchSync:
     The branch is ``<branch_prefix>/<branch_id>`` — deterministic, so a rerun
     (Batch retry, regenerated post) updates the same branch and PR instead of
     opening a duplicate. While the PR is open, new commits build on the branch
-    head, preserving manual edits made on it; otherwise (merged, squash-merged
-    or closed) the branch is restarted from the base.
+    head, keeping the other files a person changed on it (a hand edit of the
+    post itself is replaced, and the PR checklist lists it); otherwise
+    (merged, squash-merged or closed) the branch is restarted from the base.
     """
 
     def __init__(self, repo: Repository, config: GithubSettings) -> None:
@@ -137,6 +139,12 @@ class BlogBranchSync:
         existing = {e.path: e.sha for e in parent_tree.tree if e.type == "blob"}
         files = self._artifact_files(request, markdown_path)
         notes = self._published_notes(request, markdown_path, on_base)
+        if parent_sha != base_sha:
+            notes += self._branch_hand_edits(
+                f"{LocalPaths.POSTS_DIR.value}/{markdown_path.name}",
+                parent_sha,
+                existing,
+            )
         changes = [
             path
             for path, data in files.items()
@@ -279,29 +287,60 @@ class BlogBranchSync:
 
     def _is_generator_commit(self, commit: Any) -> bool:
         """Whether this tool made ``commit``: its message is a generated one
-        (:func:`is_generated_message`) and its author and committer are the
-        configured identity. A person may commit under that identity too (it
-        is often their own), so the identity alone never decides. Without an
-        email the identity is the token's account, and no commit counts as
-        generated."""
+        (:func:`is_generated_message`) and its author is the configured
+        identity; a commit with the trailer needs the identity as committer
+        too (a person who amends it under another identity becomes the
+        committer; one who shares the tool's identity is not told apart, so
+        a dedicated bot address is the safer setting). A commit from
+        before the trailer is judged by its author only: Batch committed with
+        the container's own git committer (``root@ip-…``). A person may commit
+        under the tool's identity (it is often their own), so the identity
+        alone never decides. Without an email the identity is the token's
+        account, and no commit counts as generated."""
         if not self.config.author_email:
             return False
         identity = (self.config.author_name, str(self.config.author_email))
         git = commit.commit
-        return is_generated_message(git.message) and all(
-            (person.name, person.email) == identity
-            for person in (git.author, git.committer)
+        if not is_generated_message(git.message):
+            return False
+        people = (
+            (git.author, git.committer)
+            if has_generated_trailer(git.message)
+            else (git.author,)
         )
+        return all((person.name, person.email) == identity for person in people)
 
-    def _generated_on_base(self, commit: Any) -> bool:
-        """A commit on the base branch came from this tool when it has the
-        tool's identity and reached the base through a pull request from one
-        of the tool's branches (a hand-fix PR uses another branch, even when a
-        person commits under the same identity)."""
-        prefix = f"{self.config.branch_prefix}/"
-        return self._is_generator_commit(commit) and any(
-            pull.head.ref.startswith(prefix) for pull in commit.get_pulls()
-        )
+    def _branch_hand_edits(
+        self, post_path: str, head_sha: str, on_branch: dict[str, str]
+    ) -> list[str]:
+        """PR notes for the commits on the open PR's branch that touched the
+        post after this tool last wrote it there: the rerun's post replaces
+        the file whole, so each fix must be re-applied."""
+        if post_path not in on_branch:
+            return []
+        edits = []
+        try:
+            for commit in self.repo.get_commits(sha=head_sha, path=post_path):
+                if self._is_generator_commit(commit):
+                    break
+                edits.append(commit)
+        except GithubException as e:
+            return [
+                f"Could not list the commits to `{post_path}` on this branch "
+                f"({e.status}); check it for hand edits this rerun replaces."
+            ]
+        notes = [
+            "Hand edit on this PR's branch, replaced by this run; re-apply it: "
+            f'{c.sha[:7]} "{c.commit.message.partition(chr(10))[0]}" '
+            f"({c.commit.committer.date:%Y-%m-%d}): {c.html_url}"
+            for c in edits[:_MAX_HAND_EDIT_NOTES]
+        ]
+        if len(edits) > _MAX_HAND_EDIT_NOTES:
+            notes.append(
+                f"{len(edits) - _MAX_HAND_EDIT_NOTES} older hand edit(s) to "
+                f"`{post_path}` on this branch not listed; see its history."
+            )
+        return notes
 
     def _hand_edits(self, post_path: str, on_base: dict[str, str]) -> list[str]:
         """PR notes for the commits on the base branch that touched the
@@ -323,7 +362,7 @@ class BlogBranchSync:
                 for commit in self.repo.get_commits(
                     sha=self.config.base_branch, path=path
                 ):
-                    if self._generated_on_base(commit):
+                    if self._is_generator_commit(commit):
                         break  # older commits predate the generated version
                     found.setdefault(commit.sha, (commit, []))[1].append(path)
         except GithubException as e:

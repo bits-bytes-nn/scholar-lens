@@ -302,3 +302,84 @@ def test_an_event_stream_error_is_classified_by_its_code(
     assert is_transient_error(error) is transient
     assert stops_the_run(error) is stops
     assert is_access_error(error) is (not transient)
+
+
+def test_every_listed_aws_code_is_classified() -> None:
+    from botocore.exceptions import ClientError
+
+    from scholar_lens.adapters.retry import (
+        _DENIED_CODES,
+        _RETRYABLE_AWS_CODES,
+        stops_the_run,
+    )
+
+    def error(code: str) -> ClientError:
+        return ClientError({"Error": {"Code": code, "Message": "m"}}, "Op")
+
+    for code in _RETRYABLE_AWS_CODES:
+        assert is_transient_error(error(code)), code
+    for code in _DENIED_CODES:
+        assert stops_the_run(error(code)) and not is_transient_error(error(code)), code
+
+
+def test_a_requests_5xx_is_transient_and_a_4xx_is_not() -> None:
+    import requests
+
+    def http_error(status: int) -> requests.HTTPError:
+        response = requests.Response()
+        response.status_code = status
+        return requests.HTTPError(str(status), response=response)
+
+    assert is_transient_error(http_error(503))
+    assert is_transient_error(http_error(429))
+    assert not is_transient_error(http_error(404))
+
+
+def test_boto_clients_count_requests_not_retries() -> None:
+    # botocore's ``max_attempts`` counts retries (1 sends a request twice):
+    # no client uses that key; boto_retries (or ``total_max_attempts``) does.
+    import re
+    from pathlib import Path
+
+    from scholar_lens.adapters.retry import boto_retries
+
+    assert boto_retries(1) == {"mode": "standard", "total_max_attempts": 1}
+    root = Path(__file__).parents[2] / "scholar_lens"
+    offenders = [
+        str(path.relative_to(root))
+        for path in root.rglob("*.py")
+        if re.search(r"""["']max_attempts["']\s*:""", path.read_text(encoding="utf-8"))
+    ]
+    assert offenders == []
+
+
+@pytest.mark.parametrize("total", [1, 2, 3])
+def test_boto_retries_sends_that_many_requests(
+    total: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Counted on the installed botocore: each request answered 503, locally.
+    import boto3
+    from botocore.awsrequest import AWSResponse
+    from botocore.config import Config
+    from botocore.exceptions import ClientError
+
+    from scholar_lens.adapters.retry import boto_retries
+
+    client = boto3.Session(
+        aws_access_key_id="x", aws_secret_access_key="y", region_name="us-east-1"
+    ).client("sts", config=Config(retries=boto_retries(total)))
+    sent: list[int] = []
+
+    class _Raw:
+        def stream(self, **kwargs: object) -> list[bytes]:
+            return [b""]
+
+    def respond(**kwargs: object) -> AWSResponse:
+        sent.append(1)
+        return AWSResponse("https://sts", 503, {}, _Raw())
+
+    client.meta.events.register("before-send", respond)
+    monkeypatch.setattr("time.sleep", lambda seconds: None)  # botocore's backoff
+    with pytest.raises(ClientError):
+        client.get_caller_identity()
+    assert len(sent) == total

@@ -16,6 +16,9 @@ class EnvVars(str, Enum):
     CODE_INTERPRETER_ID = "SCHOLAR_LENS_CODE_INTERPRETER_ID"
     # The commit the Batch image was built from (baked in by the deploy).
     REVISION = "SCHOLAR_LENS_REVISION"
+    # The first 12 hex digits of the sha256 of the config.yaml the image bakes
+    # in (set on the Batch job definition by the deploy).
+    CONFIG_DIGEST = "SCHOLAR_LENS_CONFIG_SHA"
     # Optional: Crossref's "polite pool" (a contact address), an OpenAlex key
     # and a Semantic Scholar key, all for higher limits on reference lookups.
     CROSSREF_MAILTO = "CROSSREF_MAILTO"

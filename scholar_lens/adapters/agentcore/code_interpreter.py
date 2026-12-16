@@ -27,7 +27,7 @@ from botocore.exceptions import (
 from urllib3.exceptions import HTTPError
 
 from scholar_lens.adapters.aws.session import AwsSession
-from scholar_lens.adapters.retry import stops_the_run
+from scholar_lens.adapters.retry import boto_retries, stops_the_run
 from scholar_lens.application.ports import SandboxRun, SandboxUnavailable
 from scholar_lens.domain.program_run import RESULT_MARK
 
@@ -174,7 +174,7 @@ class AgentCoreCodeRunner:
         client = self.session.client(
             "bedrock-agentcore",
             config=BotoConfig(
-                retries={"mode": "standard", "max_attempts": 3},
+                retries=boto_retries(3),
                 connect_timeout=10,
                 read_timeout=60,
             ),
@@ -184,7 +184,7 @@ class AgentCoreCodeRunner:
         runner = self.session.client(
             "bedrock-agentcore",
             config=BotoConfig(
-                retries={"mode": "standard", "max_attempts": 1},
+                retries=boto_retries(1),
                 connect_timeout=10,
                 read_timeout=work_s + 60,
             ),

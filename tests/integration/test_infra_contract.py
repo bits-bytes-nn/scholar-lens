@@ -132,6 +132,7 @@ class TestStackWiring:
         # The deployed revision is readable from the job definition
         # (scripts/deployed_revision.py), not only from the image.
         assert "SCHOLAR_LENS_REVISION" in env
+        assert "SCHOLAR_LENS_CONFIG_SHA" in env
 
     def test_guide_web_search_is_the_managed_tool_in_its_region(
         self, template: dict[str, Any]
@@ -653,3 +654,37 @@ def test_ci_and_the_image_install_the_same_poetry() -> None:
     )
     image = re.search(r'"poetry==([^"]+)"', (root / "Dockerfile").read_text())
     assert ci and image and ci.group(1) == image.group(1)
+
+
+def test_a_monthly_budget_covers_the_project_tag() -> None:
+    import aws_cdk as core
+    from aws_cdk.assertions import Template
+
+    from scripts.deploy_infra import PaperReviewStack
+
+    def budgets(**kw: object) -> list[dict]:
+        app = core.App()
+        stack = PaperReviewStack(
+            app,
+            "S",
+            project_name="lens",
+            s3_bucket_name="b",
+            s3_prefix="p",
+            cost_alarm_usd=120,
+            env=core.Environment(account="123456789012", region="ap-northeast-2"),
+            **kw,  # type: ignore[arg-type]
+        )
+        found = Template.from_stack(stack).find_resources("AWS::Budgets::Budget")
+        return list(found.values())
+
+    (budget,) = budgets(monthly_budget_usd=500, email_address="a@example.com")
+    data = budget["Properties"]["Budget"]
+    assert data["BudgetLimit"] == {"Amount": 500, "Unit": "USD"}
+    assert data["CostFilters"] == {"TagKeyValue": ["user:ProjectName$lens"]}
+    kinds = sorted(
+        (n["Notification"]["NotificationType"], n["Notification"]["Threshold"])
+        for n in budget["Properties"]["NotificationsWithSubscribers"]
+    )
+    assert kinds == [("ACTUAL", 80), ("ACTUAL", 100), ("FORECASTED", 100)]
+    assert budgets(monthly_budget_usd=500) == []  # no address to alert
+    assert budgets(email_address="a@example.com") == []  # no amount

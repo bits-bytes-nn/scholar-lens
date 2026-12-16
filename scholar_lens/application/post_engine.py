@@ -1,4 +1,4 @@
-"""The one post engine (docs/engine.md, 4 and 8 E1).
+"""The one post engine (docs/engine.md 4 and docs/history/engine-transition.md E1).
 
 key targets → read → outline (repaired in code, asked again with its
 problems, every key target given evidence) → wrong evidence left out → each

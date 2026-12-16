@@ -55,12 +55,19 @@ def generated_commit_message(message: str, branch_id: str) -> str:
     return f"{message.rstrip()}\n\n{GENERATED_TRAILER}: {branch_id}\n"
 
 
+def has_generated_trailer(message: str) -> bool:
+    """Whether a commit message carries this tool's trailer."""
+    return any(
+        line.startswith(f"{GENERATED_TRAILER}:") for line in message.splitlines()
+    )
+
+
 def is_generated_message(message: str) -> bool:
     """Whether a commit message is one this tool wrote: it carries the
     trailer, or it predates the trailer and is exactly a generated headline."""
-    lines = message.strip().splitlines()
-    if any(line.startswith(f"{GENERATED_TRAILER}:") for line in lines):
+    if has_generated_trailer(message):
         return True
+    lines = message.strip().splitlines()
     return len(lines) == 1 and bool(_LEGACY_GENERATED_HEADLINE.match(lines[0]))
 
 

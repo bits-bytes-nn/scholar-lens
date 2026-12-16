@@ -1070,6 +1070,78 @@ class TestBlogBranchSync:
         assert "No hand edits" not in body
         assert generated[:7] not in body
 
+    def test_a_pre_trailer_commit_batch_made_is_the_tools(self, tmp_path: Path) -> None:
+        # Before the trailer, Batch's git committed as root@ip-… under the
+        # tool's author, on branches of an older prefix: the generated
+        # headline and the author still make it the tool's commit, so a rerun
+        # does not list it as a hand edit.
+        post = "_posts/2025-10-10-my-guide.md"
+        repo = FakeRepo({"README.md": b"blog"})
+        bot = InputGitAuthor("Bot", "bot@example.com")
+        root = InputGitAuthor("root", "root@ip-10-0-0-1.ec2.internal")
+        tree = dict(repo.trees[repo.commits[repo.refs["heads/main"]][0]])
+        tree[post] = _blob_sha(b"# Post v1\n")
+        repo.blobs[tree[post]] = b"# Post v1\n"
+        old = repo._new_commit(
+            repo._new_tree(tree),
+            [repo.refs["heads/main"]],
+            {"author": bot, "committer": root},
+        )
+        repo.messages[old] = "feat: Add paper review for 'My Guide'"
+        repo.refs["heads/main"] = old
+        sync = BlogBranchSync(repo, _CONFIG)
+        sync.sync(_request(tmp_path, published_path=post), _post(tmp_path, post[7:-3]))
+        body = repo.pulls[0].body
+        assert old[:7] not in body
+        assert f"No hand edits to `{post}`" in body
+
+    def test_a_hand_edit_of_the_post_on_an_open_branch_is_listed(
+        self, tmp_path: Path
+    ) -> None:
+        # The rerun replaces the post file whole on the open PR's branch: the
+        # person's fix to it is named so it can be re-applied.
+        repo = FakeRepo({"README.md": b"blog"})
+        sync = BlogBranchSync(repo, _CONFIG)
+        post = "_posts/2026-10-11-my-guide.md"
+        sync.sync(_request(tmp_path / "a"), _post(tmp_path / "a", post[7:-3]))
+        fix = repo.commit_files(
+            repo.refs[_BRANCH], {post: b"# Post, fixed\n"}, "fix(post): a number"
+        )
+        repo.refs[_BRANCH] = fix
+        sync.sync(
+            _request(tmp_path / "b"),
+            _post(tmp_path / "b", post[7:-3], body="# Post v2\n"),
+        )
+        body = repo.pulls[0].body
+        assert "Hand edit on this PR's branch, replaced by this run" in body
+        assert f'{fix[:7]} "fix(post): a number"' in body
+
+    def test_another_artifacts_published_post_is_never_removed(
+        self, tmp_path: Path
+    ) -> None:
+        # The blog's usual state: posts the tool wrote for other artifacts are
+        # on the base. A run for one artifact never removes another's.
+        repo = FakeRepo({"README.md": b"blog"})
+        sync = BlogBranchSync(repo, _CONFIG)
+        other = "_posts/2026-10-01-other-paper.md"
+        sync.sync(
+            _request(tmp_path / "a", branch_id="other", title="Other Paper"),
+            _post(
+                tmp_path / "a",
+                other[7:-3],
+                images={"other-paper-1.png": PNG},
+                slug="other-paper",
+            ),
+        )
+        repo.refs["heads/main"] = repo.refs["heads/paper-reviews/other"]  # merged
+        repo.pulls.clear()
+        sync.sync(
+            _request(tmp_path / "b"), _post(tmp_path / "b", "2026-10-11-my-guide")
+        )
+        files = repo.files_at(_BRANCH)
+        assert other in files
+        assert "assets/images/other-paper-1.png" in files
+
     def test_the_tools_commits_carry_the_trailer(self, tmp_path: Path) -> None:
         repo = FakeRepo({"README.md": b"blog"})
         BlogBranchSync(repo, _CONFIG).sync(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 from urllib.parse import quote
 
 import requests
@@ -161,24 +162,39 @@ def fetch_blog_posts(repo_name: str, branch: str, token: str | None) -> list[Blo
     translation ids it must not clash with.
 
     One recursive tree listing finds every post under ``_posts/`` (also in
-    sub-folders); the posts are then read in parallel. A post that cannot be
-    read is skipped, but when most reads fail (rate limit, outage) the call
-    raises rather than return a partial list that would mark known tags new.
+    sub-folders); the posts are then read in parallel. Each request retries
+    a transient failure; a post still unread makes the call raise rather than
+    return a partial list (known tags marked new, a replaced post missed).
     """
     api = f"https://api.github.com/repos/{repo_name}"
     headers = {"Accept": "application/vnd.github+json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    listing = requests.get(
+
+    def get(url: str, **kwargs: Any) -> requests.Response:
+        """One GET, a transient failure asked again like the spec's read."""
+
+        def once() -> requests.Response:
+            response = requests.get(url, timeout=_FETCH_TIMEOUT_SECONDS, **kwargs)
+            response.raise_for_status()
+            return response
+
+        return tenacity.Retrying(
+            retry=tenacity.retry_if_exception(is_transient_error),
+            stop=tenacity.stop_after_attempt(_FETCH_ATTEMPTS),
+            wait=backoff_wait(_FETCH_BACKOFF_SECONDS, _FETCH_BACKOFF_CAP_SECONDS),
+            sleep=lambda seconds: _sleep(seconds),
+            reraise=True,
+        )(once)
+
+    tree = get(
         f"{api}/git/trees/{quote(branch, safe='')}",
         params={"recursive": "1"},
         headers=headers,
-        timeout=_FETCH_TIMEOUT_SECONDS,
-    )
-    listing.raise_for_status()
-    tree = listing.json()
+    ).json()
     if tree.get("truncated"):
-        logger.warning("The blog's file listing is truncated; some posts are missed.")
+        # Like an unread post: the missing ones could hold the replaced post.
+        raise RuntimeError("the blog's file listing is truncated")
     entries = [
         entry
         for entry in tree.get("tree", [])
@@ -191,20 +207,16 @@ def fetch_blog_posts(repo_name: str, branch: str, token: str | None) -> list[Blo
 
     def read(url: str) -> str | None:
         try:
-            response = requests.get(
-                url, headers=raw_headers, timeout=_FETCH_TIMEOUT_SECONDS
-            )
-            response.raise_for_status()
-            return response.text
+            return get(url, headers=raw_headers).text
         except requests.RequestException:
             return None
 
     with ThreadPoolExecutor(max_workers=_FETCH_WORKERS) as pool:
         texts = list(pool.map(read, blob_urls))
     if failed := sum(text is None for text in texts):
-        if failed * 2 > len(texts):
-            raise RuntimeError(f"could not read {failed} of {len(texts)} blog posts")
-        logger.warning("Could not read %d of %d blog posts.", failed, len(texts))
+        # A partial list could miss the very post a rerun replaces, which
+        # would then be written as a second copy: no list instead.
+        raise RuntimeError(f"could not read {failed} of {len(texts)} blog posts")
     return [
         parse_blog_post(entry["path"], text)
         for entry, text in zip(entries, texts, strict=True)

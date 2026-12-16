@@ -3,7 +3,7 @@
 > Maintainer design notes, in Korean. The English overview is [architecture.md](../architecture.md); setup is in [getting-started.md](../getting-started.md).
 
 - 상태: 채택
-- 관련: `docs/engine.md` 1장(평가), 7장, `eval/JUDGE.md`(판정 절차), `docs/writing-principles.md`(판정이 확인하는 원칙), `eval/RESULTS.md`(결과)
+- 관련: `docs/engine.md` 7장, `docs/history/engine-transition.md`(배경의 평가), `eval/JUDGE.md`(판정 절차), `docs/writing-principles.md`(판정이 확인하는 원칙), `eval/RESULTS.md`(결과)
 
 ## 배경
 
