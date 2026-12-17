@@ -168,6 +168,7 @@ class TestStackWiring:
             "amazon.*",
             "anthropic.*",
             "cohere.*",
+            "openai.*",
         }
 
     def test_bedrock_invoke_covers_the_kind_profiles(
@@ -688,3 +689,12 @@ def test_a_monthly_budget_covers_the_project_tag() -> None:
     assert kinds == [("ACTUAL", 80), ("ACTUAL", 100), ("FORECASTED", 100)]
     assert budgets(monthly_budget_usd=500) == []  # no address to alert
     assert budgets(email_address="a@example.com") == []  # no amount
+
+
+def test_the_stack_tags_the_gpt_models_the_config_uses() -> None:
+    from scholar_lens.configs import Config
+    from scripts.deploy_infra import configured_system_profiles
+
+    profiles = configured_system_profiles(Config(model_family="gpt"))
+    assert "global.openai.gpt-6.2-astra" in profiles
+    assert not any("claude-opus-5-5" in p for p in profiles)

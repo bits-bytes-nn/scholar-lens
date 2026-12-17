@@ -409,6 +409,18 @@ class BedrockLanguageModelFactory(
         )
         budget = max(self.effective_context_window(model_id) - reserve, 1_000)
         info = self.get_model_info(model_id)
+        if info and not info.supports_count_tokens:
+            # No CountTokens for this model (GPT): the character estimate.
+            limit = int(budget * self._FALLBACK_CHARS_PER_TOKEN)
+            if len(text) > limit:
+                logger.info(
+                    "Fitted %s for '%s' by estimate: %d -> %d chars.",
+                    label,
+                    model_id.value,
+                    len(text),
+                    limit,
+                )
+            return text[:limit]
         if info and info.count_tokens_proxy:
             # Counted with another model's tokenizer; newer tokenizers (Opus 4.7+
             # and the 5.x family) emit up to ~1.35x as many tokens for the same
@@ -473,6 +485,14 @@ class BedrockLanguageModelFactory(
             config["credentials_profile_name"] = self.boto_session.profile_name
         request_fields: dict[str, Any] = {}
         thinking = bool(kwargs.get("enable_thinking")) and model_info.supports_thinking
+        if model_info.reasoning_effort_field:
+            # GPT: the effort is the one control (it always reasons), and a
+            # temperature is rejected; no Anthropic field applies.
+            effort = kwargs.get("thinking_effort") or self.DEFAULT_THINKING_EFFORT
+            config["additional_model_request_fields"] = {
+                "reasoning": {"effort": effort}
+            }
+            return config
         if model_info.uses_adaptive_thinking:
             # Effort is always sent: it is the cost/depth control whether or not
             # thinking is requested, and models whose thinking is always on

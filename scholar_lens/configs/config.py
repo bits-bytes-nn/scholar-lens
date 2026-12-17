@@ -20,6 +20,7 @@ from scholar_lens.adapters.aws.environment import is_running_in_aws
 from scholar_lens.domain.constants import EmbeddingModelId, LanguageModelId
 from scholar_lens.domain.conventions import LANGUAGE_CODES, primary_subtag
 from scholar_lens.domain.jobs import validation_summary
+from scholar_lens.domain.model_registry import FAMILY_EQUIVALENTS
 
 logger = logging.getLogger(__name__)
 
@@ -494,6 +495,27 @@ class Config(_Section):
     tech_guide: TechGuide = Field(default_factory=TechGuide)
     survey: Survey = Field(default_factory=Survey)
     output_language: str = Field(default="Korean", min_length=1)
+    # Whose models the run uses: "claude" (Anthropic on Bedrock, as each
+    # *_model_id says) or "gpt" (OpenAI on Bedrock: every Claude 5.5 Opus,
+    # Sonnet or Haiku id, named or default, becomes its GPT counterpart,
+    # model_registry's FAMILY_EQUIVALENTS). Another id (an older Claude, a
+    # specific GPT) is kept, so a key can still pin its own model.
+    model_family: Literal["claude", "gpt"] = Field(default="claude")
+
+    @model_validator(mode="after")
+    def _family_models(self) -> "Config":
+        swap = FAMILY_EQUIVALENTS[self.model_family]
+        if not swap:
+            return self
+        for name in type(self).model_fields:
+            section = getattr(self, name)
+            if not isinstance(section, BaseModel):
+                continue
+            for field, info in type(section).model_fields.items():
+                value = getattr(section, field)
+                if info.annotation is LanguageModelId and value in swap:
+                    object.__setattr__(section, field, swap[value])
+        return self
 
     @field_validator("output_language")
     @classmethod

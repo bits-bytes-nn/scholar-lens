@@ -73,6 +73,7 @@ Per command, beyond a run's codes:
 - `survey`: `min_papers`/`max_papers` (6/25), `candidate_pool` (60); for the write stage `chars_per_core_paper`/`chars_per_supporting_paper` (3,000/800) within `min_total_chars`/`max_total_chars` (20,000/70,000)
 - `resources.github.survey_category` (`Paper Surveys`): must be a type in the blog's post conventions, or `survey write` stops before any model call
 - `output_language` (default `Korean`)
+- `model_family`: `claude` (default) or `gpt` to run on OpenAI models on Bedrock: every Claude 5.5 Opus, Sonnet and Haiku id becomes GPT-6.2 Astra, GPT-6.2 Sol and GPT-6 Luna; any other id a key names is kept (set `openai.gpt-6.3-astra` on a key once the account has quota for it, which new accounts lack). A Batch job uses the family of the config it was deployed with; redeploy after switching so the stack tags the GPT models' calls
 
 ## Deploy to AWS
 

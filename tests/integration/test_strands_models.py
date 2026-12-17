@@ -606,3 +606,33 @@ async def test_an_async_langchain_call_stops_at_the_trackers_ceiling() -> None:
     with pytest.raises(TokenBudgetExceeded):
         await model.ainvoke("hi")
     assert tracker.call_count == 2
+
+
+def test_a_gpt_role_sends_reasoning_effort_and_no_cache_config() -> None:
+    from scholar_lens.adapters.bedrock.strands_models import (
+        RoleModel,
+        StrandsLanguageModel,
+        request_fields,
+    )
+
+    gpt = RoleModel(
+        invoke_id="global.openai.gpt-6.2-sol",
+        model_label="global.openai.gpt-6.2-sol",
+        effort="high",
+        thinking=True,
+    )
+    claude = RoleModel(
+        invoke_id="global.anthropic.claude-opus-5-5",
+        model_label="global.anthropic.claude-opus-5-5",
+        effort="high",
+        thinking=True,
+    )
+    assert request_fields(gpt) == {"reasoning": {"effort": "high"}}
+    assert request_fields(claude) == {
+        "output_config": {"effort": "high"},
+        "thinking": {"type": "adaptive"},
+    }
+    model = StrandsLanguageModel(
+        boto3.Session(region_name="us-west-2"), {"write": gpt}, lambda _: None
+    )._model("write")
+    assert model.config.get("cache_config") is None

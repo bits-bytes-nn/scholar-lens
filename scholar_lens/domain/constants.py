@@ -76,6 +76,12 @@ class LanguageModelId(str, Enum):
     CLAUDE_V4_8_OPUS = "anthropic.claude-opus-4-8"
     CLAUDE_V5_5_OPUS = "anthropic.claude-opus-5-5"
     CLAUDE_V5_1_FABLE = "anthropic.claude-fable-5-1"
+    # OpenAI on Bedrock (bedrock-runtime Converse, cross-region profiles only).
+    GPT_6_3_ASTRA = "openai.gpt-6.3-astra"
+    GPT_6_2_ASTRA = "openai.gpt-6.2-astra"
+    GPT_6_2_SOL = "openai.gpt-6.2-sol"
+    GPT_6_1_TERRA = "openai.gpt-6.1-terra"
+    GPT_6_LUNA = "openai.gpt-6-luna"
     # NOTE: add new models here
 
 
