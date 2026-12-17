@@ -1858,3 +1858,16 @@ async def test_only_the_judged_objection_is_marked_supported() -> None:
     supported = [n for n in review.notes if "second reading of the paper found" in n]
     assert len(supported) == 1 and "숫자 A가 다릅니다" in supported[0]
     assert review.notes[-1] == supported[0]
+
+
+async def test_a_rewrite_between_two_inline_math_spans_is_used() -> None:
+    # $$a$$ … $$b$$ is two spans, not one running from the first's end.
+    text = "지표 $$f_p$$는 기준 $$t$$보다 9배 빠른 비율입니다."
+    rewrite = "지표 $$f_p$$는 정답이면서 기준 $$t$$보다 빠른 비율입니다."
+    body, left = await _resolve(
+        text,
+        f"- {text} || unsupported: 9배는 없음",
+        {"verdict": "fix", "sentence": rewrite},
+        [],
+    )
+    assert body == rewrite and left == []
