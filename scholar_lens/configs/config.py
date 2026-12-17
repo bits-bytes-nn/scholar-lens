@@ -206,6 +206,21 @@ _RETIRED_PAPER_ENGINE_KEYS = (
     "max_total_chars",
     "chars_per_reader",
 )
+
+
+def _refuse_removed_engine(data: Any, section: str) -> Any:
+    """A config that asks for the removed evidence engine fails to load
+    (as a request asking for it is refused) instead of running another
+    engine; ``engine: sections`` and the other retired keys are dropped
+    with a warning."""
+    if isinstance(data, dict) and data.get("engine") == "evidence":
+        raise ValueError(
+            f"{section}.engine: evidence is no longer supported (docs/adr/0005); "
+            "drop the key, the sections engine writes every review and summary."
+        )
+    return data
+
+
 _RETIRED_PAPER_ENGINE = (
     "the evidence-ledger paper engine was removed; the sections engine "
     "writes every review and summary (docs/adr/0005)."
@@ -213,6 +228,11 @@ _RETIRED_PAPER_ENGINE = (
 
 
 class Explanation(_Section):
+    @model_validator(mode="before")
+    @classmethod
+    def _no_removed_engine(cls, data: Any) -> Any:
+        return _refuse_removed_engine(data, "explanation")
+
     # Plans the review from the whole paper and edits the assembled article.
     paper_planning_model_id: LanguageModelId = Field(
         default=LanguageModelId.CLAUDE_V5_5_OPUS
@@ -269,6 +289,11 @@ class Explanation(_Section):
 
 
 class Summary(_Section):
+    @model_validator(mode="before")
+    @classmethod
+    def _no_removed_engine(cls, data: Any) -> Any:
+        return _refuse_removed_engine(data, "summary")
+
     summary_model_id: LanguageModelId = Field(default=LanguageModelId.CLAUDE_V5_5_OPUS)
     # The settings of the evidence-ledger paper engine, removed (ADR 0005):
     # the sections engine writes every summary.

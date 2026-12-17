@@ -141,10 +141,10 @@ class TestRetiredKeys:
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture, section: str
     ) -> None:
         """A config.yaml that still sets the evidence paper engine's keys
-        (docs/adr/0005) loads; each key is named in a warning and dropped,
-        even an engine the run can no longer pick."""
+        (docs/adr/0005) loads; each key is named in a warning and dropped
+        (``engine: evidence`` is refused: see the test below)."""
         keys = {
-            "engine": "evidence",
+            "engine": "sections",
             "reader_model_id": "anthropic.claude-sonnet-5-5",
             "min_total_chars": 60_000,
             "max_total_chars": 30_000,
@@ -378,3 +378,11 @@ def test_a_budget_needs_an_address_to_alert() -> None:
         ).monthly_budget_usd
         == 100
     )
+
+
+@pytest.mark.parametrize("section", ["explanation", "summary"])
+def test_a_config_asking_for_the_removed_engine_fails_to_load(section: str) -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="no longer supported"):
+        Config.model_validate({section: {"engine": "evidence"}})
