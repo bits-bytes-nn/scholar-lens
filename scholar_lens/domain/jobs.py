@@ -10,8 +10,9 @@ so ``status`` can report it after the container is gone.
 
 from __future__ import annotations
 
+import logging
 import re
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from pydantic import (
@@ -26,6 +27,8 @@ from pydantic import (
 from scholar_lens.domain.constants import S3Paths
 from scholar_lens.domain.survey.plan import parse_paper_id
 from scholar_lens.domain.usage import RunUsage
+
+logger = logging.getLogger(__name__)
 
 ArtifactKind = Literal["review", "summarize", "guide", "survey_plan", "survey_write"]
 
@@ -84,11 +87,39 @@ class JobRequest(BaseModel):
     plan: str | None = None
     # Opens a blog PR when the GitHub integration is enabled in config.
     create_pr: bool = True
-    # Per-run overrides of the configuration (a Batch job otherwise runs on
-    # the config.yaml of the last deploy): review / summarize the writing
-    # engine; every kind that writes a post its cost ceiling (USD).
-    engine: Literal["sections", "evidence"] | None = None
+    # Per-run override of the configuration (a Batch job otherwise runs on
+    # the config.yaml of the last deploy): every kind that writes a post its
+    # cost ceiling (USD).
     max_cost_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_legacy_engine(cls, data: Any) -> Any:
+        """A request queued before the evidence paper engine was removed
+        (docs/adr/0005) may still name its writing engine: ``sections`` (or
+        none) is what every paper post now runs and is dropped with a
+        warning; ``evidence`` names an engine that no longer exists and is
+        refused rather than silently run on another one. Other kinds never
+        took the field (``extra="forbid"`` refuses it)."""
+        if not (
+            isinstance(data, dict)
+            and "engine" in data
+            and data.get("kind") in ("review", "summarize")
+        ):
+            return data
+        kept = dict(data)
+        engine = kept.pop("engine")
+        if engine not in (None, "sections"):
+            raise ValueError(
+                f"'engine': {engine!r} is no longer supported: the sections "
+                "engine writes every review and summary (docs/adr/0005); "
+                "drop 'engine' from the request."
+            )
+        logger.warning(
+            "The request's 'engine' field is deprecated and ignored: the "
+            "sections engine writes every review and summary."
+        )
+        return kept
 
     @field_validator("paper_author")
     @classmethod
@@ -121,8 +152,6 @@ class JobRequest(BaseModel):
             raise ValueError(
                 "A survey_plan request takes no 'fresh' or 'max_cost_usd'."
             )
-        if self.engine and self.kind not in ("review", "summarize"):
-            raise ValueError("Only a review or summary request takes 'engine'.")
         if self.paper_author and self.kind not in ("review", "summarize"):
             raise ValueError("Only a review or summary request takes 'paper_author'.")
         if self.kind == "survey_write":

@@ -26,26 +26,27 @@ from scholar_lens.application.evidence_writer import (
     PostFinding,
     PostReview,
 )
-from scholar_lens.application.paper_engine import EvidencePaperEngine, PaperSettings
+from scholar_lens.application.guide_engine import EvidenceGuideEngine, GuideSettings
 from scholar_lens.application.ports import ModelRole, RoleSpec
 from tests.fakes import claim_check
-from tests.unit.test_paper_engine import ScriptedModel, _paper
+from tests.unit.guide_script import ScriptedGuide, guide_engine, run_guide
 
-METHOD_TITLE = "보상 모델 없이 푸는 선호 최적화"
-# The whole-post finding's marker (its fix adds a sentence to the method).
+# The deep section the whole-post review names (its fix adds a sentence).
+DEEP_TITLE = "컨트롤러와 프록시가 나누는 일"
+# The whole-post finding's marker.
 WHOLE_POST = "WHOLE-POST"
 
 
-class StatefulModel(ScriptedModel):
-    """The paper script with writer state to restore: the claim check
-    objects to the problem section's one sentence (deleting it would cut
-    the whole section, so the post is blocked), and the whole-post review
-    names the method section (its fix adds a sentence, checked against the
-    cached verdicts of the rest) and a section the post does not have (a
-    note). ``fail_on``: the draft of that section kind raises."""
+class StatefulModel(ScriptedGuide):
+    """The guide script with writer state to restore: the claim check
+    objects to the overview's one sentence (deleting it would cut the
+    whole section, so the post is blocked), and the whole-post review names the deep section (its fix
+    adds a sentence, checked against the cached verdicts of the rest) and
+    a section the post does not have (a note). ``fail_on``: the draft of
+    that section kind raises."""
 
-    def __init__(self, post: str = "review", *, fail_on: str = "") -> None:
-        super().__init__(post)
+    def __init__(self, *, fail_on: str = "") -> None:
+        super().__init__()
         self.fail_on = fail_on
         self.claim_prompts: list[str] = []
 
@@ -55,7 +56,9 @@ class StatefulModel(ScriptedModel):
             self.claim_prompts.append(prompt)
             return claim_check(
                 prompt,
-                lambda _n, s: ("unsupported", "넓음") if "RLHF는" in s else None,
+                lambda _n, s: (
+                    ("unsupported", "넓음") if "처리량을 높입니다" in s else None
+                ),
             )
         if schema is PostReview:
             self.calls.append("PostReview")
@@ -63,7 +66,7 @@ class StatefulModel(ScriptedModel):
                 return PostReview()
             return PostReview(
                 issues=[
-                    PostFinding(section=METHOD_TITLE, problem=WHOLE_POST, fix="더함"),
+                    PostFinding(section=DEEP_TITLE, problem=WHOLE_POST, fix="더함"),
                     PostFinding(section="없는 절", problem="x", fix="y"),
                 ]
             )
@@ -76,7 +79,7 @@ class StatefulModel(ScriptedModel):
             self.calls.append("fix")
             old = prompt.split("<section>\n", 1)[1].split("\n</section>", 1)[0]
             if WHOLE_POST in prompt:
-                return old.strip() + "\n\nDPO는 보상 모델이 필요 없습니다 [[E2]].\n"
+                return old.strip() + "\n\n프록시는 요청을 레플리카로 넘깁니다 [[E3]].\n"
             return old
         if self.fail_on and f"kind: {self.fail_on}\n" in prompt:
             raise RuntimeError("the model went away")
@@ -91,26 +94,12 @@ def _engine(
     *,
     roles: dict[ModelRole, RoleSpec] | None = None,
     **settings: Any,
-) -> EvidencePaperEngine:
-    return EvidencePaperEngine(
-        model,
-        PaperSettings(
-            title_suffix=" 논문 리뷰",
-            language="Korean",
-            post="review",
-            reader_tag="sonnet",
-            min_total_chars=1_000,
-            max_total_chars=2_000,
-            **settings,
-        ),
-        store=store,
-        checkpoints=store,
-        roles=roles,
-    )
+) -> EvidenceGuideEngine:
+    return guide_engine(model, store, roles=roles, **settings)
 
 
-def _write(engine: EvidencePaperEngine) -> Any:
-    return asyncio.run(engine.write("DPO", _paper(), abstract="We propose DPO."))
+def _write(engine: EvidenceGuideEngine, documents: Any = None) -> Any:
+    return run_guide(engine.model, engine, documents=documents)[1]
 
 
 @pytest.fixture
@@ -119,7 +108,7 @@ def store(tmp_path: Path) -> EvidenceTextStore:
 
 
 def _saved(tmp_path: Path, stage: str) -> list[Path]:
-    return sorted((tmp_path / "evidence" / "checkpoints" / "review" / stage).glob("*"))
+    return sorted((tmp_path / "evidence" / "checkpoints" / "guide" / stage).glob("*"))
 
 
 def test_a_rerun_with_the_same_inputs_calls_no_model(
@@ -127,8 +116,8 @@ def test_a_rerun_with_the_same_inputs_calls_no_model(
 ) -> None:
     first = StatefulModel()
     done = _write(_engine(first, store))
-    assert {"ExtractedTargets", "PaperOutline", "ClaimCheck", "fix"} <= set(first.calls)
-    for stage in ("targets", "outline", "section", "review", "tldr", "final"):
+    assert {"ExtractedTargets", "GuideOutline", "ClaimCheck", "fix"} <= set(first.calls)
+    for stage in ("targets", "outline", "section", "review", "tldr"):
         assert _saved(tmp_path, stage), stage
     # Four sections (the TL;DR is its own stage).
     assert len(_saved(tmp_path, "section")) == 4
@@ -137,8 +126,8 @@ def test_a_rerun_with_the_same_inputs_calls_no_model(
     engine = _engine(again, store)
     resumed = _write(engine)
     assert again.calls == []
-    assert resumed.sections == done.sections
-    assert resumed.subtitle == done.subtitle
+    assert resumed.body == done.body
+    assert resumed.title == done.title
     assert resumed.notes == done.notes and resumed.blocking == done.blocking
 
 
@@ -150,10 +139,10 @@ def test_a_changed_section_setting_recomputes_only_the_later_stages(
     _write(_engine(changed, store, max_fix_rounds=1))
     # The targets, the reading and the outline (with its evidence check)
     # are loaded; the sections onward run again.
-    assert not {"ExtractedTargets", "read", "PaperOutline", "EvidenceCheck"} & set(
+    assert not {"ExtractedTargets", "read", "GuideOutline", "EvidenceCheck"} & set(
         changed.calls
     )
-    assert {"text", "ClaimCheck", "PostReview", "FinalText"} <= set(changed.calls)
+    assert {"text", "ClaimCheck", "PostReview"} <= set(changed.calls)
 
 
 def test_a_changed_prompt_invalidates_its_stage(store: EvidenceTextStore) -> None:
@@ -164,7 +153,7 @@ def test_a_changed_prompt_invalidates_its_stage(store: EvidenceTextStore) -> Non
     )
     _write(engine)
     calls = engine.model.calls  # type: ignore[attr-defined]
-    assert "ExtractedTargets" not in calls and "PaperOutline" in calls
+    assert "ExtractedTargets" not in calls and "GuideOutline" in calls
 
 
 def test_a_resumed_run_restores_the_notes_blocking_and_verdicts(
@@ -178,28 +167,28 @@ def test_a_resumed_run_restores_the_notes_blocking_and_verdicts(
 
     store = EvidenceTextStore(tmp_path / "b", None, "")
     with pytest.raises(RuntimeError, match="went away"):
-        _write(_engine(StatefulModel(fail_on="experiments"), store))
+        _write(_engine(StatefulModel(fail_on="usage"), store))
     model = StatefulModel()
     resumed_engine = _engine(model, store)
     resumed = _write(resumed_engine)
 
-    assert resumed.sections == uninterrupted.sections
+    assert resumed.body == uninterrupted.body
     assert resumed.notes == uninterrupted.notes
     assert resumed.blocking == uninterrupted.blocking
     assert resumed_engine.verdicts.entries() == whole.verdicts.entries()
-    # The whole-post fix of the loaded method section ran its registered
+    # The whole-post fix of the loaded deep section ran its registered
     # checks and sent only the sentence it added to the claim check.
-    review_checks = [p for p in model.claim_prompts if "필요 없습니다" in p]
+    review_checks = [p for p in model.claim_prompts if "레플리카로 넘깁니다" in p]
     sent = [s for p in review_checks for _, s in re.findall(r"^(\d+)\. (.*)$", p, re.M)]
-    assert sent and not any("선호를 최적화합니다" in s for s in sent)
+    assert sent and not any("배치하고 프록시가" in s for s in sent)
 
 
 def test_an_interrupted_run_resumes_after_its_last_saved_section(
     store: EvidenceTextStore, tmp_path: Path
 ) -> None:
     with pytest.raises(RuntimeError):
-        _write(_engine(StatefulModel(fail_on="experiments"), store))
-    # The problem and method sections were accepted before the failure.
+        _write(_engine(StatefulModel(fail_on="usage"), store))
+    # The overview and architecture sections were accepted before the failure.
     assert len(_saved(tmp_path, "section")) == 2
     model = StatefulModel()
     prompts: list[str] = []
@@ -211,17 +200,19 @@ def test_an_interrupted_run_resumes_after_its_last_saved_section(
 
     model.text = text  # type: ignore[method-assign]
     _write(_engine(model, store))
-    assert not {"ExtractedTargets", "read", "PaperOutline"} & set(model.calls)
+    assert not {"ExtractedTargets", "read", "GuideOutline"} & set(model.calls)
     drafts = [p for p in prompts if "<problems>" not in p]
-    assert "kind: experiments\n" in drafts[0]
-    assert not any("kind: problem\n" in p or "kind: method\n" in p for p in drafts)
+    assert "kind: usage\n" in drafts[0]
+    assert not any(
+        "kind: overview\n" in p or "kind: architecture\n" in p for p in drafts
+    )
 
 
 def test_a_fresh_run_recomputes_and_still_saves(store: EvidenceTextStore) -> None:
     _write(_engine(StatefulModel(), store))
     fresh = StatefulModel()
     _write(_engine(fresh, FreshStore(store)))
-    assert {"ExtractedTargets", "read", "PaperOutline", "text"} <= set(fresh.calls)
+    assert {"ExtractedTargets", "read", "GuideOutline", "text"} <= set(fresh.calls)
     after = StatefulModel()
     _write(_engine(after, store))
     assert after.calls == []
@@ -229,28 +220,16 @@ def test_a_fresh_run_recomputes_and_still_saves(store: EvidenceTextStore) -> Non
 
 def test_without_a_store_every_stage_runs() -> None:
     model = StatefulModel()
-    engine = EvidencePaperEngine(
-        model,
-        PaperSettings(
-            title_suffix=" 논문 리뷰",
-            language="Korean",
-            post="review",
-            reader_tag="sonnet",
-            min_total_chars=1_000,
-            max_total_chars=2_000,
-        ),
-    )
+    engine = _engine(model, None)
     _write(engine)
-    assert engine.checkpoints is None and "PaperOutline" in model.calls
+    assert engine.checkpoints is None and "GuideOutline" in model.calls
 
 
 # ---- the checkpoint format ------------------------------------------------------
 
 
 def test_the_input_hash_is_stable_and_refuses_unstable_parts() -> None:
-    settings = PaperSettings(
-        title_suffix=" 논문 리뷰", language="Korean", post="review", reader_tag="x"
-    )
+    settings = GuideSettings(language="Korean", title_max_length=70, reader_tag="x")
     assert input_hash(settings, {"b": 1, "a": frozenset({"y", "x"})}) == input_hash(
         settings, {"a": frozenset({"x", "y"}), "b": 1}
     )
@@ -291,7 +270,7 @@ def test_a_checkpoint_that_does_not_fit_its_stage_is_run_again(
         )
     model = StatefulModel()
     _write(_engine(model, store))
-    assert "PaperOutline" in model.calls and "ExtractedTargets" not in model.calls
+    assert "GuideOutline" in model.calls and "ExtractedTargets" not in model.calls
 
 
 def test_a_fresh_runs_store_is_written_but_not_read(tmp_path: Path) -> None:
@@ -384,7 +363,7 @@ def _recomputed(before: dict[str, int], after: dict[str, int]) -> set[str]:
     return {stage for stage, n in after.items() if n > before.get(stage, 0)}
 
 
-DOWNSTREAM = {"section", "review", "tldr", "final"}
+DOWNSTREAM = {"section", "review", "tldr"}
 
 
 def test_a_changed_outline_prompt_recomputes_every_stage_after_it(
@@ -393,18 +372,18 @@ def test_a_changed_outline_prompt_recomputes_every_stage_after_it(
     """The scripted outline comes back the same, so only the chained key
     (the outline stage's inputs and output) tells the sections it changed."""
     _write(_engine(StatefulModel(), store))
-    before = _counts(tmp_path, "review")
+    before = _counts(tmp_path, "guide")
     engine = _engine(StatefulModel(), store)
     engine.post_prompts = engine.post_prompts.__class__(
         **{**engine.post_prompts.__dict__, "outline": "A new outline prompt."}
     )
     _write(engine)
-    after = _counts(tmp_path, "review")
+    after = _counts(tmp_path, "guide")
     assert _recomputed(before, after) == {"outline"} | DOWNSTREAM
     # Every section again, not only the first.
     assert after["section"] == 2 * before["section"]
     calls = engine.model.calls  # type: ignore[attr-defined]
-    assert {"text", "PostReview", "FinalText"} <= set(calls)
+    assert {"text", "PostReview", "ClaimCheck"} <= set(calls)
 
 
 _READER = RoleSpec("reader-v1", "medium", True)
@@ -442,11 +421,11 @@ def test_a_changed_role_model_recomputes_the_stages_that_role_produces(
     import dataclasses
 
     _write(_engine(StatefulModel(), store, roles=ROLES))
-    before = _counts(tmp_path, "review")
+    before = _counts(tmp_path, "guide")
     roles = {**ROLES, role: dataclasses.replace(ROLES[role], **change)}
     model = StatefulModel()
     _write(_engine(model, store, roles=roles))
-    assert _recomputed(before, _counts(tmp_path, "review")) == expected
+    assert _recomputed(before, _counts(tmp_path, "guide")) == expected
     # The evidence is the reader's: it is read from the cache.
     assert "read" not in model.calls
 
@@ -467,20 +446,26 @@ def test_a_changed_reading_model_reads_again(
     assert "read" in model.calls
 
 
-def test_a_changed_paper_recomputes_the_reading_and_every_stage(
+def test_a_changed_docs_page_recomputes_the_reading_and_every_stage(
     store: EvidenceTextStore, tmp_path: Path
 ) -> None:
-    from scholar_lens.domain.evidence import SourceDocument
-    from tests.unit.test_paper_engine import PAPER
+    from tests.unit.test_guide_engine import _blog, _official
 
     _write(_engine(StatefulModel(), store))
-    before = _counts(tmp_path, "review")
+    before = _counts(tmp_path, "guide")
     model = StatefulModel()
-    edited = SourceDocument.from_markdown(
-        "2305.18290", "DPO", "full_text", PAPER + "The loss needs no sampling.\n"
+    docs = _official()
+    edited = docs.from_markdown(
+        docs.paper_id,
+        docs.title,
+        "full_text",
+        docs.text + "\nA batch also caps memory use.\n",
+        figures=[(f.url, f.caption) for f in docs.figures],
+        url=docs.url,
+        authority=docs.authority,
     )
-    asyncio.run(_engine(model, store).write("DPO", edited, abstract="We propose DPO."))
-    after = _counts(tmp_path, "review")
+    _write(_engine(model, store), [edited, _blog()])
+    after = _counts(tmp_path, "guide")
     # The scripted reader records the same evidence from the edited text and
     # the targets come back the same, so the outline (keyed by them) is
     # loaded; every stage that reads the text runs again.

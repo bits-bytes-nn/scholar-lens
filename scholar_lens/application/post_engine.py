@@ -1563,7 +1563,7 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
     def covered_documents(self) -> Sequence[SourceDocument]:
         """The sources whose every section with recorded evidence the
         outline should draw on (none by default: a guide or survey picks
-        from many sources; a paper post covers its paper)."""
+        from many sources; a kind built on one source would name it)."""
         return ()
 
     def cited_elsewhere(self, outline: OutlineT) -> set[str]:

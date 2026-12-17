@@ -2,7 +2,7 @@
 
 > Maintainer design notes, in Korean. The English overview is [architecture.md](./architecture.md); setup is in [getting-started.md](./getting-started.md).
 
-리뷰·요약·가이드·서베이를 하나의 엔진으로 쓰고, 글 종류별 차이는 선언적 명세(`PostSpec`)로만 표현하는 설계입니다. 출력물 품질, 코드·아키텍처 위생, 운영(AWS Well-Architected), 테스트·CI·문서를 함께 다룹니다. 현재 구조는 `docs/design.md`, 재설계와 전환 경과는 `docs/history/`, 평가 결과는 `eval/RESULTS.md`에 있습니다.
+가이드와 서베이를 하나의 엔진으로 쓰고, 글 종류별 차이는 선언적 명세(`PostSpec`)로만 표현하는 설계입니다(리뷰·요약은 sections 엔진이 씁니다, ADR 0005). 출력물 품질, 코드·아키텍처 위생, 운영(AWS Well-Architected), 테스트·CI·문서를 함께 다룹니다. 현재 구조는 `docs/design.md`, 재설계와 전환 경과는 `docs/history/`, 평가 결과는 `eval/RESULTS.md`에 있습니다.
 
 장 번호는 예전 문서를 따릅니다. 1장(배경)과 8장(전환 단계)은 [docs/history/engine-transition.md](./history/engine-transition.md)로 옮겼습니다.
 
@@ -75,7 +75,7 @@ PostSpec ──┐            SourceSet ──┐
 | `post_passes` | 글 전체 검토의 종류와 옵션(실행 예제 추적 등) |
 | `limits` | 수정 회차, 개요 수리 횟수, 한 수정의 편집 수 상한(`max_edits`), 삭제 상한 비율, 앞 절 맥락 크기, 수정이 보는 앞 절 근거 수, 짧은 초안 재요청 비율, 너무 긴 절의 기준 배수(`max_length_share`), 너무 짧은 절의 기준 비율(`min_length_share`, 기본 0.6)과 이를 적용하지 않는 목표 하한(`min_length_floor`, 기본 800자), 항목별 검사 호출 수(`answer_asks`), 깊이별 시각 요소 최소 개수(`min_visuals`), 읽기 에이전트의 후속 턴·재요청 횟수·절 길이, 출처별 근거 개수 범위 |
 
-리뷰·요약·가이드·서베이의 명세는 `domain/specs/`에 데이터로 둡니다. 종류별 프롬프트 본문은 `domain/prompts/`에, 공통 작성 규칙은 `domain/prompts/rules.py` 한 벌에 있습니다. 길이 범위는 실행 설정(`min_total_chars`, `max_total_chars`)이 정합니다.
+가이드·서베이의 명세는 `domain/specs/`에 데이터로 둡니다. 종류별 프롬프트 본문은 `domain/prompts/`에, 공통 작성 규칙은 `domain/prompts/rules.py` 한 벌에 있습니다. 길이 범위는 실행 설정(`min_total_chars`, `max_total_chars`)이 정합니다.
 
 ### 4.1 Verifier 묶음
 
@@ -134,7 +134,7 @@ PostSpec ──┐            SourceSet ──┐
 1. 계획 단계에서 `PostSpec.coverage`의 출처로 핵심 대상을 뽑습니다(구조화 호출 한 번).
 2. 읽기 에이전트는 이 목록을 받아 해당 근거를 먼저 기록합니다.
 3. 개요는 대상마다 근거를 배정합니다. 배정 안 된 대상이 있으면 코드가 개요를 다시 요청합니다. 그 대상을 말할 출처(서베이 계보는 그 계보의 논문)에 근거가 하나도 없으면 어떤 개요도 배정할 수 없으므로 다시 요청하지 않고 PR 메모로 남깁니다. 모든 시도가 대상을 다 배정하지 못하면, 마지막 시도가 구조 규칙을 지켰든 어겼든 구조상 문제없는 개요 중 배정 안 된 대상이 가장 적은 것(같으면 나중 것)을 메모와 함께 씁니다.
-4. 리뷰는 논문의 절도 확인합니다(요약은 골라 쓰는 글이라 제외). 읽기 에이전트가 서로 다른 근거를 2개 이상 기록한 원문 절의 근거를 개요가 하나도 쓰지 않으면, 핵심 대상과 같은 방식으로 개요를 다시 묻고, 마지막 시도에도 남으면 PR 메모로 남깁니다(`domain/coverage.py::unused_source_sections`). 개요 고르기에서는 핵심 대상, 빠진 원문 절, 문장형 제목 순으로 적은 것을 고릅니다.
+4. 원문을 빠짐없이 다뤄야 하는 종류는 그 출처의 절도 확인합니다(`PostEngine.covered_documents`. 리뷰 엔진을 없앤 뒤 지금은 쓰는 종류가 없고, 가이드·서베이는 여러 출처에서 골라 쓰므로 제외). 읽기 에이전트가 서로 다른 근거를 2개 이상 기록한 원문 절의 근거를 개요가 하나도 쓰지 않으면, 핵심 대상과 같은 방식으로 개요를 다시 묻고, 마지막 시도에도 남으면 PR 메모로 남깁니다(`domain/coverage.py::unused_source_sections`). 개요 고르기에서는 핵심 대상, 빠진 원문 절, 문장형 제목 순으로 적은 것을 고릅니다.
 5. TL;DR은 핵심 대상의 근거를 인용해야 합니다.
 6. 마지막에 본문 인용으로 다시 확인합니다.
 
@@ -199,7 +199,7 @@ PostSpec ──┐            SourceSet ──┐
   - 가이드: `WebResearch`(수집·검색), `GuideResearch`, `PackageIndex`, `GuideTools`
   - 리뷰·요약: `PaperOrigin`(arXiv ID·PDF URL), `SectionsWriter`(sections 엔진), `PaperTools`
   - 서베이: `DocumentSource`, `SurveyDocuments`, `SurveyPlanning`, `CandidateSearch`, `PlanIndex`, `ReferenceReader`, `SurveyFinalizer`, `SurveyPlanTools`, `SurveyWriteTools`
-- **sections 엔진**: 리뷰·요약의 두 엔진 중 하나로 `scholar_lens/sections_engine`에 있습니다(ADR 0004). 설정의 `engine` 값으로 근거 장부 엔진과 고릅니다.
+- **sections 엔진**: 리뷰·요약을 쓰는 유일한 엔진으로 `scholar_lens/sections_engine`에 있습니다(ADR 0005). 근거 장부 엔진은 가이드와 서베이만 씁니다.
 - **계층 계약**: import-linter로 고정합니다. 엔트리포인트 외에는 설정 모듈(`configs`)을 읽지 않고, 설정은 생성자 인자로 받습니다.
 
 ### 5.2 AWS Well-Architected
@@ -226,7 +226,7 @@ PostSpec ──┐            SourceSet ──┐
 - **문서**:
   - `docs/design.md`: 단계와 규칙
   - 이 문서: 엔진 정본
-  - `docs/adr/`: 결정 이력(엔진 통합, 평가 절차, 리뷰·요약의 두 엔진)
+  - `docs/adr/`: 결정 이력(엔진 통합, 평가 절차, 리뷰·요약의 엔진)
   - `docs/usage.md`·`docs/getting-started.md`: 사용법과 운영 절차
   - `docs/history/`: 재설계와 엔진 전환 기록
 

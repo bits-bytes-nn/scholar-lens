@@ -301,6 +301,46 @@ class TestDraftChecks:
         )
         assert structure_lost(before, before, max_prose_cut=CUT) == ""
 
+    @staticmethod
+    def _problems(markdown: str, **checks: Any) -> list[str]:
+        return draft_problems(
+            markdown,
+            title="결과",
+            own=["E2"],
+            earlier=(),
+            ledger=_ledger(),
+            earlier_numbers={},
+            figure_urls=(),
+            free_numbers="",
+            **checks,
+        )
+
+    def test_numbers_may_come_from_the_section_the_evidence_is_quoted_from(
+        self,
+    ) -> None:
+        md = (
+            "## 결과\n\nGPT-4 판정에서 DPO는 61%, 다른 설정에서는 58%였습니다 [[E2]].\n"
+        )
+        assert any("58" in p for p in self._problems(md))
+        passages = {("2305.18290", "S3"): "61% ... a 58% win rate in the other setting"}
+        assert not any("58" in p for p in self._problems(md, passages=passages))
+
+    def test_blank_table_cells_are_problems(self) -> None:
+        md = (
+            "## 결과\n\n결과는 아래와 같습니다 [[E2]].\n\n| 모델 | 점수 |\n| --- | --- |\n"
+            "| DPO | 61% [[E2]] |\n| Qwen3 | — |\n| AIME | 논문은 지표를 밝히지 않습니다 |\n"
+        )
+        assert any("blank" in p for p in self._problems(md))
+
+    def test_a_cell_holding_only_markers_is_blank_once_they_go(self) -> None:
+        md = (
+            "## 결과\n\n결과는 아래와 같습니다 [[E2]].\n\n| 모델 | 점수 | 근거 |\n"
+            "| --- | --- | --- |\n| DPO | 61% | [[E2]] |\n"
+        )
+        assert any("only evidence markers" in p for p in self._problems(md))
+        ok = md.replace("| DPO | 61% | [[E2]] |", "| DPO | 61% [[E2]] | 승률 |")
+        assert not any("blank" in p for p in self._problems(ok))
+
 
 class ScriptedModel:
     """Answers each port call from a script; the reader calls the tools."""
@@ -529,18 +569,14 @@ def test_what_a_sentence_means_is_left_to_the_model_checks() -> None:
 
 
 def test_every_artifact_checks_sentence_meaning_with_the_model() -> None:
-    from scholar_lens.domain.prompts import (
-        guide_evidence,
-        paper_evidence,
-        survey_evidence,
-    )
+    from scholar_lens.domain.prompts import guide_evidence, survey_evidence
     from scholar_lens.domain.prompts.rules import (
         CLAIM_SCOPE,
         ILLUSTRATION_MARK,
         SELF_REFERENCE_CHECKS,
     )
 
-    for prompts in (guide_evidence, paper_evidence, survey_evidence):
+    for prompts in (guide_evidence, survey_evidence):
         assert CLAIM_SCOPE in prompts.CLAIM_CHECK_SYSTEM
         assert SELF_REFERENCE_CHECKS in prompts.REVIEW_SYSTEM
         assert ILLUSTRATION_MARK in prompts.WRITER_SYSTEM

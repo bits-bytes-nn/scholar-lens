@@ -26,8 +26,8 @@ Scholar-Lens는 네 종류의 글(리뷰, 요약, 기술 가이드, 논문 서�
 
 | 종류 | `kind` | 입력 | 파이프라인 |
 | --- | --- | --- | --- |
-| 논문 리뷰 | `review` | arXiv ID 또는 PDF URL, 선택적 코드 저장소 | `application/use_cases/paper.py::run_paper` → `sections_engine/explainer.py::PaperReviewer`(기본 `explanation.engine: sections`, 3장) 또는 `application/use_cases/paper.py::write_paper_with_evidence`(`evidence`, 4.4절) |
-| 논문 요약 | `summarize` | arXiv ID 또는 PDF URL | `application/use_cases/paper.py::run_paper` → `sections_engine/summarizer.py::PaperSummarizer`(기본 `summary.engine: sections`, 4.1절) 또는 `application/use_cases/paper.py::write_paper_with_evidence`(`evidence`, 4.4절) |
+| 논문 리뷰 | `review` | arXiv ID 또는 PDF URL, 선택적 코드 저장소 | `application/use_cases/paper.py::run_paper` → `sections_engine/explainer.py::PaperReviewer`(3장) |
+| 논문 요약 | `summarize` | arXiv ID 또는 PDF URL | `application/use_cases/paper.py::run_paper` → `sections_engine/summarizer.py::PaperSummarizer`(4.1절) |
 | 기술 가이드 | `guide` | 문서 URL 목록, 참고 자료 URL(`--reference`), 선택적 검색어 | `application/use_cases/guide.py::run_guide` → `application/use_cases/guide.py::write_guide_with_evidence` |
 | 논문 서베이 계획 | `survey_plan` | 주제, 필수 논문(`--paper`), 연도 범위 | `application/use_cases/survey_plan.py::run_survey_plan` → 계획 파일(JSON, 글 아님) |
 | 논문 서베이 | `survey_write` | 계획 파일(로컬 경로 또는 `s3://`) | `application/use_cases/survey_write.py::run_survey_write` → `write_survey_with_evidence` |
@@ -82,7 +82,7 @@ domain (순수 코드: 모델, 규칙, 검증, Markdown, 프롬프트 본문)
 | `application/ports.py` | 포트: `LanguageModel`, `EvidenceModels`, `TextStore`(별칭 `CheckpointStore`), `ObjectStore`, `BlogSource`, `PostPublisher`, `PackageIndex`, `WebResearch`, `GuideResearch`, `PaperOrigin`, `SectionsWriter`, `SurveyPlanning`, `CandidateSearch`, `PlanIndex`, `ReferenceReader`, `SurveyFinalizer`, `JobQueue`, `RunLedger`, `BilledCosts`, 명령별 `*Tools`, 설정 보기(`RunSettings`) |
 | `application/run.py` | 실행 문맥(`RunContext`: 설정, 블로그, 발행기, 버킷), 결과(`PipelineOutcome`), 공통 발행 단계(`publish_artifact`, `find_published_post`, `refresh_conventions`, 번역 지침 로드, 글 종류 검사) |
 | `application/use_cases/paper.py`, `guide.py`, `survey_plan.py`, `survey_write.py`, `publish.py`, `status.py`, `costs.py` | 명령 하나에 유스케이스 하나: 리뷰·요약, 기술 가이드, 서베이 계획·쓰기, 저장된 글 발행, 원격 작업 상태, 비용 보고 |
-| `application/post_engine.py`, `evidence_writer.py`, `paper_engine.py`, `guide_engine.py`, `survey_engine.py`, `checkpoints.py` | 근거 장부 엔진: 공통 흐름, 읽기·집필·검증·수정, 종류별 훅, 단계 저장점과 재개 |
+| `application/post_engine.py`, `evidence_writer.py`, `guide_engine.py`, `survey_engine.py`, `checkpoints.py` | 근거 장부 엔진(가이드·서베이): 공통 흐름, 읽기·집필·검증·수정, 종류별 훅, 단계 저장점과 재개 |
 | `domain/` | 순수 코드: 근거·개요·명세(`specs/`), 검증기, 편집 트랜잭션, Markdown(`markdown/`), 블로그 규칙(`conventions.py`, `validation.py`), 글 조립(`post_format.py`), 발행 요청(`publishing.py`), 작업 계약(`jobs.py`), 논문·가이드·서베이 모델(`paper/`, `guide/`, `survey/`), 수집 자료(`research.py`, `sources.py`), 모델 목록·가격(`model_registry.py`), 상수(`constants.py`), 프롬프트 본문과 공용 규칙(`prompts/`), 프롬프트 펜스 무력화(`prompt_safety.py`), 호출 단계 문맥(`usage_context.py`) |
 | `adapters/aws/` | S3·SSM(`storage.py`), Batch 제출·조회와 결과 매니페스트(`batch.py`), CloudWatch 지표(`metrics.py`), SNS(`notifications.py`), 세션(`session.py`), 실행 기록·Cost Explorer, 실행 환경 판정 |
 | `adapters/bedrock/` | Strands 모델(`strands_models.py`), 역할별 모델(`role_models.py`), LangChain 모델 팩토리(`chat_models.py`), 프롬프트 템플릿(`prompts/`), 출력 파서, 토큰 집계(`usage.py`), 서베이 호출(`survey_calls.py`) |
@@ -93,7 +93,7 @@ domain (순수 코드: 모델, 규칙, 검증, Markdown, 프롬프트 본문)
 | `adapters/agentcore/` | AgentCore Code Interpreter 샌드박스(`code_interpreter.py`), AgentCore Web Search(`web_search.py`) |
 | `adapters/code/`, `adapters/packages/`, `adapters/http/`, `adapters/retry.py` | 저장소 복제와 코드 요약, PyPI, SSRF 방지·IP 고정 전송·속도 제한, 재시도 정책 |
 | `adapters/files.py`, `adapters/conventions_file.py`, `adapters/checkpoint_version.py` | 로컬 경로와 실행 버킷의 `s3://` 경로 입출력(`Files` 포트), 기준 명세(`assets/post_conventions.yml`) 읽기, 단계 중간 저장점을 만든 코드의 해시 |
-| `sections_engine/` | sections 엔진(리뷰·요약의 두 엔진 중 하나, 4.4절의 근거 장부 엔진과 같은 포트 뒤): 리뷰(`explainer.py`), 요약(`summarizer.py`), 표적 수정 검사(`section_loop.py`), 인용 요약, 메모리 안 코드 색인(`code_index.py`, `InMemoryVectorStore`), 임베딩, 배치 처리, 프롬프트, 포트 구현(`writers.py`) |
+| `sections_engine/` | sections 엔진(리뷰·요약을 쓰는 유일한 엔진, `SectionsWriter` 포트 뒤, 4.4절): 리뷰(`explainer.py`), 요약(`summarizer.py`), 표적 수정 검사(`section_loop.py`), 인용 요약, 메모리 안 코드 색인(`code_index.py`, `InMemoryVectorStore`), 임베딩, 배치 처리, 프롬프트, 포트 구현(`writers.py`) |
 | `scripts/` | CDK 스택(`deploy_infra.py`), CI synth 검사, 비밀값 기록, 블로그 규칙 불일치 검사, 배포 리비전 확인(`deployed_revision.py`), CI와 같은 검사 묶음(`check.sh`) |
 
 ## 2. CLI와 작업 계약
@@ -104,7 +104,7 @@ domain (순수 코드: 모델, 규칙, 검증, Markdown, 프롬프트 본문)
 
 | 명령 | 동작 |
 | --- | --- |
-| `review SOURCE`, `summarize SOURCE` | 논문 산출물을 로컬에서 실행하거나 `--remote`로 제출. `--engine sections|evidence`와 `--max-cost-usd`는 그 실행의 설정을 덮어씀(`entrypoints/runtime.py::with_overrides`; `guide`, `survey write`도 `--max-cost-usd`를 받음. sections 엔진에서는 토큰 상한을 풀어 요청한 비용이 상한이 됨. 유한한 양수만 받음) |
+| `review SOURCE`, `summarize SOURCE` | 논문 산출물을 로컬에서 실행하거나 `--remote`로 제출. `--max-cost-usd`는 그 실행의 비용 상한을 덮어씀(`entrypoints/runtime.py::with_overrides`; `guide`, `survey write`도 받음. 리뷰·요약에서는 토큰 상한을 풀어 요청한 비용이 상한이 됨. 유한한 양수만 받음) |
 | `guide [URL...] [--reference URL]...` | 기술 가이드를 로컬에서 실행하거나 `--remote`로 제출(문서 URL과 참고 자료 URL 중 하나 이상) |
 | `survey plan TOPIC [--paper ID]... [--reference URL]... [--since Y] [--until Y]` | 서베이 계획 파일을 만들거나 `--remote`로 제출(4.3절). 글을 쓰지 않으므로 `--no-pr`가 없습니다 |
 | `survey write --plan PATH_OR_S3_URI [--no-pr]` | 계획 파일로 서베이 글을 쓰거나 `--remote`로 제출(4.3절). `--remote`이면 로컬 계획을 먼저 `<s3_prefix>/surveys/<slug>/plan-<sha256 앞 16자>.json`에 올리고(내용별 키라 덮어쓰지 않음, `application/use_cases/survey_write.py::stage_plan_for_batch`) 그 URI로 제출합니다 |
@@ -132,7 +132,7 @@ stdout에는 JSON 객체 하나만 출력하고 로그는 stderr로 보냅니다
 | `source` | review, summarize | 필수 |
 | `repo_urls`, `parse_pdf` | review, summarize | `[]`, `false` |
 | `paper_author` | review, summarize | 없음. 논문에 소속이 없을 때 쓰는 소속(속성 모델과 OpenAlex 값보다 우선) |
-| `engine` | review, summarize | 없음(설정값). 이 실행의 엔진(`sections`, `evidence`) |
+| `engine` | review, summarize | 없앤 필드(ADR 0005). 대기열에 남은 요청의 `sections`·`null`은 경고하고 버리고, `evidence`는 이유를 밝혀 거부합니다. 다른 종류에 주면 `extra="forbid"`로 거부합니다 |
 | `max_cost_usd` | survey_plan 밖 전체 | 없음(설정값). 이 실행의 비용 상한(USD) |
 | `urls`, `reference_urls`, `search_queries`, `discover_subpages` | guide | `[]`, `[]`(둘 중 하나 이상 필수), `[]`, `true` |
 | `topic`, `paper_ids`, `reference_urls`, `since_year`, `until_year` | survey_plan | `topic` 필수, `[]`, `[]`, 없음, 없음. 다른 종류에 `topic` 등을 주면 거부하고, `since_year`가 `until_year`보다 늦거나 `paper_ids`에 arXiv ID·URL·DOI가 아닌 값, `reference_urls`에 http(s) URL이 아닌 값이 있어도 거부합니다(`domain/survey/plan.py::parse_paper_id`, Batch 제출 전) |
@@ -164,7 +164,7 @@ worker는 SIGTERM을 `SystemExit`로 바꿔(`cli.py::_raise_on_sigterm`) Batch �
 
 ### 2.4 재개와 `publish`
 
-**재개.** 근거 장부 엔진(`application/post_engine.py::PostEngine.staged`, `application/checkpoints.py`)은 핵심 대상, 개요(잘못된 근거·다른 SDK 근거·빈 절을 뺀 뒤), 확정된 절(`verify_and_fix` 뒤), 글 전체 검토 결과, TL;DR, 리뷰·요약의 부제와 설명을 단계마다 저장합니다. 키는 checkpoint 형식 버전(`CHECKPOINT_VERSION`), 글 종류(`PostSpec.name`), 단계 이름, 바로 앞 단계 결과의 해시, 그 단계의 입력(프롬프트 본문, 그 단계가 쓰는 시스템 프롬프트의 해시, 그 단계가 읽는 설정)의 해시입니다. 개요의 입력에는 근거 장부와 핵심 대상이 들어가고, 개요를 다시 묻는 검사가 바뀌면 아래 검사 코드 버전이 저장된 개요와 그 뒤 단계를 다시 계산하게 합니다. 단계 저장본은 검사 코드의 버전(`domain` 패키지와 엔진 모듈 소스의 해시, `adapters/checkpoint_version.py::check_code_version`) 아래 `checkpoints/<버전>/`에 둡니다(`VersionedCheckpoints`). 검사·정리·편집 규칙의 코드가 바뀌면 재개하거나 같은 입력으로 다시 실행해도 저장본을 쓰지 않고 다시 계산하며, 근거 읽기 캐시는 그대로 씁니다. 앞 단계 결과가 키에 들어가므로 입력이 바뀌면 그 단계와 뒤 단계만 다시 계산하고, 키가 입력 해시라 저장본이 있으면 언제나 이어 가도 안전합니다. 저장소는 근거 캐시와 같은 `TextStore`(`adapters/scholarly/survey_documents.py::EvidenceTextStore`, 로컬 디렉터리와 S3 접두부)의 `checkpoints/<kind>/<stage>/` 영역입니다(포트 `TextStore`, 별칭 `CheckpointStore`). Batch 재시도는 새 컨테이너에서 같은 설정으로 같은 S3 위치를 읽으므로 그대로 이어 갑니다. 작업 역할의 S3 권한(`<s3_prefix>/*`)이 이 영역을 포함합니다. 단, `engine: evidence`인 리뷰·요약은 그림 분석과 코드 요약이 실행마다 새로 만든 모델 출력이고 읽기 캐시 키가 그 텍스트를 해시하므로, 다시 실행하면 논문을 다시 읽고 그 뒤 단계도 다시 계산합니다(S3에서 같은 논문·버전의 읽기 캐시가 실행마다 다른 키로 쌓인 것으로 확인, 2026-12-16).
+**재개.** 근거 장부 엔진(`application/post_engine.py::PostEngine.staged`, `application/checkpoints.py`)은 핵심 대상, 개요(잘못된 근거·다른 SDK 근거·빈 절을 뺀 뒤), 확정된 절(`verify_and_fix` 뒤), 글 전체 검토 결과, TL;DR을 단계마다 저장합니다(가이드·서베이. 리뷰·요약의 sections 엔진은 단계를 저장하지 않음). 키는 checkpoint 형식 버전(`CHECKPOINT_VERSION`), 글 종류(`PostSpec.name`), 단계 이름, 바로 앞 단계 결과의 해시, 그 단계의 입력(프롬프트 본문, 그 단계가 쓰는 시스템 프롬프트의 해시, 그 단계가 읽는 설정)의 해시입니다. 개요의 입력에는 근거 장부와 핵심 대상이 들어가고, 개요를 다시 묻는 검사가 바뀌면 아래 검사 코드 버전이 저장된 개요와 그 뒤 단계를 다시 계산하게 합니다. 단계 저장본은 검사 코드의 버전(`domain` 패키지와 엔진 모듈 소스의 해시, `adapters/checkpoint_version.py::check_code_version`) 아래 `checkpoints/<버전>/`에 둡니다(`VersionedCheckpoints`). 검사·정리·편집 규칙의 코드가 바뀌면 재개하거나 같은 입력으로 다시 실행해도 저장본을 쓰지 않고 다시 계산하며, 근거 읽기 캐시는 그대로 씁니다. 앞 단계 결과가 키에 들어가므로 입력이 바뀌면 그 단계와 뒤 단계만 다시 계산하고, 키가 입력 해시라 저장본이 있으면 언제나 이어 가도 안전합니다. 저장소는 근거 캐시와 같은 `TextStore`(`adapters/scholarly/survey_documents.py::EvidenceTextStore`, 로컬 디렉터리와 S3 접두부)의 `checkpoints/<kind>/<stage>/` 영역입니다(포트 `TextStore`, 별칭 `CheckpointStore`). Batch 재시도는 새 컨테이너에서 같은 설정으로 같은 S3 위치를 읽으므로 그대로 이어 갑니다. 작업 역할의 S3 권한(`<s3_prefix>/*`)이 이 영역을 포함합니다.
 
 뒤 단계가 읽는 작성기 상태는 다음과 같이 복원합니다. PR 메모, 차단 문제, 사실 확인 판정(`VerdictCache`)은 단계마다 그 단계가 더한 것을 함께 저장해 순서대로 다시 넣습니다(`WriterState`). 절에 등록된 검사(글 전체 수정이 실행하는 검증기 묶음)는 개요, 근거 장부, 앞 절로 작성기와 같은 코드로 다시 만들고, 그 검사가 읽는 원문 구간은 저장한 초안으로 다시 계산합니다. 불러온 절은 다시 검사하지 않습니다. 비용 상한(`max_cost_usd`)은 현재 시도의 지출만 셉니다(`adapters/bedrock/usage.py::TokenUsageTracker._count`). 불러온 단계는 호출이 없으므로 다시 세지 않고, 상한에 걸려 멈춘 실행을 재개하면 남은 단계에 상한만큼 더 쓸 수 있습니다. `--fresh`(`JobRequest.fresh`, `RunContext.fresh`)는 근거 캐시와 checkpoint를 읽지 않고 쓰기만 하는 저장소(`FreshStore`)를 씁니다. 그래서 그 실행의 결과는 다음 실행이 이어 쓸 수 있습니다.
 
@@ -172,7 +172,7 @@ worker는 SIGTERM을 `SystemExit`로 바꿔(`cli.py::_raise_on_sigterm`) Batch �
 
 ## 3. 리뷰 워크플로
 
-이 장은 리뷰의 기본 엔진(`explanation.engine: sections`)입니다. `evidence` 엔진은 4.4절에 있습니다. `sections_engine/explainer.py::PaperReviewer.run`은 계획 → 보강 → 집필·검수 → 편집 → 마무리 다섯 단계입니다. 독자는 일반 DS/MLE로 고정하며(`adapters/bedrock/prompts/base.py`의 `READER_PROFILE`), 모든 단계가 같은 독자 정의를 공유합니다.
+이 장은 리뷰를 쓰는 sections 엔진입니다(4.4절). `sections_engine/explainer.py::PaperReviewer.run`은 계획 → 보강 → 집필·검수 → 편집 → 마무리 다섯 단계입니다. 독자는 일반 DS/MLE로 고정하며(`adapters/bedrock/prompts/base.py`의 `READER_PROFILE`), 모든 단계가 같은 독자 정의를 공유합니다.
 
 ### 3.1 계획
 
@@ -246,7 +246,7 @@ LLM 라우팅 호출 없이 계획을 따릅니다(`PaperReviewer._enrich`). 참
 
 ### 4.1 요약
 
-요약의 기본 엔진(`summary.engine: sections`)입니다(`evidence` 엔진은 4.4절). `sections_engine/summarizer.py::PaperSummarizer.summarize`는 파싱한 논문 전체(컨텍스트에 맞게 자름)와 코드베이스 요약으로 한 번 호출하고, 한국어 요약이 너무 길면 줄이는 호출을 한 번 더 합니다(`_shorten_if_long`, 구조가 깨지면 원문 유지). 그 뒤에도 게시를 막는 문제(`domain/quality_gate.py::publish_blockers`)가 남으면 그 문제만 고치는 표적 수정 호출을 한 번 합니다(`_fix_blockers`, `PaperSummaryFixPrompt`, 지시는 `sections_engine/section_loop.py::TARGETED_FIX`). 고친 글은 문제가 줄고 새 종류가 생기지 않으며 구조를 잃지 않을 때만(`sections_engine/section_loop.py::lost_structure`) 쓰고, 아니면 원문을 두어 발행 검증이 문제를 알립니다. 마지막으로 요약 전체를 논문과 대조하고(`_checked_claims`, `summary.check_claims`, 요약 모델), 문제가 나오면 표적 수정을 한 번 더 한 뒤 다시 대조해 문제가 줄었을 때만 씁니다(3.5절 본문 대조와 같은 규칙). 출력 태그는 `subtitle`, `description`, `summary`, `urls`입니다. 다시 요청하는 단계가 없으므로 TL;DR(앞 인용문)의 수치가 논문에 없거나 설명이 규칙(3.5)을 어기면 PR 메모로 남기고, 마크업이 있거나 페이지 `<title>`보다 길지 않은 설명은 버립니다. 요약은 `> **요약:**` 인용문과 `##` 절 다섯 개(연구 배경, 제안 방법, 구현 방식, 실험 결과, 의의와 한계)로 이루어지고, 실증 논문이면 결과 절에 무게를 둡니다. `domain/post_format.py::summary_with_tldr`가 앞의 인용문을 `## TL;DR` 절로 바꿔 블로그 규칙에 맞춥니다.
+요약을 쓰는 sections 엔진입니다(4.4절). `sections_engine/summarizer.py::PaperSummarizer.summarize`는 파싱한 논문 전체(컨텍스트에 맞게 자름)와 코드베이스 요약으로 한 번 호출하고, 한국어 요약이 너무 길면 줄이는 호출을 한 번 더 합니다(`_shorten_if_long`, 구조가 깨지면 원문 유지). 그 뒤에도 게시를 막는 문제(`domain/quality_gate.py::publish_blockers`)가 남으면 그 문제만 고치는 표적 수정 호출을 한 번 합니다(`_fix_blockers`, `PaperSummaryFixPrompt`, 지시는 `sections_engine/section_loop.py::TARGETED_FIX`). 고친 글은 문제가 줄고 새 종류가 생기지 않으며 구조를 잃지 않을 때만(`sections_engine/section_loop.py::lost_structure`) 쓰고, 아니면 원문을 두어 발행 검증이 문제를 알립니다. 마지막으로 요약 전체를 논문과 대조하고(`_checked_claims`, `summary.check_claims`, 요약 모델), 문제가 나오면 표적 수정을 한 번 더 한 뒤 다시 대조해 문제가 줄었을 때만 씁니다(3.5절 본문 대조와 같은 규칙). 출력 태그는 `subtitle`, `description`, `summary`, `urls`입니다. 다시 요청하는 단계가 없으므로 TL;DR(앞 인용문)의 수치가 논문에 없거나 설명이 규칙(3.5)을 어기면 PR 메모로 남기고, 마크업이 있거나 페이지 `<title>`보다 길지 않은 설명은 버립니다. 요약은 `> **요약:**` 인용문과 `##` 절 다섯 개(연구 배경, 제안 방법, 구현 방식, 실험 결과, 의의와 한계)로 이루어지고, 실증 논문이면 결과 절에 무게를 둡니다. `domain/post_format.py::summary_with_tldr`가 앞의 인용문을 `## TL;DR` 절로 바꿔 블로그 규칙에 맞춥니다.
 
 ### 4.2 기술 가이드
 
@@ -317,28 +317,23 @@ OpenAlex는 arXiv 시대 ML 논문의 인용 수를 크게 적게 세고(실측:
 
 모델 호출은 `adapters/bedrock/strands_models.py::StrandsLanguageModel`(Strands `BedrockModel`, 종류별 응용 추론 프로필, botocore 재시도 1회와 응답 스트림 안의 스로틀까지 다루는 Strands 재시도 최대 3회(시도당 요청 최대 6번), 콘텐츠 필터에 막힌 답은 같은 모델로 두 번 더, 사고 없이 한 번, 역할의 대체 모델로 한 번 더 시도, 시스템 프롬프트·도구·대화 캐시)이 하고, 호출마다 단계(`read`, `outline`, `draft`, `verify`, `review`, `fix`) 사용량을 `TokenUsageTracker.record`로 남깁니다. 평가 실행은 `SCHOLAR_LENS_CONFIG`로 다른 설정 파일을 지정합니다.
 
-### 4.4 리뷰·요약의 근거 장부 엔진
+### 4.4 리뷰·요약의 엔진
 
-`explanation.engine: evidence`(리뷰)나 `summary.engine: evidence`(요약)이면 3장·4.1절 대신 근거 장부 엔진이 글을 씁니다(`application/use_cases/paper.py::_generate_review`·`_generate_summary` → `application/use_cases/paper.py::write_paper_with_evidence` → `application/paper_engine.py::EvidencePaperEngine`). 기본값은 두 설정 모두 `sections`입니다. 수집(논문 소스, 파싱, 코드 저장소)은 같고, 인용 요약(`CitationSummarizer`)은 `sections` 리뷰만 만듭니다(`_prepare_paper_data(needs_citations=…)`). 평가 결과는 `eval/RESULTS.md` 4절입니다.
+리뷰와 요약은 sections 엔진만 씁니다(3장, 4.1절, ADR 0005). 근거 장부 엔진으로 리뷰·요약을 쓰던 경로(`explanation.engine: evidence`, `summary.engine: evidence`)는 2026-12-17에 없앴습니다. 블라인드 비교 14쌍에서 모두 졌고(`eval/RESULTS.md` 8–9절), 그 경로로 게시한 글이 없었으며, 그림 분석이 실행마다 새로 만들어져 재개도 되지 않았습니다. 예전 설정의 `engine`, `reader_model_id`, `min_total_chars`, `max_total_chars`, `chars_per_reader`는 경고를 남기고 무시합니다(`configs/config.py::_RETIRED_PAPER_ENGINE_KEYS`). 대기열에 남은 요청의 `"engine": "sections"`는 경고와 함께 버리고, `"engine": "evidence"`는 이유를 밝혀 거부합니다(`domain/jobs.py::JobRequest._drop_legacy_engine`).
 
-1. **출처 문서**(`application/use_cases/paper.py::paper_documents`): 파싱한 논문 본문이 권한 `official`인 출처 문서 하나가 되고, 그림은 본문의 이미지 마커에서 가져옵니다. 코드베이스 요약이 있으면 `reference` 권한의 문서(`<arXiv ID>-code`)로 더합니다.
-2. **읽기**(역할 `read` = `reader_model_id`, 기본 Sonnet 5.5): 논문의 절을 연속한 묶음(리뷰 약 15,000자, 요약 약 40,000자, `reading_groups`)으로 나누고 묶음마다 Strands 에이전트 하나가 근거를 기록합니다(24턴, 50만 토큰, 동시 4개). 리뷰는 10–25개, 요약은 6–12개 안팎을 기록하라고 지시하며, 코드·설정 종류의 근거는 받지 않습니다(`_no_code_or_settings`). 기록은 서베이처럼 코드가 원문과 대조합니다(4.3.1절 4단계).
-3. **개요**(역할 `outline`: 리뷰는 `paper_planning_model_id`에 effort `planning_effort`, 요약은 `summary_model_id`에 effort `high`): 근거 하나를 한 절에 배정합니다. 코드가 먼저 보정하고(`domain/paper/evidence_paper.py::repair_paper_outline`) 절 순서(TL;DR 하나로 시작, 문제 하나, 방법·구현, 실험, 분석, 한계와 시사점 하나로 끝), 방법 절 유무, 수치 근거가 있으면 실험 절, 절 수 상한(리뷰는 `explanation.max_sections`, 요약은 6), 근거 중복·누락을 검사해(`paper_outline_problems`) 두 번까지 다시 묻습니다. 요약은 TL;DR과 고정된 다섯 절(연구 배경, 제안 방법, 구현 방식, 실험 결과, 의의와 한계, `SUMMARY_SECTIONS`)입니다. 그다음 배정된 근거를 인용문과 다시 대조해(`wrong_evidence`) 틀린 근거를 개요에서 뺍니다.
-4. **길이**(`domain/post_spec.py::depth_targets`): 절마다 깊이별 크기(`domain/lengths.py::DEPTH_CHARS`)를 `[min_total_chars, max_total_chars]`(리뷰 25,000–55,000, 요약 2,500–4,500, 한국어 산문 글자 수) 안으로 맞춥니다.
-5. **집필, 검증, 수정**(역할 `write` = 리뷰 `paper_synthesis_model_id`·요약 `summary_model_id`, 콘텐츠 필터에 막히면 `reader_model_id`. 검증은 역할 `evaluate` = 리뷰 `paper_evaluation_model_id`·요약 `summary_model_id`): 서베이·가이드와 같은 반복입니다(4.3.1절 7–8단계, 4.5절). 절은 자기 근거와 그 근거가 나온 원문 절(최대 40,000자)을 받습니다. 절을 다 쓰면 글 전체를 한 번 검토하고(`application/post_engine.py::PostEngine.review_post`), TL;DR은 마지막에 절의 근거와 첫머리로 씁니다(리뷰는 고정 질문 네 개를 `###`로, `tldr_problems`).
-6. **마무리**(`_final`, 역할 `evaluate`): 부제와 검색 설명을 만들고, 설명은 `description_problems`로 확인해 한 번 다시 묻습니다. 그래도 어기면 비우고 PR 메모를 남깁니다. 내려받을 수 없는 원격 그림은 두 엔진 모두 쓰기 전에 논문의 그림 목록에서 빼고 메모로 남깁니다(`application/use_cases/paper.py::servable_paper`, 확인은 `adapters/github/publisher.py::unservable`이 4개씩, 일시적 오류는 다시 시도, 순서가 온 뒤 180초 안에 확인하지 못한 그림도 뺌). 본문의 그림 표지도 함께 지워 `sections` 엔진의 그림 목록에서도 빠집니다. 그림 목록이 바뀌면 읽기 프롬프트의 개요도 바뀌어 그 논문의 근거는 다시 읽습니다. 결과는 `sections` 엔진과 같은 형태(`ReviewText`, 요약 결과 dict)로 `domain/post_format.py`가 조립합니다.
+유스케이스(`application/use_cases/paper.py::run_paper`)는 논문을 읽고(리뷰만 인용 요약과 코드 색인을 만듦, `bootstrap.py::PaperToolkit.inputs`) `SectionsWriter` 포트로 리뷰나 요약을 받아 `domain/post_format.py`로 조립합니다. 내려받을 수 없는 원격 그림은 쓰기 전에 논문의 그림 목록과 본문의 그림 표지에서 빼고 메모로 남깁니다(`application/use_cases/paper.py::servable_paper`, 확인은 `adapters/github/publisher.py::unservable`이 4개씩, 일시적 오류는 다시 시도, 순서가 온 뒤 180초 안에 확인하지 못한 그림도 뺌). sections 엔진은 단계를 저장하지 않으므로 `--fresh`는 리뷰·요약에 효과가 없고, 그렇게 PR 메모로 알립니다.
 
-`max_total_tokens`와 `min_quality_score`, `max_synthesis_attempts`, `max_edit_rounds`는 `sections` 엔진만 씁니다. 추정 비용 상한 `explanation.max_cost_usd`(기본 $40)·`summary.max_cost_usd`(기본 $12)는 두 엔진에 모두 걸립니다(4.5절, 11장).
+추정 비용 상한은 `explanation.max_cost_usd`(기본 $40)·`summary.max_cost_usd`(기본 $12)이고, sections 엔진이 쓰기 호출마다 `max_total_tokens`와 함께 확인합니다(8.3절).
 
 ### 4.5 근거 장부 엔진 공통
 
-가이드(4.2절 5단계), 서베이 쓰기(4.3.1절), `engine: evidence`인 리뷰·요약(4.4절)은 같은 핵심(`application/evidence_writer.py::EvidenceWriter`)을 씁니다. 읽기 에이전트의 기록을 코드가 원문과 대조하고(`domain/evidence.py::evidence_problems`), 절은 자기 근거로 쓰고, 코드 검사·주장 대조·검토로 문제를 모아 지목된 문장만 고칩니다(`verify_and_fix`). 각 엔진은 개요와 프롬프트(`domain/prompts/paper_evidence.py`, `domain/prompts/guide_evidence.py`, `domain/prompts/survey_evidence.py`)만 따로 둡니다.
+가이드(4.2절 5단계)와 서베이 쓰기(4.3.1절)는 같은 핵심(`application/evidence_writer.py::EvidenceWriter`)을 씁니다. 읽기 에이전트의 기록을 코드가 원문과 대조하고(`domain/evidence.py::evidence_problems`), 절은 자기 근거로 쓰고, 코드 검사·주장 대조·검토로 문제를 모아 지목된 문장만 고칩니다(`verify_and_fix`). 각 엔진은 개요와 프롬프트(`domain/prompts/guide_evidence.py`, `domain/prompts/survey_evidence.py`)만 따로 둡니다.
 
-**역할과 effort.** 네 역할(`read`, `outline`, `write`, `evaluate`)은 `adapters/bedrock/role_models.py::role_model`로 만들고, 응용 추론 프로필이 배포되어 있으면 그 프로필로 호출합니다(10장 비용 할당). 개요 역할은 리뷰가 `explanation.planning_effort`, 요약·가이드·서베이가 effort `high`를 쓰고(`application/use_cases/paper.py`, `application/use_cases/guide.py`, `application/use_cases/survey_write.py`), 나머지 역할은 해당 섹션의 `thinking_effort`를 씁니다.
+**역할과 effort.** 네 역할(`read`, `outline`, `write`, `evaluate`)은 `adapters/bedrock/role_models.py::role_model`로 만들고, 응용 추론 프로필이 배포되어 있으면 그 프로필로 호출합니다(10장 비용 할당). 개요 역할은 가이드·서베이 모두 effort `high`를 쓰고(`bootstrap.py::GuideToolkit`, `SurveyWriteToolkit`), 나머지 역할은 해당 섹션의 `thinking_effort`를 씁니다.
 
 **인용 표시.** 사실을 말하는 문장은 끝에 근거 ID를 `[[E12]]`(여럿이면 `[[E12, E15]]`)로 붙입니다. 글쓴이가 만든 예시(가상의 입력, 가정한 수치)는 그렇다고 문장에 밝히고 근거 ID 대신 `[[EX]]`로 끝내며(`domain/prompts/rules.py::ILLUSTRATION_MARK`), 코드 검사는 이 문장의 수치를 근거와 대조하지 않습니다(`domain/evidence_draft.py::EXAMPLE_MARK`). 대상의 결과·기본값·측정값을 `[[EX]]` 문장에 쓰면 안 되며, 주장 대조는 근거가 주지 않은 결과·기본값·동작을 말하는 `[[EX]]` 문장을 근거 없음으로 봅니다. 두 표시는 게시 전에 코드가 지웁니다(서베이는 `[[E…]]`를 인용 키로 바꿈, 4.3.1절 9단계).
 
-**가이드 출처 ID.** 가이드의 출처 문서는 권한별 접두어와 번호를 받습니다(`application/use_cases/guide.py::_PREFIX`, 접두어 `domain/guide/evidence_guide.py::SOURCE_ID_PREFIX`): 공식 문서 `src-D1`, 참고 자료 `src-R1`, 서드파티 `src-W1`, 이전 버전 문서 `src-O1`. 논문 글의 출처 ID는 `Paper.arxiv_id`(코드 요약은 `<ID>-code`), 서베이는 계획의 논문 ID입니다.
+**가이드 출처 ID.** 가이드의 출처 문서는 권한별 접두어와 번호를 받습니다(`application/use_cases/guide.py::_PREFIX`, 접두어 `domain/guide/evidence_guide.py::SOURCE_ID_PREFIX`): 공식 문서 `src-D1`, 참고 자료 `src-R1`, 서드파티 `src-W1`, 이전 버전 문서 `src-O1`. 서베이의 출처 ID는 계획의 논문 ID입니다.
 
 **의미 판단은 프롬프트가.** 문장이 글 자신의 입력이나 작성 과정을 말하는지(근거, 제공 자료, 표 값의 출처, "문서에 따르면"), 출처가 무엇을 말하지 않는다는 부재 주장, 앞 절에 없는 내용을 가리키는 문장은 정규식으로 찾지 않습니다. 한국어 문장형 제목은 끝말이 서술어 어미인지로 코드가 찾고(`domain/markdown/lint.py::sentence_headings`, 기본형 동사처럼 명사와 구분되지 않는 끝은 검토 프롬프트에 맡깁니다), 개요 제목이 문장이면 다시 묻되 실행을 막지는 않고 PR 메모로 남깁니다. 부재 주장과 `[[EX]]` 문장의 범위는 주장 대조 프롬프트(`domain/prompts/rules.py::CLAIM_SCOPE`)가, 자기 지칭(`sources`)·문장형 제목과 반복 문형(`style`)·근거 없는 앞 절 참조(`flow`)는 검토 프롬프트(`SELF_REFERENCE_CHECKS`)가 판단합니다. 코드는 수치, 근거 ID, 절 배정, 그림, 구조처럼 결정적으로 확인할 수 있는 것만 검사합니다(`domain/evidence_draft.py`).
 
@@ -346,7 +341,6 @@ OpenAlex는 arXiv 시대 ML 논문의 인용 수를 크게 적게 세고(실측:
 
 | 엔진 | 로컬 | S3 | 키에 들어가는 값 |
 | --- | --- | --- | --- |
-| 리뷰·요약 | `papers/paper-evidence/evidence/<논문 ID>/…` | `<prefix>/papers/evidence/<논문 ID>/…` | 읽기 묶음 텍스트의 SHA-256 앞 12자, 묶음 번호, `PAPER_READER_VERSION`, 읽기 모델, 언어, 글 종류(`review`·`summary`) |
 | 가이드 | `papers/guide-evidence/evidence/<URL 해시>-<텍스트 해시>/…` | `<prefix>/guides/evidence/…` | 페이지 URL의 SHA-256 앞 16자, 텍스트 SHA-256 앞 12자, `GUIDE_READER_VERSION`, 읽기 모델, 언어, 출처 권한 |
 | 서베이 | `papers/survey-evidence/evidence/<논문 ID>/…` | `<prefix>/surveys/evidence/<논문 ID>/…` | 원문 텍스트의 SHA-256 앞 12자, `READER_VERSION`, 읽기 모델, 언어, 역할(`core`·`supporting`), 원문 종류 |
 
@@ -392,7 +386,7 @@ OpenAlex는 arXiv 시대 ML 논문의 인용 수를 크게 적게 세고(실측:
 
 ### 5.5 코드 저장소
 
-`adapters/code/retriever.py::CodeRetriever`는 저장소를 얕게(depth 1, 단일 브랜치, 심볼릭 링크 제외) 시간 제한을 두고 clone합니다. 가상환경·벤더 디렉터리와 저장소 밖을 가리키는 파일은 건너뛰고, 코드베이스 요약을 만들고, 그 색인을 검색하는 생성기(`sections` 리뷰 엔진)일 때만 Python 파일을 청크로 나눠(청크마다 분석 모델 호출 한 번) Titan 임베딩으로 `langchain_core`의 `InMemoryVectorStore` 색인(코사인 유사도)을 만듭니다(`bootstrap.py::PaperToolkit.inputs`). 요약과 `evidence` 리뷰는 코드베이스 요약만 씁니다. 색인은 실행마다 메모리에서만 만들고 저장하지 않습니다. 코드 분석 실패는 "코드 없음"으로, 색인 실패는 "코드 검색 없음"으로 처리하고 PR 노트에 남깁니다. 리뷰 절의 인용 요약이나 코드 검색이 실패해도 그 절은 그것 없이 쓰고 PR 노트에 남깁니다.
+`adapters/code/retriever.py::CodeRetriever`는 저장소를 얕게(depth 1, 단일 브랜치, 심볼릭 링크 제외) 시간 제한을 두고 clone합니다. 가상환경·벤더 디렉터리와 저장소 밖을 가리키는 파일은 건너뛰고, 코드베이스 요약을 만들고, 리뷰일 때만 Python 파일을 청크로 나눠(청크마다 분석 모델 호출 한 번) Titan 임베딩으로 `langchain_core`의 `InMemoryVectorStore` 색인(코사인 유사도)을 만듭니다(`bootstrap.py::PaperToolkit.inputs`). 요약은 코드베이스 요약만 씁니다. 색인은 실행마다 메모리에서만 만들고 저장하지 않습니다. 코드 분석 실패는 "코드 없음"으로, 색인 실패는 "코드 검색 없음"으로 처리하고 PR 노트에 남깁니다. 리뷰 절의 인용 요약이나 코드 검색이 실패해도 그 절은 그것 없이 쓰고 PR 노트에 남깁니다.
 
 ### 5.6 웹 조사
 
@@ -519,16 +513,18 @@ PR 본문(`build_pr_body`)에는 논문 ID, PDF URL, 파싱 방식, 글자 수, 
 
 ### 8.1 모델과 호출
 
-`sections` 엔진과 보조 단계(그림 분석, 속성·인용 추출, 코드 분석, 가이드 관련성·분류, 서베이 계획·마무리)는 `adapters/bedrock/chat_models.py::BedrockLanguageModelFactory.get_model`이 만드는 `ChatBedrockConverse`로 호출하고, 근거 장부 엔진은 `adapters/bedrock/strands_models.py`의 Strands 모델로 호출합니다(4.4·4.5절). 팩토리는 리전별 inference profile을 찾아 캐시합니다. 프로필 조회 자체가 실패하면 기본 ID로 대체하지 않고 오류를 냅니다. 모델 특성은 `domain/model_registry.py`의 레지스트리에 있습니다.
+`sections` 엔진과 보조 단계(그림 분석, 속성·인용 추출, 코드 분석, 가이드 관련성·분류, 서베이 계획·마무리)는 `adapters/bedrock/chat_models.py::BedrockLanguageModelFactory.get_model`이 만드는 `ChatBedrockConverse`로 호출하고, 근거 장부 엔진은 `adapters/bedrock/strands_models.py`의 Strands 모델로 호출합니다(4.5절). 팩토리는 리전별 inference profile을 찾아 캐시합니다. 프로필 조회 자체가 실패하면 기본 ID로 대체하지 않고 오류를 냅니다. 모델 특성은 `domain/model_registry.py`의 레지스트리에 있습니다.
 
 | 모델 | 단계 기본값 |
 | --- | --- |
 | Claude Opus 5.5 | 리뷰 계획·집필·검수·편집·마무리, 요약, 가이드 개요·작성·평가, 서베이 개요·작성·평가 |
-| Claude Sonnet 5.5 | 인용 추출, 근거 장부 엔진의 읽기(리뷰·요약 `reader_model_id`, 가이드 `synopsis_model_id`, 서베이 `card_model_id`) |
+| Claude Sonnet 5.5 | 인용 추출, 근거 장부 엔진의 읽기(가이드 `synopsis_model_id`, 서베이 `card_model_id`) |
 | Claude Haiku 5.5 | 그림 분석, 속성 추출, 인용 요약, 코드 분석, 가이드 관련성·분류 |
 | Claude Fable 5.1 | 선택 사항 |
 
-`uses_adaptive_thinking` 모델(위 네 모델 모두)에는 설정한 effort(`output_config.effort`)를 보내고, 사고를 켠 호출(`enable_thinking`)에는 `thinking: {type: adaptive}`도 보내며, temperature는 보내지 않습니다. 구형 모델은 `budget_tokens` 방식을 씁니다. 호출당 출력 상한 기본값은 64,000토큰(`DEFAULT_MAX_TOKENS`)입니다.
+`model_family: gpt`(기본값 `claude`)는 OpenAI 모델로 바꿉니다(`domain/model_registry.py::FAMILY_EQUIVALENTS`). 설정에 적었든 기본값이든 Claude 5.5 Opus는 GPT-6.2 Astra, Sonnet은 GPT-6.2 Sol, Haiku는 GPT-6 Luna가 되고, 그 밖의 모델 ID(이전 Claude, 특정 GPT)는 그대로 둡니다. 등록한 GPT 모델은 GPT-6.3 Astra, 6.2 Astra, 6.2 Sol, 6.1 Terra, 6 Luna이고 가격은 Bedrock Global CRIS 표준 요금입니다(272K 입력 토큰을 넘으면 긴 프롬프트 요금). GPT-6.3 Astra는 새 계정에 토큰 할당량이 0이라 기본 대응에서 빼 두었고, 할당량을 받은 뒤 모델 ID로 직접 지정합니다. bedrock-runtime의 GPT는 교차 리전 프로필(`global.`·`us.`)로만 호출하고, 응용 추론 프로필(비용 태그)은 Converse에서 씁니다.
+
+GPT 모델(`reasoning_effort_field`)에는 effort를 `reasoning.effort`로 보내고(항상 추론하며 low·medium·high·xhigh·max를 받음) temperature와 Anthropic 필드는 보내지 않습니다. CountTokens를 지원하지 않으므로 긴 입력은 글자 수 추정(`_FALLBACK_CHARS_PER_TOKEN`)으로 자릅니다. 캐시 지점은 보내지만 GPT는 무시하고 Bedrock이 접두어를 암묵적으로 캐시합니다(쓰기·읽기 토큰은 따로 보고되며 입력 요금의 1.25배·0.05배로 셈). Strands의 캐시 설정은 GPT에 쓰지 않고, 응용 추론 프로필 ARN으로 부를 때도 추론 기록 재전송 규칙은 원래 모델 기준으로 정합니다(GPT는 자기 `reasoningText`를 다시 받지 않음). `uses_adaptive_thinking` 모델(위 네 Claude 모델 모두)에는 설정한 effort(`output_config.effort`)를 보내고, 사고를 켠 호출(`enable_thinking`)에는 `thinking: {type: adaptive}`도 보내며, temperature는 보내지 않습니다. 구형 모델은 `budget_tokens` 방식을 씁니다. 호출당 출력 상한 기본값은 64,000토큰(`DEFAULT_MAX_TOKENS`)입니다.
 
 ### 8.2 재시도와 제한 시간
 
@@ -536,7 +532,7 @@ PR 본문(`build_pr_body`)에는 논문 ID, PDF URL, 파싱 방식, 글자 수, 
 
 ### 8.3 예산과 비용
 
-`adapters/bedrock/usage.py::TokenUsageTracker`가 콜백으로 모든 호출의 토큰을 모델별로 모으고, 레지스트리의 1M 토큰당 단가로 비용을 추정합니다(`estimated_cost_usd`). 단가는 Anthropic 목록가이며 Bedrock 청구액과 다를 수 있습니다. `TokenBudgetGuard`는 단계마다 `max_total_tokens`와 추정 비용 상한(`explanation.max_cost_usd`, `summary.max_cost_usd`)을 검사해 넘으면 `TokenBudgetExceeded`로 멈춥니다. 멈춤 메시지는 올릴 설정과 재개 방법을 알립니다(`domain/usage.py::cost_ceiling_message`). 서베이 계획의 `survey.max_total_tokens`는 소프트 상한입니다. 상한에 이르면 수정 호출을 건너뛰고, 하드 상한(소프트 상한의 1.5배, `domain/constants.py::HARD_BUDGET_MULTIPLE`)을 넘으면 중단합니다(두 검사 모두 `TokenBudgetGuard`의 `_over_soft_token_budget`, `_enforce_hard_token_budget`, 4.3절). 근거 장부 엔진(가이드, 서베이 쓰기, `engine: evidence`인 리뷰·요약, 4.5절)은 토큰 대신 호출마다 추정 비용을 검사해, `tech_guide.max_cost_usd`, `survey.write_max_cost_usd`, `explanation.max_cost_usd`, `summary.max_cost_usd`를 넘으면 `TokenBudgetExceeded`로 멈춥니다(`adapters/bedrock/usage.py::TokenUsageTracker._count`). 비용 지표는 실행이 끝날 때 한 번 보내므로, 비용 경보(11절)는 이미 쓴 비용을 알릴 뿐 실행을 멈추지 못합니다. 실행 중 상한은 위 토큰 예산과 비용 상한이 맡습니다.
+`adapters/bedrock/usage.py::TokenUsageTracker`가 콜백으로 모든 호출의 토큰을 모델별로 모으고, 레지스트리의 1M 토큰당 단가로 비용을 추정합니다(`estimated_cost_usd`). 단가는 Anthropic 목록가이며 Bedrock 청구액과 다를 수 있습니다. `TokenBudgetGuard`는 단계마다 `max_total_tokens`와 추정 비용 상한(`explanation.max_cost_usd`, `summary.max_cost_usd`)을 검사해 넘으면 `TokenBudgetExceeded`로 멈춥니다. 멈춤 메시지는 올릴 설정과 재개 방법을 알립니다(`domain/usage.py::cost_ceiling_message`). 서베이 계획의 `survey.max_total_tokens`는 소프트 상한입니다. 상한에 이르면 수정 호출을 건너뛰고, 하드 상한(소프트 상한의 1.5배, `domain/constants.py::HARD_BUDGET_MULTIPLE`)을 넘으면 중단합니다(두 검사 모두 `TokenBudgetGuard`의 `_over_soft_token_budget`, `_enforce_hard_token_budget`, 4.3절). 근거 장부 엔진(가이드, 서베이 쓰기, 4.5절)은 토큰 대신 호출마다 추정 비용을 검사해, `tech_guide.max_cost_usd`, `survey.write_max_cost_usd`를 넘으면 `TokenBudgetExceeded`로 멈춥니다(`adapters/bedrock/usage.py::TokenUsageTracker._count`). 비용 지표는 실행이 끝날 때 한 번 보내므로, 비용 경보(11절)는 이미 쓴 비용을 알릴 뿐 실행을 멈추지 못합니다. 실행 중 상한은 위 토큰 예산과 비용 상한이 맡습니다.
 
 ## 9. 설정 참조
 
@@ -545,7 +541,7 @@ PR 본문(`build_pr_body`)에는 논문 ID, PDF URL, 파싱 방식, 글자 수, 
 - `resources.s3_bucket_name`: 글·이미지·결과 매니페스트 버킷. 미리 만들어 둔 버킷이어야 하며 배포에 필수입니다. 없으면 `status`는 저장된 결과 없이 Batch 상태만 보여 줍니다.
 - `resources.github.*_category`: `categories[0]`이 되므로 블로그 spec의 `types`에 있어야 합니다.
 - `explanation.max_synthesis_attempts`·`max_edit_rounds`: 리뷰 `sections` 엔진의 호출 수와 비용을 정하는 반복 상한입니다.
-- `explanation.engine`·`summary.engine`(기본 `sections`, 또는 `evidence`), `reader_model_id`(Sonnet 5.5), `min_total_chars`·`max_total_chars`(리뷰 25,000·55,000, 요약 2,500·4,500, 하한 ≤ 상한), `max_cost_usd`(리뷰 $40, 요약 $12), `chars_per_reader`(리뷰 15,000, 요약 40,000): 리뷰·요약의 엔진 선택과 근거 장부 엔진의 읽기 모델, 글 길이, 비용 상한, 읽기 에이전트 하나가 맡는 논문 글자 수입니다(4.4절). 길이와 `chars_per_reader`는 `evidence` 엔진만 쓰고, 비용 상한은 두 엔진에 모두 걸립니다. 요약의 절 수 상한은 설정이 아니라 요약 명세의 고정 절과 TL;DR 수입니다(`domain/specs/paper.py::SUMMARY_MAX_SECTIONS`).
+- `explanation.max_cost_usd`·`summary.max_cost_usd`(리뷰 $40, 요약 $12): 리뷰·요약의 비용 상한입니다(sections 엔진, 4.4절). 없앤 근거 장부 리뷰·요약 엔진의 키(`engine`, `reader_model_id`, `min_total_chars`, `max_total_chars`, `chars_per_reader`)는 두 섹션 모두 경고와 함께 무시합니다(ADR 0005).
 - `tech_guide.max_sources_read`(40), `min_total_chars`·`max_total_chars`(25,000·45,000, 하한 ≤ 상한), `max_cost_usd`($60): 가이드가 읽는 페이지 수, 글 길이와 비용 상한입니다(4.2절).
 - `survey.min_papers`·`max_papers`(기본 6·25, `max_papers` ≤ `candidate_pool`), `candidate_pool`(60): 서베이 논문 수 범위와 후보 수집 범위입니다(4.3절).
 - `survey.chars_per_core_paper`·`chars_per_supporting_paper`(3,000·800), `min_total_chars`·`max_total_chars`(20,000·70,000, 하한 ≤ 상한), `write_max_cost_usd`($60): 서베이 글 길이와 쓰기 단계의 비용 상한입니다(4.3.1절). `resources.github.survey_category`는 블로그 규칙의 유형이어야 합니다.

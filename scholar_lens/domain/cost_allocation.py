@@ -18,6 +18,11 @@ from scholar_lens.domain.jobs import ArtifactKind
 ARTIFACT_KINDS: tuple[str, ...] = get_args(ArtifactKind)
 
 _NAME_UNSAFE = re.compile(r"[^0-9A-Za-z_-]+")
+# What a system profile id carries before the model: its cross-region prefix
+# and the model's vendor.
+_NAME_PREFIXES = frozenset(
+    {"global", "us", "eu", "apac", "jp", "au", "ca", "us-gov", "anthropic", "openai"}
+)
 
 
 def application_profile_name(
@@ -26,7 +31,14 @@ def application_profile_name(
     """``<project>-<stage>-<kind>-<model>`` from a system-defined profile id
     such as ``global.anthropic.claude-opus-5-5`` (model ``claude-opus-5-5``).
     Bedrock allows letters, digits, ``-`` and ``_`` up to 64 characters."""
-    model = system_profile_id.rsplit(".", 1)[-1].split(":", 1)[0]
+    # Without the cross-region prefix and the vendor; a version's dots kept
+    # as dashes ("global.openai.gpt-6.2-sol" -> "gpt-6-2-sol"), so two
+    # versions of a model never share a name.
+    model = system_profile_id.split(":", 1)[0]
+    for _ in range(2):
+        head, dot, rest = model.partition(".")
+        if dot and head in _NAME_PREFIXES:
+            model = rest
     name = _NAME_UNSAFE.sub("-", f"{project}-{stage}-{kind}-{model}")
     if len(name) <= 64:
         return name

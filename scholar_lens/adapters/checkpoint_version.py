@@ -24,7 +24,6 @@ _ENGINE_MODULES = (
     "checkpoints.py",
     "post_engine.py",
     "evidence_writer.py",
-    "paper_engine.py",
     "guide_engine.py",
     "survey_engine.py",
 )

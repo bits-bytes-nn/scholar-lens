@@ -127,12 +127,6 @@ CLAIM_HEADING_RULE: str = """
 - A heading states its point, not a label ("## 제안 방법").
 """
 
-# The TL;DR opens the post: the body does not retell it.
-NO_RETELLING_RULE: str = """
-- After the TL;DR, never retell it, the abstract or the headline results up
-  front: start with the problem; each result goes where it is explained.
-"""
-
 HEADING_STRUCTURE_RULES: str = (
     """
 - Never write an H1 (`#`) heading; the post title comes from the front matter.

@@ -2,7 +2,7 @@
 
 > Maintainer design notes, in Korean. The English overview is [architecture.md](../architecture.md); setup is in [getting-started.md](../getting-started.md).
 
-- 상태: 채택
+- 상태: 대체됨(0005)
 - 대체: ADR 0003의 삭제 기준(`legacy/`와 전용 설정 삭제)
 - 관련: `docs/engine.md` 5.1절, `docs/history/engine-transition.md` E9, `explanation.engine`, `summary.engine`
 

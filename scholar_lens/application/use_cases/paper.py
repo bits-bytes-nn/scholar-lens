@@ -1,22 +1,18 @@
 """``scholar-lens review`` and ``summarize``: resolve → read → write →
 publish.
 
-The writer is the evidence engine (``explanation.engine: evidence``,
-``summary.engine: evidence``) or the sections engine, behind the same
-ports: the parsed paper (text with figure markers) and its official code
-summary become source documents; the engine reads, plans and writes; the
-result takes the shapes the formatter publishes (``ReviewText``, the
-summary's result dict)."""
+The writer is the sections engine (docs/adr/0005): the parsed paper (text
+with figure markers), its attributes and the codebase summary go in; the
+review's ``ReviewText`` or the summary's result dict come out, the shapes
+the formatter publishes."""
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from pathlib import Path
 from typing import Any, Literal
 
-from scholar_lens.application.paper_engine import EvidencePaperEngine, PaperSettings
 from scholar_lens.application.ports import FigureCheck, PaperTools, UsageTracker
 from scholar_lens.application.run import (
     PipelineOutcome,
@@ -28,7 +24,6 @@ from scholar_lens.application.run import (
     uses_blog,
 )
 from scholar_lens.domain.conventions import BlogPost
-from scholar_lens.domain.evidence import SourceDocument
 from scholar_lens.domain.jobs import JobRequest
 from scholar_lens.domain.markdown.front_matter import split_front_matter
 from scholar_lens.domain.markdown.lint import (
@@ -37,8 +32,7 @@ from scholar_lens.domain.markdown.lint import (
     figure_markers_to_images,
     fill_image_alts,
 )
-from scholar_lens.domain.paper.evidence_paper import assemble_review, assemble_summary
-from scholar_lens.domain.paper.models import Paper, ReviewText
+from scholar_lens.domain.paper.models import Paper
 from scholar_lens.domain.post_format import (
     format_review,
     format_summary,
@@ -92,14 +86,6 @@ async def run_paper(
         paper_dir = context.papers_dir / source.source_id
         # Arbitrary PDF-URL sources have no arXiv HTML rendering.
         parse_pdf = request.parse_pdf or source.arxiv_html_id is None
-        post: Literal["review", "summary"] = (
-            "summary" if request.kind == "summarize" else "review"
-        )
-        if tools.engine(post) == "evidence":
-            # The ceiling covers the paper's reading (figures, attributes)
-            # before the engine too. The sections engine checks its own
-            # before each of its calls.
-            tracker.limit_cost(tools.writing(post).max_cost_usd)
         paper, code_retriever, citation_summarizer = await tools.read(
             paper_dir,
             source,
@@ -126,11 +112,11 @@ async def run_paper(
         )
         paper = _checked_metadata(context, paper, request, published)
         if request.kind == "summarize":
-            document, degraded, blocking, verified = await _generate_summary(
+            document, degraded, verified = await _generate_summary(
                 context, tools, paper, translation_guideline, tracker, published
             )
         else:
-            document, degraded, blocking, verified = await _generate_review(
+            document, degraded, verified = await _generate_review(
                 context,
                 tools,
                 paper,
@@ -140,11 +126,11 @@ async def run_paper(
                 tracker,
                 published,
             )
-        if context.fresh and tools.engine(post) == "sections":
+        if context.fresh:
             # The sections engine saves no stages: there is nothing to skip.
             figure_notes = [
-                "--fresh has no effect on the sections engine (it saves no stages "
-                "and recomputes every run)",
+                "--fresh has no effect on a review or summary (the sections "
+                "engine saves no stages and recomputes every run)",
                 *figure_notes,
             ]
         degraded += (
@@ -175,7 +161,6 @@ async def run_paper(
             controlled=set(context.require_conventions().tags.controlled),
             published=published,
         )
-        publish_request.blocking += blocking
         publish_request.review_notes += degraded
         publish_request.review_notes += controlled_tag_notes(
             front_tags(document), context.require_conventions()
@@ -200,33 +185,14 @@ async def _generate_review(
     translation_guideline: list[dict[str, Any]] | None,
     tracker: UsageTracker,
     published: BlogPost | None,
-) -> tuple[str, list[str], list[str], tuple[str, ...]]:
-    """The review post, its notes, its blocking problems and the links its
-    writer verified beyond the paper's sources."""
+) -> tuple[str, list[str], tuple[str, ...]]:
+    """The review post, its notes and the links its writer verified beyond
+    the paper's sources."""
     github = context.config.resources.github
-    if tools.engine("review") == "evidence":
-        written, notes, blocking = await write_paper_with_evidence(
-            context,
-            tools,
-            paper,
-            post="review",
-            translation_guideline=translation_guideline,
-            tracker=tracker,
-        )
-        assert isinstance(written, ReviewText)
-        meta = paper_post_meta(
-            paper,
-            github.review_category,
-            context.require_conventions(),
-            known_tags=context.require_blog_tags(),
-            published=published,
-        )
-        document = format_review(github, paper, written, meta=meta)
-        return document, notes, blocking, written.link_sources
-    # The sections engine's prerequisite summaries (_prepare_paper_data builds
-    # the summarizer for that engine only).
+    # The review's prerequisite summaries (the reader builds the summarizer
+    # for a review only).
     if citation_summarizer is None:
-        raise RuntimeError("The sections review needs the citation summarizer.")
+        raise RuntimeError("The review needs the citation summarizer.")
     review, notes = await tools.sections().review(
         paper,
         citation_summarizer=citation_summarizer,
@@ -242,7 +208,7 @@ async def _generate_review(
         published=published,
     )
     document = format_review(github, paper, review, meta=meta)
-    return document, notes, [], review.link_sources
+    return document, notes, review.link_sources
 
 
 async def _generate_summary(
@@ -252,26 +218,7 @@ async def _generate_summary(
     translation_guideline: list[dict[str, Any]] | None,
     tracker: UsageTracker,
     published: BlogPost | None,
-) -> tuple[str, list[str], list[str], tuple[str, ...]]:
-    if tools.engine("summary") == "evidence":
-        written, notes, blocking = await write_paper_with_evidence(
-            context,
-            tools,
-            paper,
-            post="summary",
-            translation_guideline=translation_guideline,
-            tracker=tracker,
-        )
-        assert isinstance(written, dict)
-        github = context.config.resources.github
-        meta = paper_post_meta(
-            paper,
-            github.summary_category,
-            context.require_conventions(),
-            known_tags=context.require_blog_tags(),
-            published=published,
-        )
-        return format_summary(github, paper, written, meta=meta), notes, blocking, ()
+) -> tuple[str, list[str], tuple[str, ...]]:
     result, notes = await tools.sections().summary(
         paper, translation_guideline=translation_guideline, tracker=tracker
     )
@@ -283,15 +230,15 @@ async def _generate_summary(
         known_tags=context.require_blog_tags(),
         published=published,
     )
-    return format_summary(github, paper, result, meta=meta), notes, [], ()
+    return format_summary(github, paper, result, meta=meta), notes, ()
 
 
 async def servable_paper(paper: Paper, figures: FigureCheck) -> tuple[Paper, list[str]]:
     """``paper`` without the remote figures that cannot be downloaded (arXiv
     HTML lists some it does not serve), from its figure list and its text's
-    figure markers, and a note naming them: neither engine then writes from
-    a figure the post cannot show (the sections engine reads its figures
-    from the text's markers)."""
+    figure markers, and a note naming them: the writer then never writes
+    from a figure the post cannot show (it reads its figures from the
+    text's markers)."""
     remote = [str(f.path) for f in paper.figures if str(f.path).startswith("http")]
     broken = set(await figures.unservable(remote)) if remote else set()
     if not broken:
@@ -308,120 +255,6 @@ async def servable_paper(paper: Paper, figures: FigureCheck) -> tuple[Paper, lis
     return paper, [
         "Figures that cannot be downloaded were left out: " + ", ".join(sorted(broken))
     ]
-
-
-def paper_documents(paper: Paper) -> tuple[SourceDocument, list[SourceDocument]]:
-    """The paper as a source document (its figures from the text's
-    ``[Image: …]`` markers that name one of its figures) and, when the pipeline has one, its official
-    code summary as reference material."""
-    figures: dict[str, str] = {}
-    # A remote figure is one of the paper's figures (servable_paper drops
-    # those that cannot be downloaded); a local one is the PDF parser's.
-    listed = {str(f.path) for f in paper.figures}
-    for m in FIGURE_MARKER.finditer(paper.content.text):
-        src = m.group("src")
-        if src.startswith("http") and src not in listed:
-            continue
-        figures.setdefault(src, m.group("caption") or m.group("alt") or "")
-    document = SourceDocument.from_markdown(
-        paper.arxiv_id,
-        paper.title,
-        "pdf_text" if paper.is_pdf_parsed else "full_text",
-        paper.content.text,
-        figures=list(figures.items()),
-        url=f"https://arxiv.org/abs/{paper.arxiv_id}",
-        authority="official",
-    )
-    extra = []
-    if paper.codebase_summary:
-        extra.append(
-            SourceDocument.from_markdown(
-                f"{paper.arxiv_id}-code",
-                f"{paper.title}: official code",
-                "full_text",
-                paper.codebase_summary,
-                authority="reference",
-            )
-        )
-    return document, extra
-
-
-def paper_title_suffix(context: RunContext, post: str) -> str:
-    """What the blog's ``<title>`` appends to a paper post of ``post``
-    ("review" or "summary") in the site's language: its conventions'
-    ``title_suffix`` ("" when the type has none)."""
-    github = context.config.resources.github
-    category = github.review_category if post == "review" else github.summary_category
-    return context.require_conventions().page_title("", category, None)
-
-
-async def write_paper_with_evidence(
-    context: RunContext,
-    tools: PaperTools,
-    paper: Paper,
-    *,
-    post: Literal["review", "summary"],
-    translation_guideline: list[dict[str, Any]] | None,
-    tracker: UsageTracker,
-) -> tuple[ReviewText | dict[str, str], list[str], list[str]]:
-    writing = tools.writing(post)
-    model = tools.models.language_model(writing.roles, tracker, writing.max_cost_usd)
-    document, extra = paper_documents(paper)
-    store = tools.evidence_store(fresh=context.fresh)
-    engine = EvidencePaperEngine(
-        model,
-        PaperSettings(
-            language=context.config.output_language,
-            post=post,
-            reader_tag=writing.reader_tag,
-            max_sections=writing.max_sections,
-            chars_per_reader=writing.chars_per_reader,
-            min_total_chars=writing.min_total_chars,
-            max_total_chars=writing.max_total_chars,
-            title_suffix=paper_title_suffix(context, post),
-        ),
-        store=store,
-        checkpoints=store,
-        roles=writing.roles,
-    )
-    result = await engine.write(
-        paper.title,
-        document,
-        extra=extra,
-        abstract=paper.abstract or "",
-        guideline=(
-            json.dumps(translation_guideline, ensure_ascii=False)
-            if translation_guideline
-            else ""
-        ),
-    )
-    notes = list(result.notes)
-    # The paper's figures were checked before writing (servable_paper).
-    sections = result.sections
-    if post == "review":
-        key, body, closing = assemble_review(sections)
-        return (
-            ReviewText(
-                body=body,
-                key_takeaways=key,
-                closing=closing,
-                subtitle=result.subtitle,
-                description=result.description,
-                notes=tuple(notes),
-            ),
-            notes,
-            list(result.blocking),
-        )
-    return (
-        {
-            "summary": assemble_summary(sections),
-            "subtitle": result.subtitle,
-            "description": result.description,
-            "urls": "",
-        },
-        notes,
-        list(result.blocking),
-    )
 
 
 def _figure_sources(paper: Paper) -> set[str]:

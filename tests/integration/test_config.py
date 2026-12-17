@@ -133,6 +133,38 @@ class TestRetiredKeys:
         # Only the section that had the key accepts it.
         with pytest.raises(ValidationError, match="public_assets"):
             Config.model_validate({"paper": {"public_assets": True}})
+        with pytest.raises(ValidationError, match="chars_per_reader"):
+            Config.model_validate({"tech_guide": {"chars_per_reader": 15_000}})
+
+    @pytest.mark.parametrize("section", ["explanation", "summary"])
+    def test_the_removed_paper_engines_keys_load_with_a_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture, section: str
+    ) -> None:
+        """A config.yaml that still sets the evidence paper engine's keys
+        (docs/adr/0005) loads; each key is named in a warning and dropped
+        (``engine: evidence`` is refused: see the test below)."""
+        keys = {
+            "engine": "sections",
+            "reader_model_id": "anthropic.claude-sonnet-5-5",
+            "min_total_chars": 60_000,
+            "max_total_chars": 30_000,
+            "chars_per_reader": 15_000,
+        }
+        cfg_file = tmp_path / "config.yaml"
+        cfg_file.write_text(
+            f"{section}:\n"
+            + "".join(f"  {k}: {v}\n" for k, v in keys.items())
+            + "  max_cost_usd: 9\n",
+            encoding="utf-8",
+        )
+        with caplog.at_level("WARNING", logger="scholar_lens.configs.config"):
+            config = Config.from_yaml(str(cfg_file))
+        part = getattr(config, section)
+        assert part.max_cost_usd == 9
+        assert not set(keys) & set(part.model_dump())
+        for key in keys:
+            assert f"'{key}'" in caplog.text
+        assert "sections engine writes every review and summary" in caplog.text
 
 
 class TestConfigLoading:
@@ -230,7 +262,7 @@ def test_a_github_config_that_cannot_open_a_pr_fails_at_load() -> None:
     ).enabled
 
 
-@pytest.mark.parametrize("section", ["explanation", "summary", "tech_guide"])
+@pytest.mark.parametrize("section", ["tech_guide", "survey"])
 def test_a_length_range_upside_down_fails_at_load(section: str) -> None:
     from pydantic import ValidationError
 
@@ -319,21 +351,8 @@ def test_engine_settings_defaults_are_the_configurations() -> None:
     """The engines' settings default to what the configuration does (the
     run passes the configured values; tests build settings with defaults)."""
     from scholar_lens.application.guide_engine import GuideSettings
-    from scholar_lens.application.paper_engine import PaperSettings
 
     config = Config()
-    paper = PaperSettings(
-        title_suffix=" 논문 리뷰", language="Korean", post="review", reader_tag="t"
-    )
-    review = config.explanation
-    assert (paper.max_sections, paper.chars_per_reader) == (
-        review.max_sections,
-        review.chars_per_reader,
-    )
-    assert (paper.min_total_chars, paper.max_total_chars) == (
-        review.min_total_chars,
-        review.max_total_chars,
-    )
     guide = GuideSettings(language="Korean", title_max_length=70, reader_tag="t")
     cfg = config.tech_guide
     assert (guide.max_sections, guide.max_sources) == (
@@ -359,3 +378,11 @@ def test_a_budget_needs_an_address_to_alert() -> None:
         ).monthly_budget_usd
         == 100
     )
+
+
+@pytest.mark.parametrize("section", ["explanation", "summary"])
+def test_a_config_asking_for_the_removed_engine_fails_to_load(section: str) -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="no longer supported"):
+        Config.model_validate({section: {"engine": "evidence"}})

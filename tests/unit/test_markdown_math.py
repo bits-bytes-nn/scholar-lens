@@ -878,3 +878,19 @@ def test_digit_led_tex_between_single_dollars_is_doubled(
 )
 def test_digit_led_tex_rule_edges(src: str, expected: str) -> None:
     assert norm(src) == expected
+
+
+def test_a_conditional_bar_inside_a_nested_call_becomes_mid() -> None:
+    assert norm(r"$$\pi_{\theta}(y_{\tau(k)}|x)$$") == (
+        r"$$\pi_{\theta}(y_{\tau(k)}\mid x)$$"
+    )
+
+
+def test_inline_math_inside_text_in_a_display_is_unnested() -> None:
+    md = "$$\n\\pi_{\\text{bo$n$}} = \\text{if $k$ wins}\n$$\n"
+    assert (
+        norm(md).strip() + "\n"
+        == "$$\n\\pi_{\\text{bo}n} = \\text{if }k\\text{ wins}\n$$\n"
+    )
+    code = "```python\nx = '$$\\text{a$b$}$$'\n```\n"
+    assert norm(code).strip() == code.strip()

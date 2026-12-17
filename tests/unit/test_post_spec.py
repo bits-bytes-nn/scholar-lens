@@ -9,7 +9,6 @@ import pytest
 
 from scholar_lens.domain.evidence import SourceDocument
 from scholar_lens.domain.guide.evidence_guide import GuideSection
-from scholar_lens.domain.paper.evidence_paper import PaperSection
 from scholar_lens.domain.post_spec import (
     EvidencePolicy,
     KindCount,
@@ -20,12 +19,7 @@ from scholar_lens.domain.post_spec import (
     evidence_policy,
     structure_problems,
 )
-from scholar_lens.domain.specs import (
-    GUIDE_SPEC,
-    PAPER_REVIEW_SPEC,
-    PAPER_SUMMARY_SPEC,
-    SURVEY_SPEC,
-)
+from scholar_lens.domain.specs import GUIDE_SPEC, SURVEY_SPEC
 from scholar_lens.domain.survey.evidence_post import OutlineSection
 
 
@@ -33,8 +27,6 @@ from scholar_lens.domain.survey.evidence_post import OutlineSection
     ("spec", "section"),
     [
         (GUIDE_SPEC, GuideSection),
-        (PAPER_REVIEW_SPEC, PaperSection),
-        (PAPER_SUMMARY_SPEC, PaperSection),
         (SURVEY_SPEC, OutlineSection),
     ],
 )

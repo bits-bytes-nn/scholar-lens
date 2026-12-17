@@ -24,7 +24,6 @@ from scholar_lens.adapters.documents import paper_reader
 from scholar_lens.adapters.files import LocalOrS3Files
 from scholar_lens.adapters.github import publisher
 from scholar_lens.application import run as runtime
-from scholar_lens.application.ports import PaperInputs
 from scholar_lens.application.run import run_notes
 from scholar_lens.application.use_cases import guide as guide_pipeline
 from scholar_lens.application.use_cases import paper as paper_pipeline
@@ -404,44 +403,6 @@ class TestReviewEndToEnd:
         )
         assert "\n# " not in body and "</explanation>" not in body
         assert r"\(" not in body and "W\\_0" not in body
-
-
-async def test_an_evidence_review_runs_without_the_citation_summarizer(
-    pipeline_env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from scholar_lens.domain.paper.models import ReviewText
-
-    context, _ = pipeline_env
-    context.config.explanation.engine = "evidence"
-    seen: dict[str, object] = {}
-
-    async def prepare(*args, **kwargs):  # type: ignore[no-untyped-def]
-        seen["inputs"] = kwargs["inputs"]
-        return _paper(), None, None  # no summarizer for the evidence engine
-
-    async def write(context, tools, paper, *, post, translation_guideline, tracker):  # type: ignore[no-untyped-def]
-        return (
-            ReviewText(
-                body=REVIEW_BODY_FROM_MODEL,
-                key_takeaways="### 왜 필요한가요?\n\n사본 저장 비용이 큽니다.",
-                closing="## 한계와 시사점\n\n배치 안에서 과제를 섞기 어렵습니다.",
-                subtitle="",
-                description="",
-            ),
-            ["evidence note"],
-            ["evidence blocking"],
-        )
-
-    monkeypatch.setattr(paper_reader, "prepare_paper_data", prepare)
-    monkeypatch.setattr(paper_pipeline, "write_paper_with_evidence", write)
-    outcome = await bootstrap.run_use_case(
-        context, JobRequest(kind="review", source="2106.09685"), TokenUsageTracker()
-    )
-    assert seen["inputs"] == PaperInputs(citations=False, code_index=False)
-    assert "evidence note" in outcome.warnings
-    # A blocking problem leads the job's warnings.
-    assert outcome.warnings[0] == "Blocking: evidence blocking"
-    assert "## 한계와 시사점" in Path(outcome.markdown_path).read_text(encoding="utf-8")
 
 
 async def test_tags_the_paper_never_mentions_become_pr_notes(

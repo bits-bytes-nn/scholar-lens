@@ -16,12 +16,8 @@ from scholar_lens.application.ports import AgentLimits, AgentOutcome
 from scholar_lens.application.survey_engine import SURVEY_PROMPTS
 from scholar_lens.domain.evidence import Evidence, SourceDocument
 from scholar_lens.domain.post_spec import Limits
-from scholar_lens.domain.specs import (
-    GUIDE_SPEC,
-    PAPER_REVIEW_SPEC,
-    PAPER_SUMMARY_SPEC,
-    SURVEY_SPEC,
-)
+from scholar_lens.domain.specs import GUIDE_SPEC, SURVEY_SPEC
+from tests.unit.guide_script import ScriptedGuide, guide_engine, run_guide
 
 TEXT = "## Overview\n\n" + "Serve batches requests on each replica. " * 40 + "\n"
 
@@ -147,16 +143,15 @@ def test_the_limit_defaults_are_the_former_numbers() -> None:
     ) == (30, 0.3, 8, 2, 30_000)
     counts = {
         spec.name: (spec.limits.main_source_evidence, spec.limits.minor_source_evidence)
-        for spec in (GUIDE_SPEC, SURVEY_SPEC, PAPER_REVIEW_SPEC, PAPER_SUMMARY_SPEC)
+        for spec in (GUIDE_SPEC, SURVEY_SPEC)
     }
     assert counts["guide"] == ((10, 25), (3, 10))
     assert counts["survey"] == ((12, 25), (4, 8))
-    assert counts["review"][0] == (10, 25) and counts["summary"][0] == (6, 12)
 
 
 @pytest.mark.parametrize("field", ["main_source_evidence", "minor_source_evidence"])
 def test_every_count_range_is_ordered(field: str) -> None:
-    for spec in (GUIDE_SPEC, SURVEY_SPEC, PAPER_REVIEW_SPEC, PAPER_SUMMARY_SPEC):
+    for spec in (GUIDE_SPEC, SURVEY_SPEC):
         low, high = getattr(spec.limits, field)
         assert 0 < low <= high
     assert field in {f.name for f in dataclasses.fields(Limits)}
@@ -252,14 +247,13 @@ def test_the_coverage_reading_rule_keeps_the_full_reading() -> None:
     tells a reader to record the targets first and the rest after, and
     every reader prompt that carries it still asks for its count."""
     from scholar_lens.application.guide_engine import GUIDE_PROMPTS
-    from scholar_lens.application.paper_engine import PAPER_PROMPTS
     from scholar_lens.domain.prompts.rules import COVERAGE_READING
 
     rule = " ".join(COVERAGE_READING.split())
     assert "never a substitute" in rule and "read all of your sections" in rule
     assert "count asked for still stands" in rule
     assert "before anything else" not in rule.lower()
-    for prompts in (GUIDE_PROMPTS, PAPER_PROMPTS, SURVEY_PROMPTS):
+    for prompts in (GUIDE_PROMPTS, SURVEY_PROMPTS):
         assert COVERAGE_READING in prompts.reader
 
 
@@ -287,3 +281,39 @@ def test_a_follow_up_read_that_stops_at_its_limit_is_noted(stop: str) -> None:
     )
     noted = [n for n in writer.notes if "follow-up read" in n]
     assert bool(noted) is (stop != "end_turn") and notes == noted
+
+
+# ---- a scripted run (the guide engine as the vehicle) --------------------------
+
+
+def test_a_reader_short_of_its_specs_count_is_continued() -> None:
+    """The docs reader records 4 items, the blog reader 1, each below the
+    low end of its count (the spec's main and minor range): each gets one
+    follow-up asking for the rest, at the low end of its own range."""
+    model = ScriptedGuide()
+    run_guide(model)
+    main = GUIDE_SPEC.limits.main_source_evidence[0]
+    minor = GUIDE_SPEC.limits.minor_source_evidence[0]
+    assert model.calls.count("follow-up") == model.calls.count("read") == 2
+    for low in (main, minor):
+        assert any(
+            f"fewer than the {low} or more asked for" in p for p in model.follow_ups
+        )
+
+
+def test_a_scripted_post_below_its_minimum_total_names_the_shortfall() -> None:
+    _, result = run_guide(ScriptedGuide())
+    (note,) = [n for n in result.notes if "short of the configured minimum" in n]
+    assert "of 1,000" in note
+
+
+@pytest.mark.parametrize(
+    ("language", "chars", "short"),
+    [("Korean", 999, True), ("Korean", 1_000, False), ("English", 2_000, True)],
+)
+def test_the_minimum_total_is_in_the_posts_language(
+    language: str, chars: int, short: bool
+) -> None:
+    engine = guide_engine(ScriptedGuide(), language=language)
+    engine.note_total_length(["## 절\n\n" + "가" * (chars - 1) + "."], None)
+    assert bool(engine.notes) is short

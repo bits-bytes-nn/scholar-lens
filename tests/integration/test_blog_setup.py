@@ -17,7 +17,6 @@ from scholar_lens.adapters.github.conventions import (
     BlogConventionsUnavailableError,
     load_conventions,
 )
-from scholar_lens.application.use_cases import paper as paper_pipeline
 from scholar_lens.configs import Config
 from scholar_lens.domain.conventions import TypeSpec, primary_subtag
 from scholar_lens.domain.validation import validate_post
@@ -148,7 +147,7 @@ def test_output_language_may_be_a_code(given: str, name: str) -> None:
 
 
 class TestTitleSuffixWiring:
-    """The blog's <title> suffix reaches both paper engines."""
+    """The blog's <title> suffix reaches the paper writer (the sections engine)."""
 
     @staticmethod
     def _spec() -> Any:
@@ -206,39 +205,6 @@ class TestTitleSuffixWiring:
                 )
             )
         assert seen["title_suffix"] == suffix
-
-    @pytest.mark.parametrize(
-        ("post", "suffix"), [("review", " Review"), ("summary", " Brief")]
-    )
-    def test_the_evidence_engine_gets_the_suffix(
-        self, monkeypatch: pytest.MonkeyPatch, post: str, suffix: str
-    ) -> None:
-        seen: list[Any] = []
-
-        class Stop(Exception):
-            pass
-
-        def capture(model: Any, settings: Any, **kwargs: Any) -> Any:
-            seen.append(settings)
-            raise Stop
-
-        monkeypatch.setattr(paper_pipeline, "EvidencePaperEngine", capture)
-        monkeypatch.setattr(paper_pipeline, "paper_documents", lambda paper: ([], []))
-        context = MagicMock()
-        context.config = Config()
-        context.require_conventions.return_value = self._spec()
-        with pytest.raises(Stop):
-            asyncio.run(
-                paper_pipeline.write_paper_with_evidence(
-                    context,
-                    MagicMock(),
-                    MagicMock(),
-                    post=post,  # type: ignore[arg-type]
-                    translation_guideline=None,
-                    tracker=MagicMock(),
-                )
-            )
-        assert seen[0].title_suffix == suffix
 
 
 class TestTheRealFetch:

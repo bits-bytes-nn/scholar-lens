@@ -262,16 +262,18 @@ class TestPaperTitleSuffix:
         assert paper_page_title("T", "") == "T"
 
     def test_the_run_takes_it_from_the_spec(self) -> None:
-        from types import SimpleNamespace
+        from unittest.mock import MagicMock
 
-        from scholar_lens.application.use_cases.paper import paper_title_suffix
+        from scholar_lens.bootstrap import PaperToolkit
         from scholar_lens.configs import Config
 
-        config = Config()
         spec = load_local_conventions()
-        context = SimpleNamespace(config=config, require_conventions=lambda: spec)
-        assert paper_title_suffix(context, "review") == " 논문 리뷰"  # type: ignore[arg-type]
-        assert paper_title_suffix(context, "summary") == " 논문 요약"  # type: ignore[arg-type]
+        context = MagicMock()
+        context.config = Config()
+        context.require_conventions.return_value = spec
+        writer = PaperToolkit(context).sections()
+        assert writer.review_title_suffix == " 논문 리뷰"
+        assert writer.summary_title_suffix == " 논문 요약"
         english = spec.model_copy(update={"languages": ["en"]})
-        context.require_conventions = lambda: english
-        assert paper_title_suffix(context, "review") == ""  # type: ignore[arg-type]
+        context.require_conventions.return_value = english
+        assert PaperToolkit(context).sections().review_title_suffix == ""

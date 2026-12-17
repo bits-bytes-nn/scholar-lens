@@ -30,14 +30,14 @@
 
 ## 동작 방식
 
-가이드와 서베이, 그리고 선택에 따라 리뷰와 요약은 하나의 근거 장부 엔진이 씁니다.
+가이드와 서베이는 하나의 근거 장부 엔진이 씁니다.
 
 1. 읽기 에이전트가 출처마다 근거를 원문 그대로 인용해 기록하고, 코드가 이를 검사합니다.
 2. 개요가 사실마다 하나의 절을 정해 글 종류의 순서에 배치합니다.
 3. 절마다 근거로 초안을 쓰고 주장 단위로 검사합니다. 근거 없는 문장은 고치거나 지웁니다.
 4. 글 전체를 검사하고(일관성, 반복, 포함 여부, 붙여 넣은 그대로 실행되는 코드), TL;DR, 마무리, 설명문을 씁니다.
 
-리뷰와 요약은 sections 엔진(기본값)으로도 쓸 수 있습니다. 이 엔진은 논문의 포함 계획을 세우고 절마다 지침에 따라 쓰고 고칩니다. 게시 단계는 수식과 Markdown을 정리하고, 논문의 그림을 복사하고, 블로그 규칙 검사를 거쳐 글마다 정해진 브랜치에 PR을 엽니다.
+리뷰와 요약은 sections 엔진이 씁니다. 이 엔진은 논문의 포함 계획을 세우고 절마다 지침에 따라 쓰고 고칩니다. 게시 단계는 수식과 Markdown을 정리하고, 논문의 그림을 복사하고, 블로그 규칙 검사를 거쳐 글마다 정해진 브랜치에 PR을 엽니다.
 
 ![AWS 아키텍처](./docs/diagrams/aws-architecture.png)
 
@@ -79,7 +79,7 @@ poetry run python -m scholar_lens publish papers/<dir>/<post>.rejected.md   # �
 
 - 명령마다 결과 JSON 하나를 stdout에 출력하고, 로그는 stderr로 보냅니다.
 - `--no-pr`는 PR 없이 글만 저장하고, `--remote`는 AWS Batch에 실행을 맡깁니다.
-- 근거 장부 엔진(가이드, 서베이, `engine: evidence`인 리뷰·요약)은 같은 입력으로 다시 실행하면 저장된 단계부터 이어서 진행하고, `--fresh`는 모든 단계를 다시 계산합니다. 리뷰·요약의 기본 sections 엔진은 단계를 저장하지 않으므로, 다시 실행하면(호스트 소실 뒤 Batch 재시도 포함) 처음부터 다시 돕니다.
+- 가이드와 서베이(근거 장부 엔진)는 같은 입력으로 다시 실행하면 저장된 단계부터 이어서 진행하고, `--fresh`는 모든 단계를 다시 계산합니다. 리뷰·요약(sections 엔진)은 단계를 저장하지 않으므로, 다시 실행하면(호스트 소실 뒤 Batch 재시도 포함) 처음부터 다시 돕니다.
 - URL은 따옴표로 감쌉니다. zsh에서는 따옴표 없는 `?`가 글롭으로 해석됩니다.
 
 옵션 전체, 서베이 계획 형식, 재개와 재게시, 종료 코드, 설정 키는 [docs/usage.md](./docs/usage.md)(영문)에 있습니다.
@@ -93,8 +93,8 @@ poetry run python -m scholar_lens publish papers/<dir>/<post>.rejected.md   # �
 - `resources`: AWS 프로필, Bedrock 리전, S3 버킷, 알림 이메일
 - `resources.github`: 블로그 저장소, 브랜치 접두어, `author_email`(게시된 글을 같은 자리에 다시 생성할 때 필요). 블로그에는 자체 `_data/post_conventions.yml`이 있어야 합니다([시작하기](./docs/getting-started.md#4-prepare-your-blog))
 - 산출물별 모델 ID, thinking 수준과 비용 상한: 실행마다 추정 비용 상한(근거 장부 엔진은 모든 호출 뒤에, sections 엔진은 작성 호출마다 그 전에 확인하므로 그 전의 논문 읽기는 첫 확인 전까지 상한에 걸리지 않음. `explanation.max_cost_usd` $40, `summary.max_cost_usd` $12, `tech_guide.max_cost_usd` $60, `survey.write_max_cost_usd` $60, 한 번만 바꿀 때는 `--max-cost-usd`)과 토큰 상한(`max_total_tokens`: sections 엔진 리뷰 8M, 요약 1M. 서베이 계획은 `survey.max_total_tokens` 0.3M로, 넘으면 보완 단계를 건너뛰고 1.5배를 넘으면 멈춤). 자세한 내용은 [usage.md](./docs/usage.md#configuration)
-- `explanation.engine`, `summary.engine`: `sections`(기본값) 또는 `evidence`
 - `output_language`(기본값 `Korean`)
+- `model_family`: `claude`(기본값) 또는 `gpt`(Bedrock의 OpenAI 모델: Claude 5.5 등급마다 대응하는 GPT 모델로 바뀜, [자세히](./docs/usage.md#configuration))
 
 ## AWS 배포
 

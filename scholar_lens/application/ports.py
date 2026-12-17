@@ -527,8 +527,8 @@ class GuideTools(Protocol):
 
 @dataclass(frozen=True)
 class PaperInputs:
-    """The paid inputs the selected writer reads beyond the paper, its
-    attributes and the codebase summary (which every paper post uses)."""
+    """The paid inputs a paper post reads beyond the paper, its attributes
+    and the codebase summary (which every paper post uses)."""
 
     # Citations and their prerequisite summaries.
     citations: bool
@@ -546,20 +546,6 @@ class PaperOrigin(Protocol):
     def arxiv_html_id(self) -> str | None: ...
 
     def close(self) -> None: ...
-
-
-@dataclass(frozen=True)
-class PaperWriting:
-    """How the evidence engine writes a review or summary (from the
-    configuration)."""
-
-    roles: Mapping[ModelRole, RoleSpec]
-    max_cost_usd: float | None
-    reader_tag: str
-    max_sections: int
-    chars_per_reader: int
-    min_total_chars: int
-    max_total_chars: int
 
 
 class SectionsWriter(Protocol):
@@ -590,19 +576,10 @@ class PaperTools(Protocol):
     """What the paper review and summary use case builds its run from."""
 
     @property
-    def models(self) -> EvidenceModels: ...
-
-    @property
     def figures(self) -> FigureCheck: ...
 
-    def engine(
-        self, post: Literal["review", "summary"]
-    ) -> Literal["evidence", "sections"]:
-        """The engine that writes ``post``."""
-        ...
-
     def inputs(self, kind: str) -> PaperInputs:
-        """What the writer chosen for ``kind`` consumes."""
+        """What the writer of ``kind`` consumes."""
         ...
 
     def resolve(self, source: str) -> PaperOrigin:
@@ -620,15 +597,11 @@ class PaperTools(Protocol):
         inputs: PaperInputs,
         paper_author: str | None = None,
     ) -> tuple[Paper, Any, Any]:
-        """The parsed paper, and the sections engine's code index and
-        citation summarizer (None unless ``inputs`` asks for them).
+        """The parsed paper, and the review's code index and citation
+        summarizer (None unless ``inputs`` asks for them).
         ``paper_author``: the organisation the request gives, which wins
         over the paper's and the index's."""
         ...
-
-    def writing(self, post: Literal["review", "summary"]) -> PaperWriting: ...
-
-    def evidence_store(self, *, fresh: bool) -> TextStore: ...
 
     def sections(self) -> SectionsWriter: ...
 

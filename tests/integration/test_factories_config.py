@@ -528,3 +528,49 @@ class TestEmbeddingErrors:
         client.invoke_model.return_value = {"body": MagicMock(read=lambda: b"{")}
         with pytest.raises(ValueError):
             embeddings.embed_query("text")
+
+
+GPT = [
+    LanguageModelId.GPT_6_3_ASTRA,
+    LanguageModelId.GPT_6_2_ASTRA,
+    LanguageModelId.GPT_6_2_SOL,
+    LanguageModelId.GPT_6_1_TERRA,
+    LanguageModelId.GPT_6_LUNA,
+]
+
+
+class TestGptModels:
+    @pytest.mark.parametrize("model", GPT)
+    def test_effort_is_reasoning_effort_and_nothing_anthropic(
+        self, model: LanguageModelId
+    ) -> None:
+        # Live-checked on Bedrock: GPT rejects temperature and takes the
+        # effort as reasoning.effort (low … max).
+        config = _config(
+            model,
+            enable_thinking=True,
+            thinking_effort="high",
+            temperature=0.0,
+            supports_1m_context_window=True,
+        )
+        assert config["additional_model_request_fields"] == {
+            "reasoning": {"effort": "high"}
+        }
+        assert "temperature" not in config
+
+    def test_default_effort(self) -> None:
+        fields = _config(LanguageModelId.GPT_6_LUNA)["additional_model_request_fields"]
+        assert fields == {"reasoning": {"effort": "medium"}}
+
+    def test_text_is_fitted_by_estimate_without_counting(self) -> None:
+        factory = _make_factory()
+        factory._client.count_tokens.side_effect = AssertionError("not supported")
+        window = factory.effective_context_window(LanguageModelId.GPT_6_2_SOL)
+        text = "x" * (window * 10)
+        fitted = factory.fit_text(
+            LanguageModelId.GPT_6_2_SOL, text, reserve_tokens=0, label="t"
+        )
+        assert 0 < len(fitted) < len(text)
+        assert (
+            factory.fit_text(LanguageModelId.GPT_6_2_SOL, "short", label="t") == "short"
+        )

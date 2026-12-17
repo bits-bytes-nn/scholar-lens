@@ -106,6 +106,6 @@ def cost_ceiling_message(cost_usd: float, calls: int, max_cost_usd: float) -> st
         f"(across {calls} calls). Raise the kind's ceiling "
         "(explanation.max_cost_usd, summary.max_cost_usd, "
         "tech_guide.max_cost_usd or survey.write_max_cost_usd; null for none). "
-        "On the evidence engine, a rerun with the same inputs resumes from its "
+        "A guide or survey rerun with the same inputs resumes from its "
         "saved stages."
     )

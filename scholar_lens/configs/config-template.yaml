@@ -58,12 +58,8 @@ citations:
   prefer_full_text: false
 
 explanation:
-  # Writing engine: sections (plan, scored sections, edit, finalize) or
-  # evidence (reading agents record checked evidence; docs/design.md 4.4–4.5).
-  engine: sections
-  reader_model_id: anthropic.claude-sonnet-5-5   # evidence engine: reading
-  min_total_chars: 25000                         # evidence engine: prose length
-  max_total_chars: 55000
+  # The sections engine writes the review: plan, scored sections, edit,
+  # finalize (docs/design.md 4.4).
   # Plans the review from the whole paper and edits the finished article.
   paper_planning_model_id: anthropic.claude-opus-5-5
   paper_finalization_model_id: anthropic.claude-opus-5-5
@@ -83,21 +79,15 @@ explanation:
   # sections engine: hard total-token ceiling for one run (null = no limit); a LoRA-length
   # paper uses ~1.4M.
   max_total_tokens: 8000000
-  max_cost_usd: 40               # both engines: hard ceiling (USD, null = none)
-  chars_per_reader: 15000        # evidence engine: paper characters per reading agent
+  max_cost_usd: 40               # hard ceiling (USD, null = none)
 
 summary:
   summary_model_id: anthropic.claude-opus-5-5
-  engine: sections                               # or evidence
-  reader_model_id: anthropic.claude-sonnet-5-5   # evidence engine: reading
-  min_total_chars: 2500                          # evidence engine: prose length
-  max_total_chars: 4500
   summarizer_enable_thinking: false
   check_claims: true               # sections engine: check the summary against the paper
   thinking_effort: medium
   max_total_tokens: 1000000        # sections engine: hard ceiling (null = no limit)
-  max_cost_usd: 12                 # both engines: hard ceiling (USD, null = none)
-  chars_per_reader: 40000          # evidence engine: paper characters per reading agent
+  max_cost_usd: 12                 # hard ceiling (USD, null = none)
 
 tech_guide:
   # The evidence engine writes the guide (docs/design.md 4.2 and 4.5): the relevance
@@ -223,3 +213,9 @@ survey:
 
 # Language of every generated artifact (e.g. Korean, English).
 output_language: Korean
+
+# Whose models the run uses: claude (each *_model_id above), or gpt (OpenAI on
+# Bedrock: every Claude 5.5 Opus -> GPT-6.2 Astra, Sonnet -> GPT-6.2 Sol,
+# Haiku -> GPT-6 Luna). Any other id above (an older Claude, a GPT model) is
+# kept, so a key can pin its own model.
+model_family: claude

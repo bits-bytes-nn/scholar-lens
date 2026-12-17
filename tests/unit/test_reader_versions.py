@@ -13,21 +13,19 @@ import json
 
 import pytest
 
-from scholar_lens.application import guide_engine, paper_engine, survey_engine
+from scholar_lens.application import guide_engine, survey_engine
 from scholar_lens.domain.evidence import Evidence
-from scholar_lens.domain.prompts import guide_evidence, paper_evidence, survey_evidence
+from scholar_lens.domain.prompts import guide_evidence, survey_evidence
 
 # engine -> (reader version, sha256[:16] of its reader prompt, of the schema)
 PINS = {
     "survey": (11, "08fc5d99f0c9218e", "9e1d70931cb9d06c"),
     "guide": (9, "cb901903f8f6a33b", "9e1d70931cb9d06c"),
-    "paper": (5, "b4e07a381f0415ec", "9e1d70931cb9d06c"),
 }
 
 CURRENT = {
     "survey": (survey_engine.READER_VERSION, survey_evidence.READER_SYSTEM),
     "guide": (guide_engine.GUIDE_READER_VERSION, guide_evidence.READER_SYSTEM),
-    "paper": (paper_engine.PAPER_READER_VERSION, paper_evidence.READER_SYSTEM),
 }
 
 

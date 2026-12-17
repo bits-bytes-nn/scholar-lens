@@ -58,6 +58,17 @@ class LanguageModelInfo(BaseModel):
         default=False,
         description="Needs the context-1m beta flag to reach a 1M window.",
     )
+    reasoning_effort_field: bool = Field(
+        default=False,
+        description=(
+            "OpenAI GPT shape: effort as reasoning.effort, no thinking switch, "
+            "no Anthropic fields, and sampling parameters rejected."
+        ),
+    )
+    supports_count_tokens: bool = Field(
+        default=True,
+        description="Bedrock CountTokens accepts the model (or its proxy).",
+    )
     count_tokens_proxy: str | None = Field(
         default=None,
         description=(
@@ -116,6 +127,31 @@ def _adaptive(price: tuple[float, float], *, out: int = 128_000) -> LanguageMode
     )
 
 
+def _gpt(
+    price: tuple[float, float],
+    long_price: tuple[float, float],
+    *,
+    ctx: int = 1_050_000,
+    out: int = 128_000,
+    cache_read: float = 0.05,
+) -> LanguageModelInfo:
+    """OpenAI GPT on Bedrock (Converse): effort as ``reasoning.effort``, no
+    temperature, no CountTokens, prompts over 272K input tokens at the long
+    rates. Prices are Bedrock's Global CRIS rates."""
+    return LanguageModelInfo(
+        context_window_size=ctx,
+        max_output_tokens=out,
+        input_price_per_mtok=price[0],
+        output_price_per_mtok=price[1],
+        long_prompt_threshold=272_000,
+        long_prompt_price_per_mtok=long_price,
+        cache_read_price_multiple=cache_read,
+        supports_thinking=True,
+        reasoning_effort_field=True,
+        supports_count_tokens=False,
+    )
+
+
 _HAIKU_3 = (0.25, 1.25)
 _SONNET_3 = (3.0, 15.0)
 _OPUS_LEGACY = (15.0, 75.0)
@@ -132,7 +168,7 @@ CACHE_WRITE_PRICE_MULTIPLE = 1.25
 # Names the price table above; recorded with every run's usage so a cost
 # estimate can be traced to (and re-priced from) the prices it used. Change
 # it whenever a price changes.
-PRICE_VERSION = "2026-11-17"
+PRICE_VERSION = "2026-12-17"
 
 _LANGUAGE_MODEL_INFO: dict[LanguageModelId, LanguageModelInfo] = {
     LanguageModelId.CLAUDE_V3_HAIKU: _legacy(200_000, 4096, _HAIKU_3),
@@ -214,7 +250,26 @@ _LANGUAGE_MODEL_INFO: dict[LanguageModelId, LanguageModelInfo] = {
     LanguageModelId.CLAUDE_V5_1_FABLE: _adaptive((10.0, 50.0)).model_copy(
         update={"cache_read_price_multiple": 0.025}
     ),
+    # OpenAI on Bedrock, Global CRIS Standard rates (model cards, 2026-12-17).
+    LanguageModelId.GPT_6_3_ASTRA: _gpt((8.0, 40.0), (16.0, 60.0), out=130_000),
+    LanguageModelId.GPT_6_2_ASTRA: _gpt((8.0, 40.0), (16.0, 60.0)),
+    LanguageModelId.GPT_6_2_SOL: _gpt((2.0, 10.0), (4.0, 15.0)),
+    LanguageModelId.GPT_6_1_TERRA: _gpt((1.0, 5.0), (2.0, 7.5)),
+    LanguageModelId.GPT_6_LUNA: _gpt((0.10, 0.50), (0.20, 0.75)),
     # NOTE: add new models here
+}
+
+# The model a family uses in place of each Claude tier (Opus, Sonnet,
+# Haiku): ``model_family: gpt`` swaps every model the config leaves at its
+# default. GPT-6.3 Astra is newer than 6.2 Astra but ships with no token
+# quota in a new account; name it explicitly once the quota is granted.
+FAMILY_EQUIVALENTS: dict[str, dict[LanguageModelId, LanguageModelId]] = {
+    "claude": {},
+    "gpt": {
+        LanguageModelId.CLAUDE_V5_5_OPUS: LanguageModelId.GPT_6_2_ASTRA,
+        LanguageModelId.CLAUDE_V5_5_SONNET: LanguageModelId.GPT_6_2_SOL,
+        LanguageModelId.CLAUDE_V5_5_HAIKU: LanguageModelId.GPT_6_LUNA,
+    },
 }
 
 
@@ -222,6 +277,10 @@ _LANGUAGE_MODEL_INFO: dict[LanguageModelId, LanguageModelInfo] = {
 # filled as the profiles are resolved, so a call reported under an ARN is
 # priced as its model.
 _PROFILE_SOURCES: dict[str, str] = {}
+# Prefixes of Bedrock's cross-region inference profile ids.
+_PROFILE_PREFIXES = frozenset(
+    {"global", "us", "eu", "apac", "jp", "au", "ca", "us-gov"}
+)
 
 
 def register_profile_source(profile_arn: str, system_profile_id: str) -> None:
@@ -238,7 +297,15 @@ def model_info_for_invoked_id(invoked_id: str) -> LanguageModelInfo | None:
     without an inference-profile prefix (``global.``/``us.``) or ``anthropic.``."""
 
     def bare(value: str) -> str:
-        return value.rsplit("anthropic.", 1)[-1]
+        # Without a cross-region prefix and the vendor ("global.openai.gpt-…",
+        # "us.anthropic.claude-…", "claude-…" as LangChain may report it).
+        value = value.rsplit("/", 1)[-1]  # an ARN's resource part
+        head, _, rest = value.partition(".")
+        if rest and head in _PROFILE_PREFIXES:
+            value = rest
+        for vendor in ("anthropic.", "openai."):
+            value = value.removeprefix(vendor)
+        return value
 
     target = bare(_PROFILE_SOURCES.get(invoked_id, invoked_id))
     for model_id, info in _LANGUAGE_MODEL_INFO.items():

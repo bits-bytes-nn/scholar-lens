@@ -338,13 +338,13 @@ def test_the_blocks_are_registered_as_korean_only() -> None:
     assert '"ahead on every benchmark" only with no reported loss' in english
 
 
-@pytest.mark.parametrize("name", ["GUIDE_PROMPTS", "PAPER_PROMPTS", "SURVEY_PROMPTS"])
+@pytest.mark.parametrize("name", ["GUIDE_PROMPTS", "SURVEY_PROMPTS"])
 def test_the_evidence_engines_write_in_the_configured_language(name: str) -> None:
     import dataclasses
 
-    from scholar_lens.application import guide_engine, paper_engine, survey_engine
+    from scholar_lens.application import guide_engine, survey_engine
 
-    modules = (guide_engine, paper_engine, survey_engine)
+    modules = (guide_engine, survey_engine)
     prompts = next(getattr(m, name) for m in modules if hasattr(m, name))
     assert prompts.for_language("Korean") == prompts
     english = prompts.for_language("English")
@@ -404,29 +404,19 @@ def test_an_english_prompt_has_hangul_only_in_quoted_examples(name: str) -> None
 
 
 def _engines(language: str) -> list[Any]:
-    """The four evidence engines of a post in ``language``."""
+    """The evidence engines of a post in ``language``."""
     from unittest.mock import MagicMock
 
     from scholar_lens.application.guide_engine import (
         EvidenceGuideEngine,
         GuideSettings,
     )
-    from scholar_lens.application.paper_engine import EvidencePaperEngine, PaperSettings
     from scholar_lens.application.survey_engine import (
         EngineSettings,
         EvidenceSurveyEngine,
     )
 
     model = MagicMock()
-    paper = [
-        EvidencePaperEngine(
-            model,
-            PaperSettings(
-                language=language, post=post, reader_tag="t", title_suffix=""
-            ),
-        )
-        for post in ("review", "summary")
-    ]
     guide = EvidenceGuideEngine(
         model, GuideSettings(language=language, title_max_length=70, reader_tag="t")
     )
@@ -435,7 +425,7 @@ def _engines(language: str) -> list[Any]:
         MagicMock(),
         EngineSettings(language=language, title_max_length=70, reader_tag="t"),
     )
-    return [*paper, guide, survey]
+    return [guide, survey]
 
 
 def _sent(engine: Any) -> dict[str, str]:
@@ -465,8 +455,8 @@ def test_what_the_engines_send_follows_the_language() -> None:
 
 def test_korean_parts_reach_the_engines_only_through_gated_prompts() -> None:
     """A domain prompt string with a Korean-only part is part of a prompt
-    the engines route through for_language; one sent another way (as
-    FINAL_SYSTEM is) would reach English posts as is."""
+    the engines route through for_language; one sent another way would
+    reach English posts as is."""
     gated = [text for e in _engines("Korean") for text in _sent(e).values()]
     gated += [
         c.system_prompt_template + c.human_prompt_template for c in KOREAN_PROMPTS

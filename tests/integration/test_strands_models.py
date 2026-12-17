@@ -606,3 +606,66 @@ async def test_an_async_langchain_call_stops_at_the_trackers_ceiling() -> None:
     with pytest.raises(TokenBudgetExceeded):
         await model.ainvoke("hi")
     assert tracker.call_count == 2
+
+
+def test_a_gpt_role_sends_reasoning_effort_and_no_cache_config() -> None:
+    from scholar_lens.adapters.bedrock.strands_models import (
+        RoleModel,
+        StrandsLanguageModel,
+        request_fields,
+    )
+
+    gpt = RoleModel(
+        invoke_id="global.openai.gpt-6.2-sol",
+        model_label="global.openai.gpt-6.2-sol",
+        effort="high",
+        thinking=True,
+    )
+    claude = RoleModel(
+        invoke_id="global.anthropic.claude-opus-5-5",
+        model_label="global.anthropic.claude-opus-5-5",
+        effort="high",
+        thinking=True,
+    )
+    assert request_fields(gpt) == {"reasoning": {"effort": "high"}}
+    assert request_fields(claude) == {
+        "output_config": {"effort": "high"},
+        "thinking": {"type": "adaptive"},
+    }
+    model = StrandsLanguageModel(
+        boto3.Session(region_name="us-west-2"), {"write": gpt}, lambda _: None
+    )._model("write")
+    assert model.config.get("cache_config") is None
+
+
+def test_a_gpt_role_behind_a_profile_arn_drops_its_replayed_reasoning() -> None:
+    # The ARN names no vendor; Strands' replay rule must see the GPT model.
+    from scholar_lens.adapters.bedrock.strands_models import (
+        RoleModel,
+        StrandsLanguageModel,
+    )
+
+    arn = "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/abc"
+    spec = RoleModel(
+        invoke_id=arn,
+        model_label="global.openai.gpt-6.2-sol",
+        effort="low",
+        thinking=True,
+    )
+    model = StrandsLanguageModel(
+        boto3.Session(region_name="us-west-2"), {"read": spec}, lambda _: None
+    )._model("read")
+    turn = [
+        {
+            "role": "assistant",
+            "content": [
+                {"reasoningContent": {"reasoningText": {"text": "thinking"}}},
+                {"toolUse": {"toolUseId": "t1", "name": "f", "input": {}}},
+            ],
+        }
+    ]
+    kinds = [
+        list(b) for m in model._format_bedrock_messages(turn) for b in m["content"]
+    ]
+    assert kinds == [["toolUse"]]
+    assert model.config["model_id"] == arn  # the call still goes to the ARN
