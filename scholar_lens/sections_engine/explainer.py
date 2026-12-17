@@ -94,6 +94,7 @@ from scholar_lens.domain.text import (
     parse_quality_score,
     public_error,
     tag_body,
+    withdraws_itself,
 )
 from scholar_lens.domain.usage import TokenBudgetExceeded
 from scholar_lens.domain.usage_context import staged, usage_stage
@@ -656,7 +657,11 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             score=parse_quality_score(result.get("quality_score")),
             missing=parse_lines(result.get("missing_items")),
             feedback=(result.get("improvement_feedback") or "").strip(),
-            must_fix=parse_lines(result.get("must_fix")),
+            must_fix=[
+                item
+                for item in parse_lines(result.get("must_fix"))
+                if not withdraws_itself(item)
+            ],
         )
 
     async def _section(

@@ -87,6 +87,14 @@ def parse_lines(raw: str | None) -> list[str]:
     return lines
 
 
+def withdraws_itself(item: str) -> bool:
+    """Whether a checker's item ends by answering itself "none" after its
+    arrow ("… → none", "… → 없음"): the format's own word for no defect, so
+    the item reports nothing to fix."""
+    _, arrow, answer = item.rpartition("→")
+    return bool(arrow) and _bare_answer(answer.strip()) in _NONE_ANSWERS
+
+
 def tag_body(raw: str, tag: str) -> str | None:
     """Raw body of the last ``<tag>…</tag>`` in ``raw`` (no unescaping)."""
     matches = re.findall(rf"<{tag}>(.*?)</{tag}>", raw or "", re.DOTALL)
