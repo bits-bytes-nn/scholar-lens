@@ -2,6 +2,7 @@
 
 Notable changes, newest first. Undated entries predate November 2026. Design decisions are recorded in [docs/adr/](./docs/adr/) and measurement results in [eval/RESULTS.md](./eval/RESULTS.md).
 
+- 2026-12-17: inline math written `$$…$$` is read as one span per pair when the resolver checks what a rewrite keeps (a span-to-span misread rejected every rewrite between two such spans); eval/RESULTS.md section 20 records a second rerun.
 - 2026-12-17: claims the second reading found supported leave the front of the checklist for one note after the engine's other notes (only the objection the resolver judged; the 5 such judgements that could be checked on three regenerated reviews were right, eval/RESULTS.md section 19); each resolver verdict is logged with its sentences; a display at the margin between ordered steps whose text continues indented moves into its step (the next step no longer restarts at 1).
 - 2026-12-16: claim resolution for reviews. A claim the body or TL;DR/closing check still disputes after the fix round is taken one sentence at a time (`_resolve_claims`): the rewriter judges the sentence against the paper first (the checks' precision was about 44% on three regenerated reviews, where 4 detected errors were fixed 0 times), keeps a supported one (marked on the checklist) or narrows it, and one recheck undoes a rewrite it disputes again.
 - 2026-12-16: second review round.

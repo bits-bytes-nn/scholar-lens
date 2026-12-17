@@ -1173,7 +1173,11 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 # A sentence goes back as a sentence: no heading, list,
                 # table, quote, code or math block of its own, no unbalanced
                 # emphasis, math or code, and no link or math it lacked.
-                logger.info("%s claim rewrite skipped (block markup).", label)
+                logger.info(
+                    "%s claim rewrite skipped (block markup, unbalanced marks or "
+                    "a link or math the sentence lacked).",
+                    label,
+                )
                 continue
             if lost := _inline_tokens(sentence) - _inline_tokens(new):
                 # Links, inline math and code the sentence carries stay.
@@ -1595,7 +1599,11 @@ _LINK_URL = re.compile(r"\]\((https?://[^)\s]+)\)")
 _CLAIM_NOTE_CHARS = 600
 
 
-_INLINE_TOKEN = re.compile(r"\]\(([^)\s]+)\)|\$[^$\n]+\$|`[^`\n]+`|\[\^[^\]]+\]")
+# The blog writes inline math as $$…$$, so the double form is read first (a
+# single-$ pattern would pair one span's closing $ with the next's opening).
+_INLINE_TOKEN = re.compile(
+    r"\]\(([^)\s]+)\)|\$\$[^$\n]+\$\$|\$[^$\n]+\$|`[^`\n]+`|\[\^[^\]]+\]"
+)
 
 
 def _replace_line(text: str, old: str, new: str) -> str:
