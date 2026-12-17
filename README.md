@@ -30,14 +30,14 @@ Every post is Jekyll Markdown in your blog's conventions (its `_data/post_conven
 
 ## How it works
 
-Guides, surveys and (optionally) reviews and summaries are written by one evidence-ledger engine:
+Guides and surveys are written by one evidence-ledger engine:
 
 1. Reading agents record evidence from each source, quoted verbatim and checked in code.
 2. An outline gives each fact to one section, in the post kind's order.
 3. Each section is drafted from its evidence and checked claim by claim; unsupported sentences are fixed or cut.
 4. Whole-post checks (consistency, repetition, coverage, code that runs as pasted), then the TL;DR, closing and description.
 
-Reviews and summaries can also use the sections engine (the default), which plans the paper's coverage and writes and revises each section from its brief. Publishing normalizes math and Markdown, copies the paper's own figures, runs the blog-conventions gate and opens a PR on a fixed branch per post.
+Reviews and summaries are written by the sections engine, which plans the paper's coverage and writes and revises each section from its brief. Publishing normalizes math and Markdown, copies the paper's own figures, runs the blog-conventions gate and opens a PR on a fixed branch per post.
 
 ![AWS architecture](./docs/diagrams/aws-architecture.png)
 
@@ -77,7 +77,7 @@ poetry run python -m scholar_lens publish papers/<dir>/<post>.rejected.md   # af
 
 - Each command prints one JSON result on stdout; logs go to stderr.
 - `--no-pr` saves the post without opening a PR; `--remote` submits the run to AWS Batch.
-- With the evidence engines (guides, surveys, and reviews or summaries on `engine: evidence`), a rerun with the same inputs resumes from the stages it saved; `--fresh` recomputes everything. The default sections engine for reviews and summaries saves no stages, so a rerun (or a Batch retry after a lost host) repeats the whole run.
+- Guides and surveys (the evidence engine) resume: a rerun with the same inputs continues from the stages it saved; `--fresh` recomputes everything. Reviews and summaries (the sections engine) save no stages, so a rerun (or a Batch retry after a lost host) repeats the whole run.
 - Quote URLs: in zsh an unquoted `?` is a glob.
 
 [docs/usage.md](./docs/usage.md) lists every option, the survey plan format, resuming and republishing, exit codes and configuration keys.
@@ -91,7 +91,6 @@ Any agent that can run shell commands can drive the same CLI (one JSON result pe
 - `resources`: AWS profile, Bedrock region, S3 bucket, notification email
 - `resources.github`: blog repository, branch prefix, `author_email` (needed to regenerate a published post in place). The blog needs its own `_data/post_conventions.yml` ([getting started](./docs/getting-started.md#4-prepare-your-blog))
 - Model ids, thinking effort and the cost caps: a ceiling on each run's estimated cost, checked after every call of an evidence-engine run and before each writing call of a sections-engine run, whose paper reading runs before the first check (`explanation.max_cost_usd` $40, `summary.max_cost_usd` $12, `tech_guide.max_cost_usd` $60, `survey.write_max_cost_usd` $60; `--max-cost-usd` for one run) and token caps (`max_total_tokens`: sections-engine reviews 8M and summaries 1M; `survey.max_total_tokens` 0.3M for a survey plan, which skips its repair round past it and stops past 1.5x). Details: [usage.md](./docs/usage.md#configuration)
-- `explanation.engine`, `summary.engine`: `sections` (default) or `evidence`
 - `output_language` (default `Korean`)
 
 ## Deploy to AWS

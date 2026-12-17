@@ -22,8 +22,8 @@ A run prints one `JobResult` JSON object and exits with a documented code ([usag
 
 ## Two writing engines
 
-- **Evidence-ledger engine** (`application/post_engine.py`, driven by a declarative `PostSpec` per kind in `domain/specs/`): reading agents record evidence from each source, quoted verbatim and checked in code; an outline assigns each fact to one section; each section is drafted from its evidence and claim-checked sentence by sentence; whole-post checks (consistency, repetition, coverage, runnable code) follow, then the TL;DR, closing and description. Each stage is checkpointed under a hash of its inputs, so a rerun resumes. Guides and surveys always use it; reviews and summaries with `engine: evidence`.
-- **Sections engine** (`sections_engine/`, the default for reviews and summaries): plans the paper's coverage, writes and scores each section against its brief, edits the whole article and finalizes it. ADR 0004 explains why both are kept.
+- **Evidence-ledger engine** (`application/post_engine.py`, driven by a declarative `PostSpec` per kind in `domain/specs/`): reading agents record evidence from each source, quoted verbatim and checked in code; an outline assigns each fact to one section; each section is drafted from its evidence and claim-checked sentence by sentence; whole-post checks (consistency, repetition, coverage, runnable code) follow, then the TL;DR, closing and description. Each stage is checkpointed under a hash of its inputs, so a rerun resumes. Guides and surveys use it.
+- **Sections engine** (`sections_engine/`, the only writer of reviews and summaries): plans the paper's coverage, writes and scores each section against its brief, edits the whole article and finalizes it. ADR 0005 explains why the evidence-ledger path for papers was removed.
 
 Prompts are composed from shared rule blocks in `domain/prompts/rules.py`. The Korean style and naturalness blocks apply only when `output_language` is Korean (`rules.for_language`).
 
