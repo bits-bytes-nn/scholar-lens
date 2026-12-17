@@ -511,10 +511,15 @@ class Config(_Section):
             section = getattr(self, name)
             if not isinstance(section, BaseModel):
                 continue
-            for field, info in type(section).model_fields.items():
-                value = getattr(section, field)
-                if info.annotation is LanguageModelId and value in swap:
-                    object.__setattr__(section, field, swap[value])
+            update = {
+                field: swap[value]
+                for field, info in type(section).model_fields.items()
+                if info.annotation is LanguageModelId
+                and (value := getattr(section, field)) in swap
+            }
+            if update:
+                # A copy: a section passed in by the caller stays as it was.
+                object.__setattr__(self, name, section.model_copy(update=update))
         return self
 
     @field_validator("output_language")

@@ -299,6 +299,7 @@ def model_info_for_invoked_id(invoked_id: str) -> LanguageModelInfo | None:
     def bare(value: str) -> str:
         # Without a cross-region prefix and the vendor ("global.openai.gpt-…",
         # "us.anthropic.claude-…", "claude-…" as LangChain may report it).
+        value = value.rsplit("/", 1)[-1]  # an ARN's resource part
         head, _, rest = value.partition(".")
         if rest and head in _PROFILE_PREFIXES:
             value = rest

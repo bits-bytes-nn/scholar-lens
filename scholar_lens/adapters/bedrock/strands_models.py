@@ -121,6 +121,27 @@ def _content(context: ModelContext, prompt: str) -> str | list[dict[str, object]
     return [*content, {"text": prompt}] if prompt.strip() else content
 
 
+def _judged_as(model: Any, model_label: str) -> Any:
+    """``model`` (a ``BedrockModel`` invoked through an application
+    inference profile ARN, which names no vendor) with Strands' per-vendor
+    rule for replaying reasoning blocks decided by the system profile the
+    ARN copies: GPT rejects its own ``reasoningText`` in the history."""
+    rejects = getattr(model, "_rejects_reasoning_block", None)
+    if rejects is None:
+        return model
+
+    def by_label(reasoning: Any) -> bool:
+        invoked = model.config["model_id"]
+        model.config["model_id"] = model_label
+        try:
+            return bool(rejects(reasoning))
+        finally:
+            model.config["model_id"] = invoked
+
+    model._rejects_reasoning_block = by_label
+    return model
+
+
 def _openai(spec: RoleModel) -> bool:
     """Whether the role's model takes the GPT request shape (no explicit
     cache points: Bedrock caches its prompt prefixes implicitly)."""
@@ -161,28 +182,31 @@ class StrandsLanguageModel:
     ) -> BedrockModel:
         spec = spec or self._roles[role]
         fields = request_fields(spec, thinking=thinking)
-        return BedrockModel(
-            model_id=spec.invoke_id,
-            boto_session=self._session,
-            boto_client_config=_CLIENT_CONFIG,
-            max_tokens=spec.max_tokens,
-            additional_request_fields=fields,
-            # System prompt and tools are cached. The messages: an agent's
-            # conversation (re-sent every cycle) by Strands, at its last
-            # durable block; a one-shot call only where it names a context
-            # (_content places the points, which Strands leaves as placed).
-            # "auto" does not recognize an application profile ARN as
-            # Claude, so the format is named.
-            cache_config=(
-                None
-                if _openai(spec)
-                else CacheConfig(
-                    strategy="anthropic",
-                    system_prompt_ttl=True,
-                    tools_ttl=True,
-                    messages_ttl=None if conversation else False,
-                )
+        return _judged_as(
+            BedrockModel(
+                model_id=spec.invoke_id,
+                boto_session=self._session,
+                boto_client_config=_CLIENT_CONFIG,
+                max_tokens=spec.max_tokens,
+                additional_request_fields=fields,
+                # System prompt and tools are cached. The messages: an agent's
+                # conversation (re-sent every cycle) by Strands, at its last
+                # durable block; a one-shot call only where it names a context
+                # (_content places the points, which Strands leaves as placed).
+                # "auto" does not recognize an application profile ARN as
+                # Claude, so the format is named.
+                cache_config=(
+                    None
+                    if _openai(spec)
+                    else CacheConfig(
+                        strategy="anthropic",
+                        system_prompt_ttl=True,
+                        tools_ttl=True,
+                        messages_ttl=None if conversation else False,
+                    )
+                ),
             ),
+            spec.model_label,
         )
 
     def _agent(self, model: BedrockModel, system: str, **kwargs: Any) -> Agent:
