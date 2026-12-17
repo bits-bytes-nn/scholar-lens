@@ -196,6 +196,21 @@ class Citations(_Section):
     prefer_full_text: bool = Field(default=False)
 
 
+# The keys of the removed evidence-ledger paper engine (docs/adr/0005), the
+# same under ``explanation`` and ``summary``.
+_RETIRED_PAPER_ENGINE_KEYS = (
+    "engine",
+    "reader_model_id",
+    "min_total_chars",
+    "max_total_chars",
+    "chars_per_reader",
+)
+_RETIRED_PAPER_ENGINE = (
+    "the evidence-ledger paper engine was removed; the sections engine "
+    "writes every review and summary (docs/adr/0005)."
+)
+
+
 class Explanation(_Section):
     # Plans the review from the whole paper and edits the assembled article.
     paper_planning_model_id: LanguageModelId = Field(
@@ -215,22 +230,11 @@ class Explanation(_Section):
     paper_finalization_model_id: LanguageModelId = Field(
         default=LanguageModelId.CLAUDE_V5_5_OPUS
     )
-    # The writing engine: "sections" (plan, sections scored and revised,
-    # edit, finalize) or "evidence" (reading agents record checked evidence
-    # that the outline gives to sections; docs/design.md 4.4–4.5). The evidence
-    # engine reads with reader_model_id, plans with the planning model,
-    # writes with the synthesis model and checks with the evaluation model.
-    engine: Literal["sections", "evidence"] = Field(default="sections")
-    reader_model_id: LanguageModelId = Field(default=LanguageModelId.CLAUDE_V5_5_SONNET)
-    # Evidence engine: the review's prose characters (Korean).
-    min_total_chars: int = Field(default=25_000, ge=5_000, le=200_000)
-    max_total_chars: int = Field(default=55_000, ge=5_000, le=200_000)
-
-    @model_validator(mode="after")
-    def _review_length_range(self) -> "Explanation":
-        if self.min_total_chars > self.max_total_chars:
-            raise ValueError("explanation.min_total_chars exceeds max_total_chars")
-        return self
+    # The settings of the evidence-ledger paper engine, removed (ADR 0005):
+    # the sections engine writes every review.
+    retired_keys: ClassVar[dict[str, str]] = {
+        key: _RETIRED_PAPER_ENGINE for key in _RETIRED_PAPER_ENGINE_KEYS
+    }
 
     # Sections engine: thinking for the section judge and writer.
     evaluator_enable_thinking: bool = Field(default=False)
@@ -244,8 +248,7 @@ class Explanation(_Section):
     # section.
     min_quality_score: int = Field(default=70, ge=0, le=100)
     max_synthesis_attempts: int = Field(default=3, ge=1, le=6)
-    # Upper bound on planned sections (both engines); overflow is merged into
-    # the last one.
+    # Upper bound on planned sections; overflow is merged into the last one.
     max_sections: int = Field(default=20, ge=1, le=60)
     # Sections engine: whole-article edit passes; a second pass runs only for
     # reported coverage gaps or skipped edits. 0 disables editing.
@@ -259,28 +262,18 @@ class Explanation(_Section):
     # leaves ~6x headroom over a LoRA-length paper (~1.4M tokens, ~$6 on Opus
     # 5.5) and stops a runaway run near $40.
     max_total_tokens: int | None = Field(default=8_000_000, gt=0)
-    # Both engines: hard ceiling on one run's estimated cost (list prices,
+    # Sections engine: hard ceiling on one run's estimated cost (list prices,
     # USD; None = no limit). Typical costs: docs/getting-started.md, section 9.
     max_cost_usd: float | None = Field(default=40.0, gt=0)
-    # Evidence engine: paper characters one reading agent covers (a longer
-    # paper gets more readers, each on its own part).
-    chars_per_reader: int = Field(default=15_000, ge=2_000, le=200_000)
 
 
 class Summary(_Section):
     summary_model_id: LanguageModelId = Field(default=LanguageModelId.CLAUDE_V5_5_OPUS)
-    # "sections" (one summary call) or "evidence" (docs/design.md 4.4–4.5).
-    engine: Literal["sections", "evidence"] = Field(default="sections")
-    reader_model_id: LanguageModelId = Field(default=LanguageModelId.CLAUDE_V5_5_SONNET)
-    # Evidence engine: the summary's prose characters (Korean; five minutes).
-    min_total_chars: int = Field(default=2_500, ge=1_000, le=20_000)
-    max_total_chars: int = Field(default=4_500, ge=1_000, le=20_000)
-
-    @model_validator(mode="after")
-    def _summary_length_range(self) -> "Summary":
-        if self.min_total_chars > self.max_total_chars:
-            raise ValueError("summary.min_total_chars exceeds max_total_chars")
-        return self
+    # The settings of the evidence-ledger paper engine, removed (ADR 0005):
+    # the sections engine writes every summary.
+    retired_keys: ClassVar[dict[str, str]] = {
+        key: _RETIRED_PAPER_ENGINE for key in _RETIRED_PAPER_ENGINE_KEYS
+    }
 
     # Sections engine.
     summarizer_enable_thinking: bool = Field(default=False)
@@ -291,12 +284,9 @@ class Summary(_Section):
     # Sections engine: hard total-token ceiling for one summary run (None = no
     # limit; max_cost_usd applies too); a typical summary uses ~0.13M tokens.
     max_total_tokens: int | None = Field(default=1_000_000, gt=0)
-    # Both engines: hard ceiling on one run's estimated cost (list prices,
+    # Sections engine: hard ceiling on one run's estimated cost (list prices,
     # USD; None = no limit). Typical costs: docs/getting-started.md, section 9.
     max_cost_usd: float | None = Field(default=12.0, gt=0)
-    # Evidence engine: paper characters one reading agent covers; a summary
-    # needs fewer details, so one reader covers more of the paper.
-    chars_per_reader: int = Field(default=40_000, ge=2_000, le=200_000)
 
 
 # The default demoted domain classes of ``tech_guide.demoted_domains``.

@@ -976,22 +976,20 @@ def test_a_pr_run_without_a_token_fails_before_any_model_call(
     check_pr_ready(context, JobRequest(kind="summarize", source="2106.09685"))
 
 
-def test_a_request_overrides_the_engine_and_cost_ceiling_for_its_run() -> None:
+def test_a_request_overrides_the_cost_ceiling_for_its_run() -> None:
     from scholar_lens.configs import Config
     from scholar_lens.domain.jobs import JobRequest
 
     config = Config()
     review = runtime.with_overrides(
-        config,
-        JobRequest(
-            kind="review", source="2106.09685", engine="evidence", max_cost_usd=5
-        ),
+        config, JobRequest(kind="review", source="2106.09685", max_cost_usd=5)
     )
-    assert review.explanation.engine == "evidence"
     assert review.explanation.max_cost_usd == 5
     # The asked-for cost is the ceiling: the token cap no longer decides first.
     assert review.explanation.max_total_tokens is None
-    assert config.explanation.engine == "sections"  # the loaded config is untouched
+    # The loaded config is untouched.
+    assert config.explanation.max_cost_usd == 40.0
+    assert config.explanation.max_total_tokens is not None
     survey = runtime.with_overrides(
         config, JobRequest(kind="survey_write", plan="p.json", max_cost_usd=20)
     )
@@ -1019,6 +1017,42 @@ def test_overrides_a_kind_cannot_take_are_rejected(fields: dict) -> None:
 
     with pytest.raises(ValidationError):
         JobRequest(**fields)
+
+
+@pytest.mark.parametrize("kind", ["review", "summarize"])
+@pytest.mark.parametrize("engine", ["sections", None])
+def test_a_queued_paper_request_naming_the_sections_engine_still_runs(
+    kind: str, engine: str | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A request serialised before the evidence paper engine was removed
+    (docs/adr/0005) may carry ``engine``: the sections engine every paper
+    post runs is accepted, with a deprecation warning, and dropped."""
+    import json
+
+    from scholar_lens.domain.jobs import JobRequest
+
+    raw = json.dumps({"kind": kind, "source": "2106.09685", "engine": engine})
+    with caplog.at_level("WARNING", logger="scholar_lens.domain.jobs"):
+        request = JobRequest.model_validate_json(raw)
+    assert request.source == "2106.09685"
+    assert "engine" not in request.model_dump()
+    assert "'engine' field is deprecated and ignored" in caplog.text
+
+
+@pytest.mark.parametrize("kind", ["review", "summarize"])
+def test_a_queued_request_for_the_evidence_paper_engine_fails_clearly(
+    kind: str,
+) -> None:
+    """The removed engine is refused, naming why, rather than silently run
+    on the sections engine."""
+    from pydantic import ValidationError
+
+    from scholar_lens.domain.jobs import JobRequest
+
+    with pytest.raises(ValidationError, match="'evidence' is no longer supported"):
+        JobRequest.model_validate(
+            {"kind": kind, "source": "2106.09685", "engine": "evidence"}
+        )
 
 
 def test_every_kind_has_a_label_and_a_raw_kind() -> None:

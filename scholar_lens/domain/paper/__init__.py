@@ -1,1 +1,1 @@
-"""Paper reviews and summaries: the evidence-based outline and its checks."""
+"""Paper reviews and summaries: the paper model the sections engine writes from."""

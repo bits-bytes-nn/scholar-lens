@@ -13,7 +13,7 @@ import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 # Every prompt template registers its fences before a run reads untrusted
 # text (domain.prompt_safety); the sections engine's templates included.
@@ -72,7 +72,6 @@ from scholar_lens.application.ports import (
     GuideWriting,
     PaperInputs,
     PaperOrigin,
-    PaperWriting,
     PlanIndex,
     ReferenceReader,
     RoleSpec,
@@ -93,7 +92,6 @@ from scholar_lens.domain.conventions import BlogPost, PostConventions
 from scholar_lens.domain.jobs import JobRequest
 from scholar_lens.domain.paper.models import Paper
 from scholar_lens.domain.post_names import slugify
-from scholar_lens.domain.specs.paper import SUMMARY_MAX_SECTIONS
 from scholar_lens.sections_engine import writers as sections_writers
 
 logger = logging.getLogger(__name__)
@@ -405,30 +403,18 @@ class GuideToolkit:
 
 class PaperToolkit:
     """The paper use case's :class:`~scholar_lens.application.ports.PaperTools`:
-    the paper's sources and parsers, the evidence engine on Bedrock and the
-    sections engine."""
+    the paper's sources and parsers and the sections engine."""
 
     def __init__(self, context: AwsRunContext) -> None:
         self.context = context
         self.config = context.config
         self.figures = FigureDownloads()
 
-    @property
-    def models(self) -> BedrockEvidenceModels:
-        return evidence_models(self.context)
-
-    def engine(
-        self, post: Literal["review", "summary"]
-    ) -> Literal["evidence", "sections"]:
-        cfg = self.config.explanation if post == "review" else self.config.summary
-        return cfg.engine
-
     def inputs(self, kind: str) -> PaperInputs:
-        """Only the sections review engine reads citations and searches the
-        code index; summaries and evidence-engine reviews use the codebase
-        summary alone."""
-        sections_review = kind == "review" and self.engine("review") == "sections"
-        return PaperInputs(citations=sections_review, code_index=sections_review)
+        """A review reads citations and searches the code index; a summary
+        uses the codebase summary alone."""
+        review = kind == "review"
+        return PaperInputs(citations=review, code_index=review)
 
     def resolve(self, source: str) -> PaperSource:
         return resolve_paper_source(source)
@@ -461,56 +447,6 @@ class PaperToolkit:
             ),
             affiliation_lookup=OpenAlexIndex().affiliation,
             paper_author=paper_author,
-        )
-
-    def writing(self, post: Literal["review", "summary"]) -> PaperWriting:
-        if post == "review":
-            cfg = self.config.explanation
-            writer_id, outline_id, judge_id = (
-                cfg.paper_synthesis_model_id,
-                cfg.paper_planning_model_id,
-                cfg.paper_evaluation_model_id,
-            )
-            reader_id, effort = cfg.reader_model_id, cfg.thinking_effort
-            lengths = (cfg.min_total_chars, cfg.max_total_chars)
-            max_sections, chars_per_reader = cfg.max_sections, cfg.chars_per_reader
-            max_cost = cfg.max_cost_usd
-            # The review plans at the configured planning effort.
-            planning_effort: str = cfg.planning_effort
-        else:
-            scfg = self.config.summary
-            writer_id = outline_id = judge_id = scfg.summary_model_id
-            reader_id, effort = scfg.reader_model_id, scfg.thinking_effort
-            lengths = (scfg.min_total_chars, scfg.max_total_chars)
-            max_sections = SUMMARY_MAX_SECTIONS
-            chars_per_reader = scfg.chars_per_reader
-            max_cost = scfg.max_cost_usd
-            # A summary's short outline at high effort.
-            planning_effort = "high"
-        reader = RoleSpec(reader_id, effort, True)
-        return PaperWriting(
-            roles={
-                "read": RoleSpec(reader_id, effort, False),
-                "outline": RoleSpec(outline_id, planning_effort, True),
-                "write": RoleSpec(writer_id, effort, True, reader),
-                "evaluate": RoleSpec(judge_id, effort, True, reader),
-            },
-            max_cost_usd=max_cost,
-            reader_tag=_reader_tag(reader_id),
-            max_sections=max_sections,
-            chars_per_reader=chars_per_reader,
-            min_total_chars=lengths[0],
-            max_total_chars=lengths[1],
-        )
-
-    def evidence_store(self, *, fresh: bool) -> TextStore:
-        context = self.context
-        return evidence_store(
-            context.papers_dir / "paper-evidence",
-            context.s3_handler,
-            self.config.resources.s3_prefix,
-            S3Paths.PAPERS,
-            fresh=fresh,
         )
 
     def sections(self) -> sections_writers.SectionsPaperWriter:

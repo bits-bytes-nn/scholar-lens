@@ -182,8 +182,8 @@ def check_pr_token(context: AwsRunContext, create_pr: bool) -> None:
 
 
 def with_overrides(config: Config, request: JobRequest) -> Config:
-    """``config`` with the request's per-run overrides: the writing engine of
-    a review or summary, and the cost ceiling of the kind it writes."""
+    """``config`` with the request's per-run override: the cost ceiling of
+    the kind it writes."""
     section = {
         "review": "explanation",
         "summarize": "summary",
@@ -193,8 +193,6 @@ def with_overrides(config: Config, request: JobRequest) -> Config:
     if section is None:
         return config
     update: dict[str, object] = {}
-    if request.engine is not None:
-        update["engine"] = request.engine
     if request.max_cost_usd is not None:
         key = "write_max_cost_usd" if section == "survey" else "max_cost_usd"
         update[key] = request.max_cost_usd

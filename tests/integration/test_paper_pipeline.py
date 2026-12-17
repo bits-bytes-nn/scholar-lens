@@ -285,26 +285,16 @@ async def test_the_code_index_is_built_only_when_asked(  # type: ignore[no-untyp
     assert calls == ["download", "summary", *(["index"] if index else [])]
 
 
-@pytest.mark.parametrize(
-    "kind, engine, sections_review",
-    [
-        ("review", "sections", True),
-        ("review", "evidence", False),
-        ("summarize", "sections", False),
-        ("summarize", "evidence", False),
-    ],
-)
-def test_only_the_sections_review_needs_citations_and_the_code_index(
-    kind: str, engine: str, sections_review: bool
+@pytest.mark.parametrize("kind, review", [("review", True), ("summarize", False)])
+def test_only_a_review_needs_citations_and_the_code_index(
+    kind: str, review: bool
 ) -> None:
     from scholar_lens.application.ports import PaperInputs
     from scholar_lens.bootstrap import PaperToolkit
 
-    context = SimpleNamespace(
-        config=SimpleNamespace(explanation=SimpleNamespace(engine=engine))
-    )
+    context = SimpleNamespace(config=SimpleNamespace())
     assert PaperToolkit(context).inputs(kind) == PaperInputs(  # type: ignore[arg-type]
-        citations=sections_review, code_index=sections_review
+        citations=review, code_index=review
     )
 
 

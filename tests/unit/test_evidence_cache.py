@@ -16,7 +16,6 @@ import pytest
 
 from scholar_lens.application.evidence_writer import EvidenceWriter
 from scholar_lens.application.guide_engine import EvidenceGuideEngine, GuideSettings
-from scholar_lens.application.paper_engine import EvidencePaperEngine, PaperSettings
 from scholar_lens.application.ports import AgentOutcome
 from scholar_lens.application.survey_engine import (
     EngineSettings,
@@ -25,7 +24,6 @@ from scholar_lens.application.survey_engine import (
 from scholar_lens.domain.evidence import Evidence
 from tests.unit.test_evidence_engine import FakeDocuments, _plan
 from tests.unit.test_guide_engine import _blog, _official
-from tests.unit.test_paper_engine import _paper
 
 
 class Store:
@@ -66,17 +64,6 @@ class Kind:
     read: Callable[[Reader, Store, str, str], Awaitable[Any]]
 
 
-async def _paper_read(model: Reader, store: Store, language: str, tag: str) -> Any:
-    engine = EvidencePaperEngine(
-        model,  # type: ignore[arg-type]
-        PaperSettings(
-            title_suffix=" 논문 리뷰", language=language, post="review", reader_tag=tag
-        ),
-        store=store,
-    )
-    return await engine.read("DPO", _paper(), [])
-
-
 async def _guide_read(model: Reader, store: Store, language: str, tag: str) -> Any:
     engine = EvidenceGuideEngine(
         model,  # type: ignore[arg-type]
@@ -98,10 +85,10 @@ async def _survey_read(model: Reader, store: Store, language: str, tag: str) -> 
 
 
 KINDS = [
-    Kind("review", _paper_read),
     Kind("guide", _guide_read),
     Kind("survey", _survey_read),
 ]
+GUIDE, SURVEY = KINDS
 
 
 def _run(kind: Kind, model: Reader, store: Store, **settings: str) -> Any:
@@ -160,30 +147,30 @@ def _policy_breaking(item: dict[str, Any]) -> dict[str, Any]:
 
 def test_the_guide_rechecks_its_cache_against_todays_policy() -> None:
     store, model = Store(), Reader()
-    first = _run(KINDS[1], model, store)
+    first = _run(GUIDE, model, store)
     reads = model.reads
     blog = _blog()
     (key,) = [k for k, v in store.blobs.items() if blog.url in v or "W1" in v]
     items = json.loads(store.blobs[key])["evidence"]
     store.blobs[key] = json.dumps([*items, _policy_breaking(items[0])])
-    again = _run(KINDS[1], model, store)
+    again = _run(GUIDE, model, store)
     # The rejected item is dropped, the rest of the cache is used as is.
     assert model.reads == reads
     assert [e.kind for e in again] == [e.kind for e in first]
     # Only the rejected items cached: nothing passes, so the page is read
     # again.
     store.blobs[key] = json.dumps([_policy_breaking(items[0])])
-    _run(KINDS[1], model, store)
+    _run(GUIDE, model, store)
     assert model.reads == reads + 1
 
 
-@pytest.mark.parametrize("kind", [KINDS[0], KINDS[2]], ids=lambda k: k.name)
+@pytest.mark.parametrize("kind", [SURVEY], ids=lambda k: k.name)
 def test_a_spec_that_does_not_recheck_keeps_what_its_policy_would_reject(
     kind: Kind,
 ) -> None:
-    """Only the guide rechecks its cache against the policy; the paper and
-    survey specs use it as recorded (their records pass the generic
-    checks, which every kind reruns)."""
+    """Only the guide rechecks its cache against the policy; the survey
+    spec uses it as recorded (its records pass the generic checks, which
+    every kind reruns)."""
     store, model = Store(), Reader()
     first = _run(kind, model, store)
     reads = model.reads
@@ -241,13 +228,14 @@ def test_a_cache_entry_from_before_the_notes_still_loads(kind: Kind) -> None:
     assert [e.claim for e in again] == [e.claim for e in first]
 
 
+@pytest.mark.parametrize("kind", KINDS, ids=lambda k: k.name)
 @pytest.mark.parametrize("notes", ['"text"', "[1]", "{}"])
-def test_an_entry_with_unreadable_notes_is_read_again(notes: str) -> None:
+def test_an_entry_with_unreadable_notes_is_read_again(kind: Kind, notes: str) -> None:
     store, model = Store(), Reader()
-    _run(KINDS[0], model, store)
+    _run(kind, model, store)
     reads = model.reads
     for key, text in store.blobs.items():
         entry = json.loads(text)
         store.blobs[key] = json.dumps({**entry, "notes": json.loads(notes)})
-    _run(KINDS[0], model, store)
+    _run(kind, model, store)
     assert model.reads == 2 * reads

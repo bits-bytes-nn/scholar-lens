@@ -1,7 +1,8 @@
-"""The glue from a run to the evidence engines (src/guide_writer.py,
-src/paper_writer.py): which model and fallback each role gets, the cost
-ceiling, the evidence cache, and the shape of what the publisher receives.
-The engines and Bedrock are replaced; no network."""
+"""The glue from a run to the evidence engines (the guide and survey use
+cases): which model and fallback each role gets, the cost ceiling, the
+evidence cache, and the shape of what the publisher receives; and the paper
+use case's figure check before writing. The engines and Bedrock are
+replaced; no network."""
 
 from __future__ import annotations
 
@@ -21,14 +22,13 @@ from scholar_lens.adapters.bedrock.strands_models import RoleModel
 from scholar_lens.adapters.bedrock.usage import TokenUsageTracker
 from scholar_lens.adapters.github import publisher
 from scholar_lens.application import guide_engine
-from scholar_lens.application.paper_engine import EvidencePaper
 from scholar_lens.application.use_cases import guide as guide_writer
 from scholar_lens.application.use_cases import paper as paper_writer
 from scholar_lens.configs import Config
 from scholar_lens.domain.evidence import EvidenceLedger, SourceDocument
 from scholar_lens.domain.guide.models import GuideMaterial
 from scholar_lens.domain.guide.sdk_index import PackageSource
-from scholar_lens.domain.paper.models import Attributes, Content, Paper, ReviewText
+from scholar_lens.domain.paper.models import Attributes, Content, Paper
 from scholar_lens.domain.research import PageContent, ResearchCorpus
 from scholar_lens.domain.sources import OfficialDocs, ReleaseUnavailable
 
@@ -308,158 +308,6 @@ def _paper() -> Paper:
     )
 
 
-@pytest.mark.parametrize("post", ["review", "summary"])
-def test_a_paper_run_wires_roles_ceiling_and_shape(
-    seen: Seen, monkeypatch: pytest.MonkeyPatch, post: str
-) -> None:
-    class FakePaperEngine:
-        def __init__(self, model, settings, *, store, checkpoints, roles) -> None:  # type: ignore[no-untyped-def]
-            seen.engine_roles.append(roles)
-            seen.settings.append(settings)
-            seen.stores.append(store)
-            assert checkpoints is store
-
-        async def write(self, title, document, **_kwargs):  # type: ignore[no-untyped-def]
-            sections = [
-                ("tldr", "## TL;DR\n\n### Q\n\nA."),
-                ("method", f"## 방법\n\n본문입니다.\n\n![x]({BROKEN})\n"),
-                ("closing", "## 한계와 시사점\n\n끝입니다."),
-            ]
-            ledger = EvidenceLedger()
-            ledger.items.append(_figure(document, BROKEN))
-            return EvidencePaper(
-                outline=None,  # type: ignore[arg-type]
-                ledger=ledger,
-                sections=sections,
-                subtitle="부제",
-                description="설명",
-                notes=["engine note"],
-            )
-
-    monkeypatch.setattr(paper_writer, "EvidencePaperEngine", FakePaperEngine)
-    context = _context(seen.root)
-    written, notes, _blocking = asyncio.run(
-        paper_writer.write_paper_with_evidence(
-            context,
-            bootstrap.PaperToolkit(context),
-            _paper(),
-            post=post,  # type: ignore[arg-type]
-            translation_guideline=None,
-            tracker=TokenUsageTracker(),
-        )
-    )
-    if post == "review":
-        cfg = context.config.explanation
-        assert seen.roles["write"].invoke_id == cfg.paper_synthesis_model_id
-        assert seen.ceilings == [cfg.max_cost_usd]
-        assert isinstance(written, ReviewText)
-        assert written.closing.startswith("## 한계와 시사점")
-    else:
-        scfg = context.config.summary
-        assert seen.roles["write"].invoke_id == scfg.summary_model_id
-        assert seen.ceilings == [scfg.max_cost_usd]
-        assert isinstance(written, dict) and written["subtitle"] == "부제"
-    assert seen.roles["read"].invoke_id == (
-        context.config.explanation.reader_model_id
-        if post == "review"
-        else context.config.summary.reader_model_id
-    )
-    (engine_roles,) = seen.engine_roles
-    assert engine_roles["read"].model_id == seen.roles["read"].invoke_id
-    assert engine_roles["write"].model_id == seen.roles["write"].invoke_id
-    assert seen.stores[0].local_dir.name == "paper-evidence"
-    assert seen.stores[0].local_dir.is_relative_to(seen.root)
-    assert notes == ["engine note"]
-
-
-@pytest.mark.parametrize("post", ["review", "summary"])
-def test_the_paper_engines_blocking_problems_reach_the_pr_body(
-    seen: Seen, monkeypatch: pytest.MonkeyPatch, post: str
-) -> None:
-    from scholar_lens.adapters.conventions_file import load_local_conventions
-    from scholar_lens.adapters.documents import paper_reader
-    from scholar_lens.application import run as runtime
-    from scholar_lens.domain.jobs import JobRequest
-
-    problem = "The claim check objects to most of section S2."
-
-    class Engine:
-        def __init__(self, *_args, **_kwargs) -> None:  # type: ignore[no-untyped-def]
-            pass
-
-        async def write(self, title, document, **_kwargs):  # type: ignore[no-untyped-def]
-            return EvidencePaper(
-                outline=None,  # type: ignore[arg-type]
-                ledger=EvidenceLedger(),
-                sections=[
-                    ("tldr", "## TL;DR\n\n### 무엇인가요?\n\n저랭크 적응입니다."),
-                    (
-                        "method",
-                        "## 방법\n\n가중치를 고정하고 저랭크 행렬을 학습합니다.",
-                    ),
-                    ("closing", "## 한계와 시사점\n\n과제를 섞기 어렵습니다."),
-                ],
-                subtitle="저랭크 적응",
-                description="LoRA는 사전 학습 가중치를 고정합니다.",
-                blocking=[problem],
-            )
-
-    monkeypatch.setattr(paper_writer, "EvidencePaperEngine", Engine)
-    context = _context(seen.root)
-    # The use case's return value, then the whole run.
-    _written, _notes, blocking = asyncio.run(
-        paper_writer.write_paper_with_evidence(
-            context,
-            bootstrap.PaperToolkit(context),
-            _paper(),
-            post=post,  # type: ignore[arg-type]
-            translation_guideline=None,
-            tracker=TokenUsageTracker(),
-        )
-    )
-    assert blocking == [problem]
-
-    context.config.explanation.engine = "evidence"
-    context.config.summary.engine = "evidence"
-    context.conventions = load_local_conventions()
-    context.publisher_factory = lambda ctx: publisher.Publisher(
-        ctx.config.resources.github,
-        root_dir=seen.root,
-        conventions=ctx.require_conventions(),
-        fetch_image=lambda _url: b"",
-    )
-    paper = _paper()
-    paper.attributes.controlled_tags = ["Quantization"]
-
-    async def prepare(*_args, **_kwargs):  # type: ignore[no-untyped-def]
-        return paper, None, None
-
-    requests: list[Any] = []
-    real = runtime.publish_artifact
-
-    async def spy(context, request, *, create_pr):  # type: ignore[no-untyped-def]
-        requests.append(request)
-        return await real(context, request, create_pr=create_pr)
-
-    monkeypatch.setattr(paper_reader, "prepare_paper_data", prepare)
-    monkeypatch.setattr(paper_writer, "publish_artifact", spy)
-    kind = "review" if post == "review" else "summarize"
-    outcome = asyncio.run(
-        bootstrap.run_use_case(
-            context,
-            JobRequest(kind=kind, source="2106.09685", create_pr=False),
-            TokenUsageTracker(),
-        )
-    )
-    assert outcome.warnings[0] == f"Blocking: {problem}"
-    (request,) = requests
-    body = request.pr_body_with_checklist()
-    assert (
-        f"### Blocking\nDo not merge before each of these is resolved:\n- [ ] {problem}"
-        in body
-    )
-
-
 # ---- survey --------------------------------------------------------------------
 
 
@@ -619,7 +467,7 @@ def test_the_guide_check_without_package_code_reports_unseen_imports(
 def test_figures_that_cannot_be_downloaded_leave_the_paper_before_writing(
     seen: Seen,
 ) -> None:
-    """Both engines then write only about figures the post can show."""
+    """The writer then writes only about figures the post can show."""
     from scholar_lens.domain.paper.models import Figure
 
     paper = _paper()
@@ -644,8 +492,6 @@ def test_figures_that_cannot_be_downloaded_leave_the_paper_before_writing(
     # Neither the figure list nor the text's markers keep it (the sections
     # engine reads its figures from the markers).
     assert FIGURE in kept.content.text and BROKEN not in kept.content.text
-    document, _ = paper_writer.paper_documents(kept)
-    assert [f.url for f in document.figures] == [FIGURE]
     assert notes == [f"Figures that cannot be downloaded were left out: {BROKEN}"]
 
 

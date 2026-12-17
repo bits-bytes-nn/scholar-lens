@@ -171,7 +171,7 @@ name = "The application's ports import nothing else of the application"
 type = "layers"
 containers = ["scholar_lens.application"]
 layers = [
-    "checkpoints : evidence_writer : guide_engine : paper_engine : post_engine : run : survey_engine : use_cases",
+    "checkpoints : evidence_writer : guide_engine : post_engine : run : survey_engine : use_cases",
     "ports",
 ]
 exhaustive = true

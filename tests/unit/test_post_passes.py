@@ -6,7 +6,7 @@ note, and the next writer sees what earlier sections taught."""
 
 from __future__ import annotations
 
-import asyncio
+import dataclasses
 import random
 from typing import Any
 
@@ -14,7 +14,6 @@ import pytest
 
 from scholar_lens.application.evidence_writer import PostReview
 from scholar_lens.application.guide_engine import EvidenceGuideEngine, GuideSettings
-from scholar_lens.application.paper_engine import EvidencePaperEngine, PaperSettings
 from scholar_lens.application.survey_engine import EngineSettings, EvidenceSurveyEngine
 from scholar_lens.domain.coverage import (
     CoverageTarget,
@@ -29,25 +28,38 @@ from scholar_lens.domain.coverage import (
     uncited,
     unsatisfiable,
 )
-from scholar_lens.domain.evidence import Evidence, EvidenceLedger
-from scholar_lens.domain.paper.evidence_paper import PaperOutline
+from scholar_lens.domain.evidence import Evidence, EvidenceLedger, SourceDocument
+from scholar_lens.domain.guide.evidence_guide import GuideOutline
 from scholar_lens.domain.post_context import (
     WrittenSection,
     previous_sections,
     taught_list,
 )
 from scholar_lens.domain.post_spec import CoverageSpec, PostSpec, TargetKind
-from scholar_lens.domain.specs import (
-    GUIDE_SPEC,
-    PAPER_REVIEW_SPEC,
-    PAPER_SUMMARY_SPEC,
-    SURVEY_SPEC,
-)
+from scholar_lens.domain.specs import GUIDE_SPEC, SURVEY_SPEC
 from scholar_lens.domain.survey.evidence_post import plan_targets
+from tests.unit.guide_script import TARGETS, ScriptedGuide, guide_engine, run_guide
 from tests.unit.test_evidence_engine import FakeDocuments, _plan
-from tests.unit.test_paper_engine import ScriptedModel, _outline, _paper
+from tests.unit.test_guide_engine import _outline
 
-ALL_SPECS = [GUIDE_SPEC, PAPER_REVIEW_SPEC, PAPER_SUMMARY_SPEC, SURVEY_SPEC]
+ALL_SPECS = [GUIDE_SPEC, SURVEY_SPEC]
+
+PAPER = """## Abstract
+
+We propose DPO, which optimizes preferences without a reward model.
+
+## 1 Introduction
+
+RLHF fits a reward model and then runs PPO, which is unstable.
+
+## 4 Method
+
+The DPO loss is $$\\mathcal{L}=-\\log\\sigma(\\beta h)$$ for a margin h.
+"""
+
+
+def _paper() -> SourceDocument:
+    return SourceDocument.from_markdown("2305.18290", "DPO", "full_text", PAPER)
 
 
 # ---- the specs ----------------------------------------------------------------
@@ -75,24 +87,6 @@ def _engines() -> list[Any]:
             model,
             GuideSettings(language="Korean", title_max_length=70, reader_tag="t"),
         ),
-        EvidencePaperEngine(
-            model,
-            PaperSettings(
-                title_suffix=" 논문 리뷰",
-                language="Korean",
-                post="review",
-                reader_tag="t",
-            ),
-        ),
-        EvidencePaperEngine(
-            model,
-            PaperSettings(
-                title_suffix=" 논문 리뷰",
-                language="Korean",
-                post="summary",
-                reader_tag="t",
-            ),
-        ),
         EvidenceSurveyEngine(
             model,
             FakeDocuments(),
@@ -101,9 +95,7 @@ def _engines() -> list[Any]:
     ]
 
 
-@pytest.mark.parametrize(
-    "engine", _engines(), ids=["guide", "review", "summary", "survey"]
-)
+@pytest.mark.parametrize("engine", _engines(), ids=["guide", "survey"])
 def test_every_kind_composes_its_reads_from_the_shared_rules(engine: Any) -> None:
     from scholar_lens.domain.prompts.rules import CONSISTENCY_CHECKS, REPETITION_CHECKS
 
@@ -116,14 +108,14 @@ def test_every_kind_composes_its_reads_from_the_shared_rules(engine: Any) -> Non
 
 
 def test_each_kind_keeps_its_own_checks() -> None:
-    guide, review, _summary, survey = _engines()
-    # The guide's install and package checks, the paper's table checks,
-    # the survey's retold papers: fragments of the kind, not the engine.
+    guide, survey = _engines()
+    # The guide's install and package checks, the survey's retold papers:
+    # fragments of the kind, not the engine.
     assert "install command" in guide.pass_systems["consistency"]
     assert "[sdk_source" in guide.pass_systems["consistency"]
-    assert "blank" in review.pass_systems["consistency"]
-    assert "install command" not in review.pass_systems["consistency"]
+    assert "install command" not in survey.pass_systems["consistency"]
     assert "lineage section" in survey.pass_systems["repetition"]
+    assert "lineage section" not in guide.pass_systems["repetition"]
 
 
 # ---- coverage in code -----------------------------------------------------------
@@ -295,124 +287,54 @@ def test_the_taught_list_covers_every_earlier_section() -> None:
     assert previous_sections(sections, 0) == ""
 
 
-# ---- scripted runs on the paper engine ------------------------------------------
+# ---- scripted runs (the guide engine as the vehicle) ------------------------------
+
+# The outline's default map: each key target to the evidence that states it.
+MAPPED = {"T1": ["E1"], "T2": ["E2"]}
 
 
-class CoverageModel(ScriptedModel):
-    """The paper script with two key targets (a claim and a headline
-    result); the outline maps them from its ``attempt``-th answer on."""
-
-    def __init__(
-        self,
-        post: str,
-        *,
-        mapped_from: int = 1,
-        coverage: dict[str, list[str]] | None = None,
-    ) -> None:
-        super().__init__(post)
-        self.mapped_from = mapped_from
-        self.coverage = (
-            coverage if coverage is not None else {"T1": ["E2"], "T2": ["E3"]}
-        )
-        self.outline_prompts: list[str] = []
-        self.read_prompts: list[str] = []
-        self.write_prompts: list[str] = []
-        self.fix_prompts: list[str] = []
-
-    async def run_agent(self, *, role, system, prompt, tools, limits):  # type: ignore[no-untyped-def]
-        self.read_prompts.append(prompt)
-        return await super().run_agent(
-            role=role, system=system, prompt=prompt, tools=tools, limits=limits
-        )
-
-    async def structured(self, *, role, system, prompt, schema, context=""):  # type: ignore[no-untyped-def]
-        if schema is ExtractedTargets:
-            self.calls.append("ExtractedTargets")
-            return ExtractedTargets(
-                targets=[
-                    ExtractedTarget(
-                        statement="DPO는 보상 모델 없이 선호를 최적화합니다",
-                        kind="claim",
-                        source="2305.18290",
-                    ),
-                    ExtractedTarget(
-                        statement="TL;DR 요약에서 PPO 대비 승률 61%",
-                        kind="result",
-                        source="2305.18290",
-                    ),
-                ]
-            )
-        if schema is PaperOutline:
-            self.outline_prompts.append(prompt)
-            outline = await super().structured(
-                role=role, system=system, prompt=prompt, schema=schema, context=context
-            )
-            if len(self.outline_prompts) >= self.mapped_from:
-                outline = outline.model_copy(update={"coverage": self.coverage})
-            return outline
-        return await super().structured(
-            role=role, system=system, prompt=prompt, schema=schema, context=context
-        )
-
-    async def text(self, *, role, system, prompt, context="") -> str:  # type: ignore[no-untyped-def]
-        if "<problems>" in prompt:
-            self.fix_prompts.append(prompt)
-            # The TL;DR fixed to state the headline result.
-            return (
-                "## TL;DR\n\nDPO는 보상 모델 없이 선호를 최적화해 PPO 대비 61% "
-                "승률을 기록했습니다 [[E2, E3]].\n"
-            )
-        self.write_prompts.append(prompt)
-        return await super().text(
-            role=role, system=system, prompt=prompt, context=context
-        )
+def _model(**kwargs: Any) -> ScriptedGuide:
+    kwargs.setdefault("coverage", MAPPED)
+    return ScriptedGuide(targets=TARGETS, **kwargs)
 
 
-def _run(model: CoverageModel, post: str = "review", **settings: Any) -> Any:
-    engine = EvidencePaperEngine(
-        model,
-        PaperSettings(
-            title_suffix=" 논문 리뷰",
-            language="Korean",
-            post=post,  # type: ignore[arg-type]
-            reader_tag="sonnet",
-            min_total_chars=1_000,
-            max_total_chars=2_000,
-            **settings,
-        ),
+def _headline(engine: Any, count: int) -> Any:
+    """``engine`` whose spec makes its first ``count`` targets headline (a
+    guide has none; a kind with headline results has)."""
+    coverage = engine.spec.coverage
+    kinds = tuple(dataclasses.replace(k, headline=count) for k in coverage.kinds)
+    engine.spec = dataclasses.replace(
+        engine.spec, coverage=dataclasses.replace(coverage, kinds=kinds)
     )
-    return engine, asyncio.run(
-        engine.write("DPO", _paper(), abstract="We propose DPO.")
-    )
+    return engine
 
 
 def test_the_readers_and_the_outline_get_the_key_targets() -> None:
-    model = CoverageModel("review")
-    engine, result = _run(model)
+    model = _model()
+    _, result = run_guide(model)
     # Extracted before reading, then shown to every reader and the outline.
     assert model.calls.index("ExtractedTargets") < model.calls.index("read")
-    assert all(
-        "<key_targets>" in p and "- T2 (result, headline" in p
-        for p in model.read_prompts
+    assert model.read_prompts and all(
+        "<key_targets>" in p and "- T2 (topic" in p for p in model.read_prompts
     )
     assert "<key_targets>" in model.outline_prompts[0]
     assert len(model.outline_prompts) == 1
-    assert result.outline.coverage == {"T1": ["E2"], "T2": ["E3"]}
+    assert result.outline.coverage == MAPPED
     assert not any("Key targets" in n for n in result.notes)
 
 
 def test_an_unassigned_target_asks_for_the_outline_again() -> None:
-    model = CoverageModel("review", mapped_from=2)
-    _, result = _run(model)
+    model = _model(mapped_from=2)
+    _, result = run_guide(model)
     assert len(model.outline_prompts) == 2
     assert "<previous_problems>" in model.outline_prompts[1]
     assert "key target T1" in model.outline_prompts[1]
-    assert result.outline.coverage["T2"] == ["E3"]
+    assert result.outline.coverage["T2"] == ["E2"]
 
 
 def test_a_target_still_unassigned_on_the_last_attempt_is_a_note() -> None:
-    model = CoverageModel("review", mapped_from=99)
-    engine, result = _run(model, outline_repairs=1)
+    model = _model(mapped_from=99)
+    _, result = run_guide(model, outline_repairs=1)
     assert len(model.outline_prompts) == 2
     assert any("Key targets no section of the outline" in n for n in result.notes)
     assert not result.blocking
@@ -424,8 +346,8 @@ def test_a_later_outline_that_breaks_a_rule_falls_back_to_the_best_one(
     """An attempt that maps no targets but is sound, then repairs that
     break a structure rule: the sound outline is kept, with the note,
     instead of a failed run."""
-    model = CoverageModel("review", mapped_from=99)
-    original = EvidencePaperEngine.outline_problems
+    model = _model(mapped_from=99)
+    original = EvidenceGuideEngine.outline_problems
     seen: list[int] = []
 
     def broken_after_first(self: Any, outline: Any, ledger: Any) -> list[str]:
@@ -433,32 +355,32 @@ def test_a_later_outline_that_breaks_a_rule_falls_back_to_the_best_one(
         found = original(self, outline, ledger)
         return found if len(seen) == 1 else [*found, "a section breaks a rule"]
 
-    monkeypatch.setattr(EvidencePaperEngine, "outline_problems", broken_after_first)
-    _, result = _run(model, outline_repairs=2)
+    monkeypatch.setattr(EvidenceGuideEngine, "outline_problems", broken_after_first)
+    _, result = run_guide(model, outline_repairs=2)
     assert len(model.outline_prompts) == 3
     assert any("Key targets no section of the outline" in n for n in result.notes)
     assert result.outline.sections
 
 
-class AttemptsModel(CoverageModel):
+class AttemptsModel(ScriptedGuide):
     """The outline maps ``coverages[k]`` on its k-th answer."""
 
     def __init__(self, coverages: list[dict[str, list[str]]]) -> None:
-        super().__init__("review", mapped_from=99)
+        super().__init__(targets=TARGETS, mapped_from=99)
         self.coverages = coverages
 
     async def structured(self, *, role, system, prompt, schema, context=""):  # type: ignore[no-untyped-def]
         outline = await super().structured(
             role=role, system=system, prompt=prompt, schema=schema, context=context
         )
-        if schema is PaperOutline:
+        if schema is GuideOutline:
             coverage = self.coverages[len(self.outline_prompts) - 1]
             outline = outline.model_copy(update={"coverage": coverage})
         return outline
 
 
-ONE = {"T1": ["E2"]}
-OTHER = {"T2": ["E3"]}
+ONE = {"T1": ["E1"]}
+OTHER = {"T2": ["E2"]}
 NONE: dict[str, list[str]] = {}
 
 
@@ -485,7 +407,7 @@ def test_the_outline_kept_is_the_sound_one_that_maps_the_most_targets(
     kept: dict[str, list[str]],
 ) -> None:
     model = AttemptsModel(coverages)
-    original = EvidencePaperEngine.outline_problems
+    original = EvidenceGuideEngine.outline_problems
     seen: list[int] = []
 
     def breaks_one(self: Any, outline: Any, ledger: Any) -> list[str]:
@@ -493,8 +415,8 @@ def test_the_outline_kept_is_the_sound_one_that_maps_the_most_targets(
         found = original(self, outline, ledger)
         return found if len(seen) != broken else [*found, "a section breaks a rule"]
 
-    monkeypatch.setattr(EvidencePaperEngine, "outline_problems", breaks_one)
-    _, result = _run(model, outline_repairs=2)
+    monkeypatch.setattr(EvidenceGuideEngine, "outline_problems", breaks_one)
+    _, result = run_guide(model, outline_repairs=2)
     assert len(model.outline_prompts) == 3
     assert {t: ids for t, ids in result.outline.coverage.items() if ids} == kept
     assert any("Key targets no section of the outline" in n for n in result.notes)
@@ -505,8 +427,8 @@ def test_a_target_whose_source_gave_no_evidence_is_a_note_not_a_retry(
 ) -> None:
     """A target only an unread source states cannot be mapped: no outline
     is asked again for it, and the PR note says why."""
-    model = CoverageModel("review")
-    original = EvidencePaperEngine.key_targets
+    model = _model()
+    original = EvidenceGuideEngine.key_targets
 
     async def with_unread(self: Any, documents: Any) -> list[CoverageTarget]:
         found = await original(self, documents)
@@ -515,38 +437,37 @@ def test_a_target_whose_source_gave_no_evidence_is_a_note_not_a_retry(
             CoverageTarget(id="T9", statement="unread", source="no-such-source"),
         ]
 
-    monkeypatch.setattr(EvidencePaperEngine, "key_targets", with_unread)
-    _, result = _run(model, outline_repairs=2)
+    monkeypatch.setattr(EvidenceGuideEngine, "key_targets", with_unread)
+    _, result = run_guide(model, outline_repairs=2)
     assert len(model.outline_prompts) == 1
     assert any("sources gave no evidence" in n and "T9" in n for n in result.notes)
     assert not result.blocking
 
 
 def test_a_tldr_without_the_headline_evidence_is_fixed() -> None:
-    # The summary's scripted TL;DR cites only E2; the headline result is E3.
-    model = CoverageModel("summary")
-    _, result = _run(model, "summary")
+    # The scripted TL;DR cites only E1; the second headline target is E2's.
+    model = _model()
+    _, result = run_guide(model, _headline(guide_engine(model), 2))
     (fix,) = [p for p in model.fix_prompts if "does not state the key target T2" in p]
     assert "## TL;DR" in fix
-    tldr = dict(result.sections)["tldr"]
-    assert "61%" in tldr
-    tldr_prompt = next(
-        p for p in model.write_prompts if "Write the summary's TL;DR" in p
-    )
+    tldr = result.body.split("\n## ", 1)[0]
+    assert tldr.startswith("## TL;DR") and "max_batch_size" in tldr
+    tldr_prompt = next(p for p in model.write_prompts if "kind: tldr" in p)
     assert "<headline_targets>" in tldr_prompt and "T2" in tldr_prompt
 
 
 def test_a_target_the_body_never_cites_is_a_note_not_a_block() -> None:
     # T1 is mapped to evidence a section has but the body never cites.
-    model = CoverageModel("review", coverage={"T1": ["E1", "E2"], "T2": ["E3"]})
-    engine, _ = _run(model)
-    outline = _outline(coverage={"T1": ["E1"], "T2": ["E3"]})
+    model = _model(coverage={"T1": ["E1", "E3"], "T2": ["E2"]})
+    engine, _ = run_guide(model)
+    outline = _outline(coverage={"T1": ["E3"], "T2": ["E2"]})
     engine.notes.clear()
     written = [
-        (outline.sections[1], "## 보상 모델이 만드는 불안정\n\n불안정합니다.\n"),
+        (outline.sections[2], "## 컨트롤러와 프록시가 나누는 일\n\n나눕니다.\n"),
         (
             outline.sections[3],
-            "## 승률\n\nDPO는 PPO 대비 61% 승률을 기록했습니다 [[E3]].\n",
+            "## 데코레이터 하나로 켜는 배치\n\n`max_batch_size` 기본값은 10입니다 "
+            "[[E2]].\n",
         ),
     ]
     engine.coverage_notes(outline, written)
@@ -556,23 +477,23 @@ def test_a_target_the_body_never_cites_is_a_note_not_a_block() -> None:
 
 
 def test_the_next_writer_sees_the_taught_list_and_the_last_section_only() -> None:
-    model = CoverageModel("review")
-    _run(model)
-    prompt = next(p for p in model.write_prompts if "kind: experiments" in p)
+    model = _model()
+    run_guide(model)
+    prompt = next(p for p in model.write_prompts if "kind: usage" in p)
     taught = prompt.split("<already_taught>\n", 1)[1].split("\n</already_taught>", 1)[0]
     previous = prompt.split("<previous_sections>\n", 1)[1].split(
         "\n</previous_sections>", 1
     )[0]
     # Every earlier section in the list, with the claims it cited ...
-    assert "- 보상 모델이 만드는 불안정" in taught and "[E1]" in taught
-    assert "[E2]" in taught
+    assert "- 처리량을 묶어 올리는 배치" in taught and "[E1]" in taught
+    assert "- 컨트롤러와 프록시가 나누는 일" in taught and "[E3]" in taught
     # ... and only the last one (limits.previous_sections = 1) in full.
-    assert "DPO는 보상 모델 없이 선호를 최적화합니다" in previous
-    assert "RLHF는" not in previous
+    assert "컨트롤러가 레플리카를 배치하고" in previous
+    assert "Serve는 레플리카마다" not in previous
     assert "<post_so_far>" not in prompt
 
 
-class FailingReads(CoverageModel):
+class FailingReads(ScriptedGuide):
     async def structured(self, *, role, system, prompt, schema, context=""):  # type: ignore[no-untyped-def]
         if schema is PostReview and "repetition only" in system:
             raise ValueError("No valid PostReview (stop reason content_filtered)")
@@ -582,11 +503,26 @@ class FailingReads(CoverageModel):
 
 
 def test_a_whole_post_read_without_an_answer_blocks_the_post() -> None:
-    model = FailingReads("review")
-    _, result = _run(model)
+    model = FailingReads(targets=TARGETS, coverage=MAPPED)
+    _, result = run_guide(model)
     (problem,) = result.blocking
     assert "whole-post repetition review could not run" in problem
     assert "consistency" in model.calls
+
+
+class CoversItsDocs(EvidenceGuideEngine):
+    """A kind held to every section of its official page the readers
+    recorded evidence from (the engine's ``covered_documents`` hook; the
+    shipped kinds pick from many sources)."""
+
+    def covered_documents(self) -> Any:
+        return (self._documents["D1"],)
+
+
+def _covering(model: Any, **settings: Any) -> EvidenceGuideEngine:
+    engine = guide_engine(model, **settings)
+    engine.__class__ = CoversItsDocs
+    return engine
 
 
 def test_a_source_section_the_outline_leaves_out_asks_again_then_is_noted(
@@ -594,7 +530,7 @@ def test_a_source_section_the_outline_leaves_out_asks_again_then_is_noted(
 ) -> None:
     from scholar_lens.application import post_engine
 
-    gap = "source section S2 'Experiments' of 2305.18290 has 2 evidence items"
+    gap = "source section S2 'Configuration' of D1 has 2 evidence items"
     seen: list[tuple[str, ...]] = []
 
     def gaps(documents, ledger, used, same):  # type: ignore[no-untyped-def]
@@ -602,22 +538,21 @@ def test_a_source_section_the_outline_leaves_out_asks_again_then_is_noted(
         return [gap] if len(seen) == 1 else []
 
     monkeypatch.setattr(post_engine, "unused_source_sections", gaps)
-    model = CoverageModel("review")
-    _, result = _run(model)
-    # A review covers its paper (not the code summary): asked once more.
-    assert seen[0] == ("2305.18290",)
+    model = _model()
+    _, result = run_guide(model, _covering(model))
+    # The covered page (not the blog): asked once more.
+    assert seen[0] == ("D1",)
     assert len(model.outline_prompts) == 2 and gap in model.outline_prompts[1]
 
     # Still left out on the last attempt: noted, not a failed run.
     monkeypatch.setattr(post_engine, "unused_source_sections", lambda *a: [gap])
-    model = CoverageModel("review")
-    _, result = _run(model, outline_repairs=1)
+    model = _model()
+    _, result = run_guide(model, _covering(model, outline_repairs=1))
     assert len(model.outline_prompts) == 2
     assert any("Source sections the outline leaves out" in n for n in result.notes)
     assert not result.blocking
 
 
-def test_a_summary_is_not_held_to_every_source_section() -> None:
-    model = CoverageModel("summary")
-    engine, _ = _run(model, post="summary")
+def test_a_guide_is_not_held_to_every_source_section() -> None:
+    engine, _ = run_guide(_model())
     assert engine.covered_documents() == ()

@@ -167,8 +167,8 @@ def build_parser() -> argparse.ArgumentParser:
             help=(
                 "Compute every stage again instead of resuming from the stages "
                 "a run with the same inputs saved (also reads the sources again "
-                "and, for a guide, gathers them again). The evidence engines "
-                "only: a review or summary on the sections engine ignores it."
+                "and, for a guide, gathers them again). Guides and surveys "
+                "only: a review or summary saves no stages and ignores it."
             ),
         )
 
@@ -179,12 +179,6 @@ def build_parser() -> argparse.ArgumentParser:
         sub = commands.add_parser(kind, help=help_text, description=help_text)
         sub.add_argument(
             "source", help="arXiv id (e.g. 2106.09685) or a paper PDF URL."
-        )
-        sub.add_argument(
-            "--engine",
-            choices=("sections", "evidence"),
-            default=None,
-            help="This run's writing engine instead of the configured one.",
         )
         sub.add_argument(
             "--repo-url",
@@ -472,7 +466,6 @@ def _request_from_args(args: argparse.Namespace) -> JobRequest:
         paper_author=args.paper_author,
         create_pr=args.create_pr,
         fresh=args.fresh,
-        engine=args.engine,
         max_cost_usd=args.max_cost_usd,
     )
 

@@ -483,6 +483,19 @@ class TestUnsourcedNumbers:
         assert "99" in problems[2]
         assert description_problems("", tldr) == ["description is empty"]
 
+    def test_a_description_no_longer_than_the_page_title_is_a_problem(self) -> None:
+        from scholar_lens.domain.validation import description_problems
+
+        description = "가" * 130
+        assert any(
+            "page title" in p
+            for p in description_problems(description, "", page_title="T" * 140)
+        )
+        assert not any(
+            "page title" in p
+            for p in description_problems(description, "", page_title="T" * 40)
+        )
+
 
 def errors_of(markdown: str, rule: str, kind: str = "review") -> list[str]:
     found = errors(validate_post(markdown, SPEC, kind))  # type: ignore[arg-type]

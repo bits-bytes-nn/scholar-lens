@@ -326,6 +326,26 @@ class TestWorker:
             cli.main(["worker", "--request", request])
         exit_.assert_not_called()
 
+    def test_a_queued_request_for_the_evidence_paper_engine_is_rejected(
+        self, capsys: pytest.CaptureFixture
+    ) -> None:
+        """A request queued before the engine was removed (docs/adr/0005)
+        ends rejected with the reason, before any paid stage."""
+        request = '{"kind": "review", "source": "2106.09685", "engine": "evidence"}'
+        with (
+            mock.patch(
+                "scholar_lens.entrypoints.runtime.record_unstarted_run",
+                return_value=True,
+            ) as record,
+            mock.patch("scholar_lens.entrypoints.runtime.run_job") as run,
+        ):
+            code = cli.main(["worker", "--request", request])
+        assert code == cli.WORKER_REPORTED_REJECTED
+        run.assert_not_called()
+        result = record.call_args.args[0]
+        assert result.kind == "review" and "no longer supported" in result.error
+        assert _output(capsys)["status"] == "rejected"
+
     def test_unparseable_request_has_no_kind(
         self, capsys: pytest.CaptureFixture
     ) -> None:
@@ -588,12 +608,20 @@ def test_cancel_reports_the_job_and_errors_as_json(
     assert _output(capsys)["status"] == "error"
 
 
-def test_engine_and_cost_ceiling_flags_reach_the_request() -> None:
-    args = cli.parse_args(
-        ["review", "2106.09685", "--engine", "evidence", "--max-cost-usd", "7.5"]
-    )
-    request = cli._request_from_args(args)
-    assert request.engine == "evidence" and request.max_cost_usd == 7.5
+def test_the_cost_ceiling_flag_reaches_the_request() -> None:
+    args = cli.parse_args(["review", "2106.09685", "--max-cost-usd", "7.5"])
+    assert cli._request_from_args(args).max_cost_usd == 7.5
     # Sent to Batch only when set: an older worker sees no new field otherwise.
     plain = cli._request_from_args(cli.parse_args(["review", "2106.09685"]))
-    assert "engine" not in plain.model_dump(exclude_defaults=True)
+    assert "max_cost_usd" not in plain.model_dump(exclude_defaults=True)
+    assert "engine" not in plain.model_dump()
+
+
+@pytest.mark.parametrize("engine", ["sections", "evidence"])
+def test_the_engine_flag_is_gone(
+    engine: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The sections engine writes every review and summary (ADR 0005)."""
+    with pytest.raises(SystemExit):
+        cli.parse_args(["review", "2106.09685", "--engine", engine])
+    assert "unrecognized arguments: --engine" in capsys.readouterr().out
