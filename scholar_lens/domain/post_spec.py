@@ -139,15 +139,6 @@ class KindOrder:
 
 
 @dataclass(frozen=True)
-class KindSequence:
-    """The sections, ``skip`` kinds aside, are exactly ``kinds`` in order."""
-
-    kinds: tuple[str, ...]
-    message: str
-    skip: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
 class TitleLength:
     """The post title fits the configured length."""
 
@@ -157,7 +148,7 @@ class MaxSections:
     """The outline has at most the configured number of sections."""
 
 
-OutlineCheck = KindCount | KindOrder | KindSequence | TitleLength | MaxSections
+OutlineCheck = KindCount | KindOrder | TitleLength | MaxSections
 
 
 @dataclass(frozen=True)
@@ -253,13 +244,10 @@ class TldrSpec:
 
 @dataclass(frozen=True)
 class TargetKind:
-    """A kind of key target and what it is (the extraction is told).
-    ``headline``: how many targets of the kind, in the extraction's order
-    (most important first), the TL;DR must state (0: none)."""
+    """A kind of key target and what it is (the extraction is told)."""
 
     name: str
     meaning: str
-    headline: int = 0
 
 
 @dataclass(frozen=True)
@@ -286,10 +274,6 @@ class CoverageSpec:
     document_kind: TargetKind = TargetKind(
         "document", "a document the user chose; the post uses it"
     )
-
-    @property
-    def headline_kinds(self) -> dict[str, int]:
-        return {k.name: k.headline for k in self.kinds if k.headline}
 
 
 @dataclass(frozen=True)
@@ -389,9 +373,6 @@ class PostSpec:
     # Told to the section writer when a draft comes back short.
     retry_hint: str
     tldr: TldrSpec | None = None
-    # Kind -> language key ("Korean", "" for English) -> the title code
-    # gives the section; a kind listed keeps its outline title as heading.
-    fixed_titles: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     # Kinds whose drafts are held to their depth's visuals.
     depth_kinds: frozenset[str] = frozenset()
     # Kinds whose code a reader runs (the running example).
@@ -528,9 +509,6 @@ def structure_problems(
         elif isinstance(check, KindOrder):
             order = [ranks[k] for k in kinds]
             if order != sorted(order):
-                problems.append(check.message)
-        elif isinstance(check, KindSequence):
-            if [k for k in kinds if k not in check.skip] != list(check.kinds):
                 problems.append(check.message)
     return problems
 

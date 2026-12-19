@@ -1,8 +1,7 @@
 """The whole-post steps, coverage and the earlier-section context of the post
 engine (docs/engine.md, 4.6-4.8): every spec's steps run, key targets reach
-the readers and the outline, an unassigned target asks the outline again, a
-TL;DR without the headline evidence is a problem, an uncited target is a
-note, and the next writer sees what earlier sections taught."""
+the readers and the outline, an unassigned target asks the outline again, an
+uncited target is a note, and the next writer sees what earlier sections taught."""
 
 from __future__ import annotations
 
@@ -21,7 +20,6 @@ from scholar_lens.domain.coverage import (
     ExtractedTargets,
     coverage_problems,
     extraction_text,
-    headline_problems,
     repair_coverage,
     targets_from,
     unassigned,
@@ -38,7 +36,7 @@ from scholar_lens.domain.post_context import (
 from scholar_lens.domain.post_spec import CoverageSpec, PostSpec, TargetKind
 from scholar_lens.domain.specs import GUIDE_SPEC, SURVEY_SPEC
 from scholar_lens.domain.survey.evidence_post import plan_targets
-from tests.unit.guide_script import TARGETS, ScriptedGuide, guide_engine, run_guide
+from tests.unit.guide_script import TARGETS, ScriptedGuide, run_guide
 from tests.unit.test_evidence_engine import FakeDocuments, _plan
 from tests.unit.test_guide_engine import _outline
 
@@ -70,8 +68,6 @@ def test_every_spec_has_sane_limits_and_coverage(spec: PostSpec) -> None:
     assert spec.limits.previous_sections >= 1
     # A spec's code trace needs sections a reader runs.
     assert not spec.post_passes.code_trace or spec.runnable_kinds
-    kinds = {k.name for k in spec.coverage.kinds}
-    assert set(spec.coverage.headline_kinds) <= kinds
     low, high = spec.coverage.count
     assert 0 <= low <= high
 
@@ -124,14 +120,14 @@ def test_each_kind_keeps_its_own_checks() -> None:
 _SPEC = CoverageSpec(
     kinds=(
         TargetKind("claim", "a claim"),
-        TargetKind("result", "a result", headline=1),
+        TargetKind("result", "a result"),
     ),
     count=(1, 3),
     sections=("abstract",),
 )
 
 
-def test_extracted_targets_are_numbered_capped_and_marked_headline() -> None:
+def test_extracted_targets_are_numbered_and_capped() -> None:
     answer = ExtractedTargets(
         targets=[
             ExtractedTarget(statement="first result", kind="result", source="P"),
@@ -141,10 +137,10 @@ def test_extracted_targets_are_numbered_capped_and_marked_headline() -> None:
         ]
     )
     targets = targets_from(answer, _SPEC, ["P"])
-    assert [(t.id, t.kind, t.headline, t.source) for t in targets] == [
-        ("T1", "result", True, "P"),
-        ("T2", "result", False, "P"),
-        ("T3", "claim", False, "P"),
+    assert [(t.id, t.kind, t.source) for t in targets] == [
+        ("T1", "result", "P"),
+        ("T2", "result", "P"),
+        ("T3", "claim", "P"),
     ]
     assert targets[2].statement == "a claim"
 
@@ -157,7 +153,6 @@ def test_the_extraction_reads_the_named_sections() -> None:
 
 @pytest.mark.parametrize("chars", [5, 40, 10_000])
 def test_a_documents_opening_is_the_specs_share(chars: int) -> None:
-    import dataclasses
 
     spec = dataclasses.replace(_SPEC, sections=(), opening_chars=chars)
     paper = _paper()
@@ -171,7 +166,7 @@ def test_a_documents_opening_is_the_specs_share(chars: int) -> None:
 def _targets() -> list[CoverageTarget]:
     return [
         CoverageTarget(id="T1", statement="a", source="P"),
-        CoverageTarget(id="T2", statement="b", source="P", headline=True),
+        CoverageTarget(id="T2", statement="b", source="P"),
     ]
 
 
@@ -185,9 +180,6 @@ def test_coverage_maps_are_repaired_and_checked_in_code() -> None:
     assert [
         t.id for t in uncited(_targets(), {"T1": ["E1"], "T2": ["E3"]}, ["E3"])
     ] == ["T1"]
-    headline = [(_targets()[1], ["E3"])]
-    assert headline_problems(headline, {"E3"}) == []
-    assert "T2" in headline_problems(headline, {"E1"})[0]
 
 
 def test_a_survey_derives_its_targets_from_the_plan() -> None:
@@ -296,17 +288,6 @@ MAPPED = {"T1": ["E1"], "T2": ["E2"]}
 def _model(**kwargs: Any) -> ScriptedGuide:
     kwargs.setdefault("coverage", MAPPED)
     return ScriptedGuide(targets=TARGETS, **kwargs)
-
-
-def _headline(engine: Any, count: int) -> Any:
-    """``engine`` whose spec makes its first ``count`` targets headline (a
-    guide has none; a kind with headline results has)."""
-    coverage = engine.spec.coverage
-    kinds = tuple(dataclasses.replace(k, headline=count) for k in coverage.kinds)
-    engine.spec = dataclasses.replace(
-        engine.spec, coverage=dataclasses.replace(coverage, kinds=kinds)
-    )
-    return engine
 
 
 def test_the_readers_and_the_outline_get_the_key_targets() -> None:
@@ -444,18 +425,6 @@ def test_a_target_whose_source_gave_no_evidence_is_a_note_not_a_retry(
     assert not result.blocking
 
 
-def test_a_tldr_without_the_headline_evidence_is_fixed() -> None:
-    # The scripted TL;DR cites only E1; the second headline target is E2's.
-    model = _model()
-    _, result = run_guide(model, _headline(guide_engine(model), 2))
-    (fix,) = [p for p in model.fix_prompts if "does not state the key target T2" in p]
-    assert "## TL;DR" in fix
-    tldr = result.body.split("\n## ", 1)[0]
-    assert tldr.startswith("## TL;DR") and "max_batch_size" in tldr
-    tldr_prompt = next(p for p in model.write_prompts if "kind: tldr" in p)
-    assert "<headline_targets>" in tldr_prompt and "T2" in tldr_prompt
-
-
 def test_a_target_the_body_never_cites_is_a_note_not_a_block() -> None:
     # T1 is mapped to evidence a section has but the body never cites.
     model = _model(coverage={"T1": ["E1", "E3"], "T2": ["E2"]})
@@ -508,51 +477,3 @@ def test_a_whole_post_read_without_an_answer_blocks_the_post() -> None:
     (problem,) = result.blocking
     assert "whole-post repetition review could not run" in problem
     assert "consistency" in model.calls
-
-
-class CoversItsDocs(EvidenceGuideEngine):
-    """A kind held to every section of its official page the readers
-    recorded evidence from (the engine's ``covered_documents`` hook; the
-    shipped kinds pick from many sources)."""
-
-    def covered_documents(self) -> Any:
-        return (self._documents["D1"],)
-
-
-def _covering(model: Any, **settings: Any) -> EvidenceGuideEngine:
-    engine = guide_engine(model, **settings)
-    engine.__class__ = CoversItsDocs
-    return engine
-
-
-def test_a_source_section_the_outline_leaves_out_asks_again_then_is_noted(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from scholar_lens.application import post_engine
-
-    gap = "source section S2 'Configuration' of D1 has 2 evidence items"
-    seen: list[tuple[str, ...]] = []
-
-    def gaps(documents, ledger, used, same):  # type: ignore[no-untyped-def]
-        seen.append(tuple(d.paper_id for d in documents))
-        return [gap] if len(seen) == 1 else []
-
-    monkeypatch.setattr(post_engine, "unused_source_sections", gaps)
-    model = _model()
-    _, result = run_guide(model, _covering(model))
-    # The covered page (not the blog): asked once more.
-    assert seen[0] == ("D1",)
-    assert len(model.outline_prompts) == 2 and gap in model.outline_prompts[1]
-
-    # Still left out on the last attempt: noted, not a failed run.
-    monkeypatch.setattr(post_engine, "unused_source_sections", lambda *a: [gap])
-    model = _model()
-    _, result = run_guide(model, _covering(model, outline_repairs=1))
-    assert len(model.outline_prompts) == 2
-    assert any("Source sections the outline leaves out" in n for n in result.notes)
-    assert not result.blocking
-
-
-def test_a_guide_is_not_held_to_every_source_section() -> None:
-    engine, _ = run_guide(_model())
-    assert engine.covered_documents() == ()

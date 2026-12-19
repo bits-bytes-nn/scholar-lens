@@ -45,8 +45,7 @@ from tests.unit.test_guide_engine import _blog, _official, _outline
 
 TOPIC = "Ray Serve batching"
 
-# Two key targets of the docs: the first is the one a test may make the
-# headline (the TL;DR then has to state it).
+# Two key targets of the docs.
 TARGETS = [
     ExtractedTarget(
         statement="Serve batches requests on each replica", kind="topic", source="D1"
