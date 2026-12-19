@@ -230,8 +230,21 @@ class SdkIndex:
 
     def module_missing(self, module: str) -> bool:
         """Whether ``module`` surely does not exist: the index read all of
-        the distribution's code and it is not there."""
-        return not self.partial and module not in self.modules
+        the distribution's code and it is not there, and it is not under a
+        namespace package (another distribution may ship it there, as
+        ``langgraph-checkpoint`` ships ``langgraph.checkpoint.memory``)."""
+        if self.partial or module in self.modules:
+            return False
+        # The nearest ancestor the index read decides: a namespace package
+        # may hold it, a regular package would have it.
+        parts = module.split(".")
+        for n in range(len(parts) - 1, 0, -1):
+            parent = ".".join(parts[:n])
+            if parent in self.namespace_modules:
+                return False
+            if parent in self.modules:
+                return True
+        return True
 
     def attribute(self, module: str, name: str) -> str | None:
         """What ``module.name`` is, through re-exports and star imports (a
@@ -365,7 +378,12 @@ def api_problems(code_blocks: Iterable[str], index: SdkIndex) -> list[str]:
 
 def _block_problems(tree: ast.Module, index: SdkIndex) -> list[str]:
     problems: list[str] = []
-    version = f" {index.version}" if index.version else ""
+
+    # The version names its distributions ("gear 1.0, other 2.0"): shown
+    # as it is, else the package.
+    def where(top: str) -> str:
+        return index.version or top
+
     # Local name -> the package's qualified name (a module or a definition).
     env: dict[str, str] = {}
     for node in ast.walk(tree):
@@ -377,7 +395,7 @@ def _block_problems(tree: ast.Module, index: SdkIndex) -> list[str]:
                 # A partial index has not read every module: no verdict.
                 if index.module_missing(node.module):
                     problems.append(
-                        f"module `{node.module}` does not exist in {top}{version}"
+                        f"module `{node.module}` does not exist in {where(top)}"
                     )
                 continue
             for alias in node.names:
@@ -385,7 +403,7 @@ def _block_problems(tree: ast.Module, index: SdkIndex) -> list[str]:
                     continue
                 if not index.binds(node.module, alias.name):
                     problems.append(
-                        f"`{alias.name}` is not in `{node.module}` ({top}{version})"
+                        f"`{alias.name}` is not in `{node.module}` ({where(top)})"
                     )
                 else:
                     env[alias.asname or alias.name] = index.attribute(
@@ -399,7 +417,7 @@ def _block_problems(tree: ast.Module, index: SdkIndex) -> list[str]:
                 if not index.has_module(alias.name):
                     if index.module_missing(alias.name):
                         problems.append(
-                            f"module `{alias.name}` does not exist in {top}{version}"
+                            f"module `{alias.name}` does not exist in {where(top)}"
                         )
                     continue
                 # ``import a.b`` binds ``a``; ``import a.b as x`` binds ``a.b``.
@@ -415,7 +433,7 @@ def _block_problems(tree: ast.Module, index: SdkIndex) -> list[str]:
                 continue
             if index.attribute(owner, node.attr) is None and index.complete(owner):
                 top = owner.split(".")[0]
-                problems.append(f"`{node.attr}` is not in `{owner}` ({top}{version})")
+                problems.append(f"`{node.attr}` is not in `{owner}` ({where(top)})")
         elif isinstance(node, ast.Call):
             target = _qualified(node.func, env, index)
             surface = index.callables.get(target or "")

@@ -39,6 +39,7 @@ def _judge(
 
 def _run(tmp_path: Path, picks: dict[str, list[str]]) -> Path:
     (tmp_path / "blind-mapping.json").write_text(json.dumps(_MAPPING))
+    (tmp_path / "run.json").write_text(json.dumps({"writer_models": ["writer"]}))
     for item, sessions in picks.items():
         for s, pick in enumerate(sessions):
             _judge(tmp_path, item, s, pick)
@@ -137,3 +138,18 @@ def test_an_f_loss_on_a_dev_item_does_not_veto(tmp_path: Path) -> None:
         _judge(run, "d", n, "tie", f="X")
     out = compare(run, {"a", "b", "c"})
     assert out["decision"] == "new" and out["lost_on_f"] == []
+
+
+def test_the_judge_must_not_be_a_writer_model(tmp_path: Path) -> None:
+    run = _run(tmp_path, {i: ["X", "X", "Y"] for i in "abc"})
+    confirm = set("abc")
+    assert compare(run, confirm)["writer_models"] == ["writer"]
+    # The same model through a cross-region profile is the same model.
+    (run / "run.json").write_text(
+        json.dumps({"writer_models": ["anthropic.judge-model"]})
+    )
+    with pytest.raises(ValueError, match="also wrote the posts"):
+        compare(run, confirm)
+    (run / "run.json").unlink()
+    with pytest.raises(ValueError, match="run.json is missing"):
+        compare(run, confirm)

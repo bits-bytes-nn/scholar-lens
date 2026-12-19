@@ -73,7 +73,7 @@ def _points(request: dict[str, Any]) -> int:
 @pytest.mark.parametrize(
     "prompt_cls, points",
     [
-        (PaperSectionPrompt, 2),
+        (PaperSectionPrompt, 3),
         (PaperSectionCheckPrompt, 1),
         (PaperFinalizationPrompt, 1),
         (PaperFinalCheckPrompt, 1),
@@ -98,9 +98,14 @@ def test_cache_points_split_the_request_without_changing_its_text(
 def test_the_writer_caches_its_system_prompt_and_the_run_prefix() -> None:
     request = _request(PaperSectionPrompt)
     assert request["system"][-1] == POINT
-    first, point, rest = request["messages"][0]["content"]
-    assert point == POINT
-    assert first["text"].endswith("</translation_guideline>")
-    assert "[plan_outline]" in first["text"] and "[glossary]" in first["text"]
-    # What changes per section or call follows the point.
-    assert "[section_brief]" in rest["text"] and "[current_explanation]" in rest["text"]
+    run, point, section, point2, call = request["messages"][0]["content"]
+    assert point == point2 == POINT
+    assert run["text"].endswith("</translation_guideline>")
+    assert "[plan_outline]" in run["text"] and "[glossary]" in run["text"]
+    # A section's attempts share its brief, sources and earlier sections.
+    assert section["text"].endswith("</previous_sections>")
+    assert "[section_brief]" in section["text"] and "[source_text]" in section["text"]
+    # What changes per call follows the second point.
+    assert (
+        "[current_explanation]" in call["text"] and "[draft_to_revise]" in call["text"]
+    )

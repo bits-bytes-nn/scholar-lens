@@ -65,6 +65,7 @@ from scholar_lens.sections_engine.explainer import BODY_NUMBER_SOURCE_CHARS
 from scholar_lens.sections_engine.prompts.review import PaperTextCheckPrompt
 
 TRUTH = Path(__file__).parent / "sets" / "claim_truth.yaml"
+SPLITS = ("dev", "confirm")
 REPO = Path(__file__).parent.parent
 # The engine's caps: the review body's, and number_sources' default the
 # summary check keeps.
@@ -131,7 +132,22 @@ def load_truth(path: Path = TRUTH) -> dict[str, dict[str, Any]]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if data.get("version") != 1:
         raise SystemExit(f"{path}: unknown version {data.get('version')!r}")
-    return dict(data["cases"])
+    cases = dict(data["cases"])
+    if bad := sorted(n for n, c in cases.items() if c.get("split") not in SPLITS):
+        raise SystemExit(f"{path}: cases without split dev|confirm: {bad}")
+    return cases
+
+
+def splits(
+    scores: list[CaseScore], cases: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """:func:`report` per split, so a dev result is never read as a
+    confirm one (ADR 0002)."""
+    return {
+        split: report([s for s in scores if cases[s.name]["split"] == split])
+        for split in SPLITS
+        if any(cases[s.name]["split"] == split for s in scores)
+    }
 
 
 def report(scores: list[CaseScore]) -> dict[str, Any]:
@@ -313,7 +329,12 @@ def main(argv: list[str] | None = None) -> int:
         if name in cases
     ]
     scope = (replay.get("meta") or {}).get("scope", "unrecorded")
-    print(json.dumps({"scope": scope} | report(scores), ensure_ascii=False, indent=1))
+    summary = {"scope": scope} | report(scores)
+    summary["by_split"] = {
+        k: {n: v for n, v in r.items() if n != "cases"}
+        for k, r in splits(scores, cases).items()
+    }
+    print(json.dumps(summary, ensure_ascii=False, indent=1))
     return 0
 
 

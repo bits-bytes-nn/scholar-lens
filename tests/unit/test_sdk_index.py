@@ -200,3 +200,17 @@ def test_a_namespace_package_counts_when_the_distribution_names_it() -> None:
     assert index.packages == {"space"}
     assert api_problems(["from space.gear import spin\n"], index) == []
     assert api_problems(["from space.gear import spun\n"], index)
+
+
+def test_a_module_under_a_namespace_package_is_never_called_missing() -> None:
+    # langgraph-checkpoint ships langgraph.checkpoint.memory into the
+    # namespace package langgraph.checkpoint of another distribution.
+    files = {"space/gear/__init__.py": "def spin():\n    pass\n"}
+    index = SdkIndex.from_sources(files, top_levels={"space"})
+    assert "space" in index.namespace_modules
+    assert api_problems(["from space.other.memory import Saver\n"], index) == []
+    assert api_problems(["import space.other\n"], index) == []
+    # A missing module of a regular package still is.
+    assert api_problems(["from space.gear.nothing import x\n"], index) == [
+        "module `space.gear.nothing` does not exist in space"
+    ]

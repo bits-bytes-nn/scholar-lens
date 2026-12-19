@@ -12,7 +12,7 @@ A change of a default (an engine, a prompt rule, a check) is decided this way (A
 4. Judging: three independent judge sessions per pair (separate agents, no shared context, none sees the mapping or the other judgments). Each writes the result JSON below plus a pairwise `preference`.
 5. Decision: `python -m eval.compare <run dir>` unblinds and counts. A version wins an item when at least two of its three sessions prefer it; it wins the comparison when it wins more items than it loses and no item is lost on criterion F (no hallucination). Anything else is "no measurable difference": the default stays. It counts one X/Y pair per item and needs at least three confirm items; every judgment file must record its `session`, `judge_model`, `preference.overall` and `preference.per_criterion.F` (a missing one is an error, not a tie). Without a measured noise floor this rule adopts a change with no real effect in 6-50% of runs, more the more often F is a tie (ADR 0002), so weigh a win together with the deterministic metrics.
 
-Record every run under `eval/runs/<name>/` (judge JSON and `blind-mapping.json`; posts are not committed) and its conclusion in `eval/RESULTS.md`, with the generation's code commit, the judge model and the cost.
+Record every run under `eval/runs/<name>/` (judge JSON, `blind-mapping.json` and `run.json` with the `writer_models` that wrote the posts, which `eval.compare` checks the judges against; posts are not committed) and its conclusion in `eval/RESULTS.md`, with the generation's code commit, the judge model and the cost.
 
 Inputs:
 - the post (Markdown);

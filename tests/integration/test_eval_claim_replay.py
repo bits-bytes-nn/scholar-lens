@@ -43,6 +43,8 @@ def test_the_truth_set_loads_with_an_anchor_per_entry() -> None:
     assert all(e["anchor"].strip() and e["source"] for e in entries)
     assert {c["kind"] for c in cases.values()} == {"review", "summary"}
     assert any(c.get("clean") for c in cases.values())
+    # Every case so far was tuned on: none may decide a default yet.
+    assert {c["split"] for c in cases.values()} == {"dev"}
 
 
 def test_a_review_is_checked_without_its_tldr_and_closing() -> None:
