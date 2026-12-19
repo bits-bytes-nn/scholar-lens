@@ -670,7 +670,8 @@ def test_fold_stays_fast_on_long_items() -> None:
 
     # Linear, not quadratic: 8x the input takes about 8x the time linearly
     # and 64x quadratically; the bound sits between with room for a loaded
-    # machine. The fastest of five runs filters out scheduler noise.
+    # machine. CPU time (not wall time) leaves out the time other processes
+    # take, and the fastest of five runs filters out the rest of the noise.
     def took(n: int, quoted: bool) -> float:
         lead, gap = (
             ("> 1. 항목\n", ">    $$x_{k}$$\n>\n")
@@ -680,9 +681,9 @@ def test_fold_stays_fast_on_long_items() -> None:
         text = lead + "".join(gap.format(k=k) for k in range(n))
         runs = []
         for _ in range(5):
-            started = time.monotonic()
+            started = time.process_time()
             norm(text)
-            runs.append(time.monotonic() - started)
+            runs.append(time.process_time() - started)
         return min(runs)
 
     for quoted in (False, True):
