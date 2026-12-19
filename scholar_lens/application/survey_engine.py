@@ -121,6 +121,9 @@ class EvidenceSurvey:
     # Problems the post may not be published with as is (the PR lists
     # them first, under Blocking).
     blocking: list[str] = field(default_factory=list)
+    # (kind, item, passage) of each problem ``notes`` report: a check of
+    # the whole survey leaves these out.
+    reported: list[tuple[str, str, str]] = field(default_factory=list)
 
 
 class EvidenceUnavailable(RuntimeError):
@@ -480,4 +483,5 @@ class EvidenceSurveyEngine(PostEngine[EvidenceOutline, OutlineSection, EvidenceS
             documents=self._kinds,
             notes=self.final_notes(marked),
             blocking=self.blocking,
+            reported=self.final_reports(marked),
         )

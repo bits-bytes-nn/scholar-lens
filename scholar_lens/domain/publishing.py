@@ -17,6 +17,7 @@ from scholar_lens.domain.post_names import (
     post_slug,
     title_slug,
 )
+from scholar_lens.domain.text import clip
 from scholar_lens.domain.validation import ArtifactKind
 
 # Blog image convention: one flat folder, referenced by absolute path.
@@ -97,6 +98,10 @@ class PublishRequest:
     # not run, a claim check that objects to most of a section); listed
     # first in the PR body, under "Blocking".
     blocking: list[str] = field(default_factory=list)
+    # (rule, passage) of the writing-rule hits ``review_notes`` already
+    # report (a section's note): the publisher's check of the whole body
+    # leaves them out (:func:`~scholar_lens.domain.markdown.lint.writing_notes`).
+    noted_rules: list[tuple[str, str]] = field(default_factory=list)
     # Filled by Publisher.publish: non-blocking post-validation findings, shown
     # as a checklist in the PR body.
     validation_warnings: list[str] = field(default_factory=list)
@@ -164,6 +169,9 @@ def verify_post_links(markdown: str, sources: LinkSources) -> tuple[str, list[st
 # GitHub refuses a pull request body over 65,536 characters; the checklist is
 # cut to stay under it with room for GitHub's own additions.
 PR_BODY_MAX_CHARS = 60_000
+# The most of one item a PR body shows (the run's result keeps it whole under
+# ``warnings``): the published guides' longest items ran to 2,000 characters.
+CHECKLIST_ITEM_MAX_CHARS = 300
 
 
 def with_review_checklist(
@@ -174,18 +182,19 @@ def with_review_checklist(
     max_chars: int = PR_BODY_MAX_CHARS,
 ) -> str:
     """Append the blocking problems, then the post-validation warnings, to a
-    PR body as unchecked items, each once and as it is: a note built from an
-    error message is redacted where it is built (:func:`public_text`); the
-    others quote the post and its sources. Warnings that would take the body
-    past ``max_chars`` are left out and counted, later ones first; blocking
-    problems never are."""
+    PR body as unchecked items, each once and cut to
+    :data:`CHECKLIST_ITEM_MAX_CHARS` (marked with "…"; the run's result keeps
+    each whole): a note built from an error message is redacted where it is
+    built (:func:`public_text`); the others quote the post and its sources.
+    Warnings that would take the body past ``max_chars`` are left out and
+    counted, later ones first; blocking problems never are."""
     parts = [body]
-    if blocking := list(dict.fromkeys(blocking)):
+    if blocking := _shown(blocking):
         items = "\n".join(f"- [ ] {b}" for b in blocking)
         parts.append(
             "### Blocking\nDo not merge before each of these is resolved:\n" + items
         )
-    if warnings := list(dict.fromkeys(warnings)):
+    if warnings := _shown(warnings):
         head = "### Review checklist\n"
         room = max_chars - len("\n\n".join(parts)) - len(head) - 200
         shown: list[str] = []
@@ -363,6 +372,12 @@ def s3_images_folder(s3_prefix: str, post_folder: str, slug: str) -> str:
 POST_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9](?:[a-z0-9-]|\.(?=[a-z0-9]))*$")
 
 
+def _shown(items: Sequence[str]) -> list[str]:
+    """``items`` as a checklist shows them: each cut to
+    :data:`CHECKLIST_ITEM_MAX_CHARS`, then each once."""
+    return list(dict.fromkeys(clip(i, CHECKLIST_ITEM_MAX_CHARS) for i in items))
+
+
 def is_post_file(path: str) -> bool:
     """A post directly in the blog's ``_posts/`` folder (the only place this
     tool writes posts)."""
@@ -408,6 +423,7 @@ class SavedPublishRequest(BaseModel):
     kind: ArtifactKind = "review"
     review_notes: list[str] = Field(default_factory=list)
     blocking: list[str] = Field(default_factory=list)
+    noted_rules: list[tuple[str, str]] = Field(default_factory=list)
     published_path: str | None = None
     post_name: str | None = None
 
@@ -444,6 +460,7 @@ class SavedPublishRequest(BaseModel):
             kind=request.kind,
             review_notes=list(request.review_notes),
             blocking=list(request.blocking),
+            noted_rules=list(request.noted_rules),
             published_path=request.published_path,
             post_name=request.post_name,
         )
@@ -461,6 +478,7 @@ class SavedPublishRequest(BaseModel):
             kind=self.kind,
             review_notes=list(self.review_notes),
             blocking=list(self.blocking),
+            noted_rules=list(self.noted_rules),
             published_path=self.published_path,
             post_name=self.post_name,
         )

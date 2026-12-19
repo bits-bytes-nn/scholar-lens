@@ -56,6 +56,7 @@ from scholar_lens.domain.guide.evidence_guide import (
     code_definitions,
     guide_draft_problems,
     guide_outline_problems,
+    identifier_problems,
     name_sources,
     repair_guide_outline,
     strip_markers,
@@ -64,7 +65,7 @@ from scholar_lens.domain.guide.sdk_index import SdkIndex, definitions_for
 from scholar_lens.domain.prompts import guide_evidence as prompts
 from scholar_lens.domain.prompts.rules import KOREAN
 from scholar_lens.domain.specs.guide import GUIDE_SPEC, TLDR_TITLE
-from scholar_lens.domain.verifiers import Problem, item_problems
+from scholar_lens.domain.verifiers import Problem
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +138,9 @@ class EvidenceGuide:
     # Problems the post may not be published with as is (the PR lists
     # them first, under Blocking).
     blocking: list[str] = field(default_factory=list)
+    # (kind, item, passage) of each problem ``notes`` report: a check of
+    # the whole guide leaves these out.
+    reported: list[tuple[str, str, str]] = field(default_factory=list)
 
 
 def _rank(document: SourceDocument | None) -> int:
@@ -152,7 +156,7 @@ class EvidenceGuideEngine(PostEngine[GuideOutline, GuideSection, EvidenceGuide])
         *,
         checkpoints: CheckpointStore | None = None,
         roles: Mapping[ModelRole, RoleSpec] | None = None,
-        identifier_check: Callable[[str], list[str]] | None = None,
+        identifier_check: Callable[[str], Sequence[str | Problem]] | None = None,
         products: Sequence[str] = (),
         package_facts: str = "",
         sdk: SdkIndex | None = None,
@@ -448,13 +452,15 @@ class EvidenceGuideEngine(PostEngine[GuideOutline, GuideSection, EvidenceGuide])
             markdown, code_language=ctx.outline.code_language
         )
         if self.identifier_check is not None:
-            problems += item_problems(
-                "unknown_flags",
-                self.identifier_check(markdown),
-                "flags or arguments no official page mentions; use the "
-                "documented ones or leave them out: ",
-                "",
-            )
+            # A bare string is a flag or argument (each labelled problem
+            # as the check made it).
+            found = self.identifier_check(markdown)
+            problems += [
+                *identifier_problems(
+                    "unknown_flags", [f for f in found if isinstance(f, str)]
+                ),
+                *(p for p in found if isinstance(p, Problem)),
+            ]
         return problems
 
     # ---- hooks: whole guide -------------------------------------------------------
@@ -525,4 +531,5 @@ class EvidenceGuideEngine(PostEngine[GuideOutline, GuideSection, EvidenceGuide])
             cited=cited,
             notes=self.final_notes(body),
             blocking=self.blocking,
+            reported=self.final_reports(body),
         )

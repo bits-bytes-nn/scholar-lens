@@ -7,7 +7,7 @@ draft."""
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -38,7 +38,7 @@ from scholar_lens.domain.program import (
 from scholar_lens.domain.program import syntax_problems
 from scholar_lens.domain.program_run import command_installs
 from scholar_lens.domain.specs.guide import GUIDE_SPEC, TLDR_TITLE
-from scholar_lens.domain.verifiers import Problem
+from scholar_lens.domain.verifiers import Problem, item_problems
 
 GuideKind = Literal[
     "tldr", "overview", "concepts", "architecture", "usage", "operations", "choosing"
@@ -261,6 +261,46 @@ def unknown_extras(markdown: str, provided: Mapping[str, frozenset[str]]) -> lis
                 if (item := f"{package}[{extra}]") not in bad:
                     bad.append(item)
     return bad
+
+
+# What the guide's identifier check finds, by problem kind: what the items
+# are (a section's problems and the whole guide's notes name them so).
+IDENTIFIER_KINDS = {
+    "unknown_flags": "flags, arguments or metric names no official page mentions",
+    "unknown_imports": "product import paths no official page shows",
+    "unknown_api": (
+        "modules, names or keyword arguments the product's code does not have"
+    ),
+    "unknown_extras": "install extras the package index does not provide",
+}
+
+
+def identifier_problems(kind: str, items: Iterable[str]) -> list[Problem]:
+    """One problem of ``kind`` (a key of :data:`IDENTIFIER_KINDS`) per item
+    the identifier check found, labelled by what it is."""
+    return item_problems(
+        kind,
+        items,
+        f"{IDENTIFIER_KINDS[kind]}; use the documented ones or leave them out: ",
+        "",
+    )
+
+
+def identifier_notes(
+    problems: Iterable[Problem], reported: Collection[tuple[str, str]] = ()
+) -> list[str]:
+    """PR notes of what the identifier check finds in the finished guide,
+    one per kind: the items of ``problems`` not in ``reported`` ((kind,
+    item) a section's note already reports)."""
+    by_kind: dict[str, list[str]] = {}
+    for p in problems:
+        if (p.kind, p.item) not in reported:
+            by_kind.setdefault(p.kind, []).append(p.item)
+    return [
+        f"{IDENTIFIER_KINDS.get(kind, kind).capitalize()}, left in the guide; "
+        "verify them against the current reference: " + ", ".join(dict.fromkeys(items))
+        for kind, items in by_kind.items()
+    ]
 
 
 def cited_sources(markdown: str, ledger: EvidenceLedger) -> list[str]:

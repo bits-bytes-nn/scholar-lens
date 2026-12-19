@@ -26,6 +26,7 @@ from scholar_lens.application.use_cases import guide as guide_writer
 from scholar_lens.application.use_cases import paper as paper_writer
 from scholar_lens.configs import Config
 from scholar_lens.domain.evidence import EvidenceLedger, SourceDocument
+from scholar_lens.domain.guide.evidence_guide import IDENTIFIER_KINDS
 from scholar_lens.domain.guide.models import GuideMaterial
 from scholar_lens.domain.guide.sdk_index import PackageSource
 from scholar_lens.domain.paper.models import Attributes, Content, Paper
@@ -403,7 +404,7 @@ def _checked_guide(
             hook.extend(
                 p.text
                 for p in self.extra_problems(ctx, _WRONG_BODY)  # type: ignore[arg-type]
-                if p.kind == "unknown_flags"
+                if p.kind in IDENTIFIER_KINDS
             )
             return guide_engine.EvidenceGuide(
                 title="xserve",
@@ -432,8 +433,8 @@ def _checked_guide(
             title_max_length=60,
         )
     )
-    (note,) = [n for n in guide.notes if n.startswith("Flags/metrics")]
-    return hook, [note]
+    notes = [n for n in guide.notes if "left in the guide" in n]
+    return hook, notes
 
 
 def test_the_guide_check_reports_what_the_package_code_lacks(
@@ -447,7 +448,14 @@ def test_the_guide_check_reports_what_the_package_code_lacks(
         "xserve[turbo]",
     ):
         assert any(problem in p for p in hook), problem
-        assert problem in notes[0], problem
+        assert any(problem in n for n in notes), problem
+    # Each problem is labelled by what it is: a module is no flag.
+    flags, api, extras = notes
+    assert flags.startswith("Flags, arguments") and "--warp-speed" in flags
+    assert api.startswith("Modules, names") and "xserve.engines" in api
+    assert "xserve.engines" not in flags
+    assert extras.startswith("Install extras") and "xserve[turbo]" in extras
+    assert any(p.startswith("modules, names") and "xserve.engines" in p for p in hook)
     # What the package's code defines is not reported.
     assert not any("[port]" in p or "[--port]" in p for p in hook)
 
@@ -459,7 +467,8 @@ def test_the_guide_check_without_package_code_reports_unseen_imports(
     for problem in ("[xserve.engines]", "[--warp-speed]", "[xserve[turbo]]"):
         assert any(problem in p for p in hook), problem
     for item in ("xserve.engines", "--warp-speed", "xserve[turbo]"):
-        assert item in notes[0], item
+        assert any(item in n for n in notes), item
+    assert any(n.startswith("Product import paths") for n in notes)
     # The import path the official pages show is not reported.
     assert not any("[xserve]" in p for p in hook)
 

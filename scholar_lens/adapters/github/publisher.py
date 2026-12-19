@@ -515,7 +515,7 @@ class Publisher:
             request.validation_warnings = [
                 *request.review_notes,
                 # Rule slips the generators could not fix, on the final text.
-                *writing_notes(body),
+                *writing_notes(body, request.noted_rules),
                 *self._validate(markdown, request, f"{file_name}.md"),
             ]
         except PostValidationError as e:

@@ -226,6 +226,9 @@ Do not report matters of taste. Return no issues when there are none.
 """
     + SELF_REFERENCE_CHECKS
     + WRITING_PRINCIPLES
+    # The writer's rule for its own illustrations: an [[EX]] mark is not a
+    # placeholder to report.
+    + ILLUSTRATION_MARK
     + SECURITY
 )
 
@@ -234,7 +237,7 @@ You revise one survey section to fix the listed problems and nothing else.
 Rewrite or delete exactly the sentences named; keep every other sentence,
 heading, figure, equation and evidence marker as it is. A claim the evidence
 does not support is narrowed to what the evidence says or deleted.
-""" + WRITING_PRINCIPLES + MATH_RULES + SECURITY
+""" + WRITING_PRINCIPLES + ILLUSTRATION_MARK + MATH_RULES + SECURITY
 
 # The whole-post reads (prompts.rules composes them): what the post is, the
 # survey's own repetition check, and what every read ends with.

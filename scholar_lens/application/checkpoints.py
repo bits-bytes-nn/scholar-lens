@@ -79,7 +79,9 @@ class WriterState(BaseModel):
     notes, blocking problems, claim-check verdicts (each the five parts of
     its :class:`~.evidence_writer.VerdictCache` key, then the verdict), the
     keys of claim units a check gave no verdict for, the changes of the
-    sections' unchecked blocks (section id, problem; "" lifts it), and the
+    sections' unchecked blocks (section id, problem; "" lifts it), each
+    run of a section's checks (section id, its "still has" note; "" when
+    they found nothing: only the latest is final), and the
     items of the stage's notes that quote the post (a note settles at the
     end of the run when the final post no longer has what it quotes,
     :mod:`~scholar_lens.domain.quoted_notes`; a checkpoint saved without
@@ -94,6 +96,7 @@ class WriterState(BaseModel):
     )
     unanswered: list[tuple[str, str, list[str], str, str]] = Field(default_factory=list)
     unchecked: list[tuple[str, str]] = Field(default_factory=list)
+    leftovers: list[tuple[str, str]] = Field(default_factory=list)
     quoted: list[QuotedNote] = Field(default_factory=list)
 
 

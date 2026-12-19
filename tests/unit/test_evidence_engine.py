@@ -255,7 +255,9 @@ class TestOutline:
 class TestDraftChecks:
     URL = "https://arxiv.org/html/2305.18290v3/x1.png"
 
-    def _check(self, markdown: str, numbers: dict[str, str] | None = None) -> list[str]:
+    def _check(
+        self, markdown: str, numbers: dict[tuple[str, str], str] | None = None
+    ) -> list[str]:
         return draft_problems(
             markdown,
             title="보상 모델을 없앤 DPO",
@@ -286,7 +288,9 @@ class TestDraftChecks:
 
     def test_a_number_stated_earlier_is_a_repeat(self) -> None:
         md = f"## 보상 모델을 없앤 DPO\n\nDPO는 61% 승률입니다 [[E2]].\n\n![비교]({self.URL})\n"
-        assert any("already stated" in p for p in self._check(md, {"61": "도입"}))
+        assert any(
+            "already stated" in p for p in self._check(md, {("61", "E2"): "도입"})
+        )
 
     def test_markers_become_paper_citations(self) -> None:
         assert (
@@ -523,7 +527,7 @@ def test_visual_minimum_example_numbers_and_model_sizes() -> None:
     url = "https://arxiv.org/html/2305.18290v3/x1.png"
 
     def check(
-        md: str, depth: str = "", numbers: dict[str, str] | None = None
+        md: str, depth: str = "", numbers: dict[tuple[str, str], str] | None = None
     ) -> list[str]:
         return draft_problems(
             md,
@@ -544,7 +548,9 @@ def test_visual_minimum_example_numbers_and_model_sizes() -> None:
     assert not any("without evidence" in p for p in check(example))
     assert any("without evidence" in p for p in check(example.replace(" [[EX]]", "")))
     sizes = f"## 제목\n\nLlama 2 7B에서도 같은 경향입니다 [[E2]].\n\n![비교]({url})\n"
-    assert not any("already stated" in p for p in check(sizes, numbers={"7B": "앞 절"}))
+    assert not any(
+        "already stated" in p for p in check(sizes, numbers={("7B", "E2"): "앞 절"})
+    )
 
 
 def test_what_a_sentence_means_is_left_to_the_model_checks() -> None:
@@ -580,6 +586,10 @@ def test_every_artifact_checks_sentence_meaning_with_the_model() -> None:
         assert CLAIM_SCOPE in prompts.CLAIM_CHECK_SYSTEM
         assert SELF_REFERENCE_CHECKS in prompts.REVIEW_SYSTEM
         assert ILLUSTRATION_MARK in prompts.WRITER_SYSTEM
+        # The reviewer and the fixer read [[EX]] as the writer does, not as
+        # a placeholder (the published guides: 2 such review items).
+        assert ILLUSTRATION_MARK in prompts.REVIEW_SYSTEM
+        assert ILLUSTRATION_MARK in prompts.FIX_SYSTEM
 
 
 def test_table_rows_must_use_available_results_and_limitations() -> None:
@@ -1182,7 +1192,7 @@ def test_a_token_count_is_a_fact_not_a_model_size() -> None:
         own=["E2"],
         earlier=[],
         ledger=_ledger(),
-        earlier_numbers={"115k": "앞 절"},
+        earlier_numbers={("115k", "E2"): "앞 절"},
         figure_urls=[],
         free_numbers="",
     )

@@ -74,6 +74,7 @@ from scholar_lens.domain.markdown.math import (
     segments,
     unglue_fences,
 )
+from scholar_lens.domain.quoted_notes import normalized
 
 # Macros of non-standard packages that writers commonly emit; base MathJax
 # does not load them, so they render as red raw text unless the blog defines
@@ -1173,9 +1174,31 @@ def sentence_headings(markdown: str) -> list[str]:
     ]
 
 
+@dataclass(frozen=True)
+class WritingHit:
+    """One writing-rule hit: the rule with the text it flags (``rule``),
+    that text (``match``) and the line around it (``passage``, "" when the
+    hit shows none)."""
+
+    rule: str
+    match: str
+    passage: str = ""
+
+    @property
+    def text(self) -> str:
+        """The hit as one line: ``rule: passage``."""
+        return f"{self.rule}: {self.passage}" if self.passage else self.rule
+
+
 def writing_issues(markdown: str) -> list[str]:
     """Deterministic writing-rule violations in a generated post, one line
-    each with the offending text, for an editor or reviser to fix.
+    each with the offending text, for an editor or reviser to fix
+    (:func:`writing_hits` as lines)."""
+    return list(dict.fromkeys(h.text for h in writing_hits(markdown)))
+
+
+def writing_hits(markdown: str) -> list[WritingHit]:
+    """Deterministic writing-rule violations in a generated post.
 
     Covers references to the paper's numbering, an English stem with a Korean
     verb ending ("fine-tune합니다"), the post referring to its own parts
@@ -1188,58 +1211,75 @@ def writing_issues(markdown: str) -> list[str]:
     # Link and image targets are copied verbatim (a file named "Figure1.png"
     # is not a reference the writer can reword).
     prose = _masked(markdown, ("fence", "icode", *_MATH_KINDS))
-    issues: list[str] = []
+    hits: list[WritingHit] = []
+
+    def hit(rule: str, m: re.Match[str]) -> None:
+        hits.append(
+            WritingHit(rule, m.group(0), _snippet(markdown, m.start(), m.end()))
+        )
+
     # A copied internal figure marker: its caption's numbering is not prose.
     if marker := FIGURE_MARKER.search(prose):
-        issues.append(
-            "copied figure marker (write a Markdown image ![alt](src) instead): "
-            f"{marker.group(0)[:80]}"
+        hits.append(
+            WritingHit(
+                "copied figure marker (write a Markdown image ![alt](src) instead)",
+                marker.group(0),
+                marker.group(0)[:80],
+            )
         )
         prose = FIGURE_MARKER.sub(_blank, prose)
     prose = _LINK_TARGET.sub(_blank, prose)
     for m in NUMBERED_REF.finditer(prose):
-        issues.append(
-            f"numbered reference '{m.group(0)}' (refer descriptively): "
-            f"{_snippet(markdown, m.start(), m.end())}"
-        )
+        hit(f"numbered reference '{m.group(0)}' (refer descriptively)", m)
     for m in _ENGLISH_STEM_ENDING.finditer(prose):
         # An acronym used as a verb ("SVD하면") is standard Korean usage.
         if not m.group(1).isupper():
-            issues.append(
-                f"English stem with a Korean ending '{m.group(0)}': "
-                f"{_snippet(markdown, m.start(), m.end())}"
-            )
+            hit(f"English stem with a Korean ending '{m.group(0)}'", m)
     for m in _SELF_REFERENCE.finditer(prose):
-        issues.append(
-            f"self-reference '{m.group(0).strip()}': "
-            f"{_snippet(markdown, m.start(), m.end())}"
-        )
+        hit(f"self-reference '{m.group(0).strip()}'", m)
     for m in _VERIFICATION_HEDGE.finditer(prose):
-        issues.append(
-            "verification hedge (fix the claim from an official source or drop it): "
-            f"{_snippet(markdown, m.start(), m.end())}"
+        hit(
+            "verification hedge (fix the claim from an official source or drop it)",
+            m,
         )
     for m in _HEADING_TEXT.finditer(prose):
         if _is_sentence_heading(m.group(1).strip()):
-            issues.append(
-                f"sentence heading '{m.group(1).strip()[:60]}' (write a noun "
-                f"phrase): {_snippet(markdown, m.start(), m.end())}"
+            hit(
+                f"sentence heading '{m.group(1).strip()[:60]}' (write a noun phrase)",
+                m,
             )
     code = _masked(markdown, ("fence", "icode", "display"))
     for m in SINGLE_DOLLAR.finditer(code):
         if LATEX_LIKE.search(m.group(0)):
-            issues.append(f"single-$ math '{m.group(0)[:60]}' (use $$ … $$)")
-    return list(dict.fromkeys(issues))
+            hits.append(
+                WritingHit(
+                    f"single-$ math '{m.group(0)[:60]}' (use $$ … $$)", m.group(0)
+                )
+            )
+    return list(dict.fromkeys(hits))
 
 
 def _issue_kind(issue: str) -> str:
     return re.split(r" '| \(|:", issue, maxsplit=1)[0]
 
 
-def writing_notes(markdown: str) -> list[str]:
+def writing_notes(markdown: str, noted: Collection[tuple[str, str]] = ()) -> list[str]:
     """:func:`writing_issues` for a PR checklist: the first
-    :data:`MAX_WRITING_NOTES`, then one line counting the rest by kind."""
-    issues = writing_issues(markdown)
+    :data:`MAX_WRITING_NOTES`, then one line counting the rest by kind.
+
+    A hit that ``noted`` (rule, passage) already names is left out (a
+    section's note reported it): same rule, and the two passages agree
+    around the flagged text (:func:`same_passage`)."""
+    issues = list(
+        dict.fromkeys(
+            h.text
+            for h in writing_hits(markdown)
+            if not any(
+                rule == h.rule and same_passage(h.match, h.passage, passage)
+                for rule, passage in noted
+            )
+        )
+    )
     if len(issues) <= MAX_WRITING_NOTES:
         return issues
     rest = issues[MAX_WRITING_NOTES:]
@@ -1248,6 +1288,32 @@ def writing_notes(markdown: str) -> list[str]:
         *issues[:MAX_WRITING_NOTES],
         f"…and {len(rest)} more writing-rule hit(s) (kinds: {kinds})",
     ]
+
+
+def same_passage(match: str, a: str, b: str) -> bool:
+    """Whether passages ``a`` and ``b``, each around one occurrence of
+    ``match``, are the same place of a text: with markers, citation keys
+    and spaces out (:func:`~scholar_lens.domain.quoted_notes.normalized`),
+    some occurrence of ``match`` has on each side text one passage's side
+    ends (or starts) with the other's. Passages cut at different widths
+    from a text with and without its evidence markers agree; the same
+    words in another sentence do not."""
+    word, a, b = normalized(match), normalized(a), normalized(b)
+    if not word:
+        return False
+
+    def at(text: str) -> list[int]:
+        return [m.start() for m in re.finditer(re.escape(word), text)]
+
+    for i in at(a):
+        for j in at(b):
+            left_a, left_b = a[:i], b[:j]
+            right_a, right_b = a[i + len(word) :], b[j + len(word) :]
+            if (left_a.endswith(left_b) or left_b.endswith(left_a)) and (
+                right_a.startswith(right_b) or right_b.startswith(right_a)
+            ):
+                return True
+    return False
 
 
 def callout_lines(markdown: str) -> list[str]:

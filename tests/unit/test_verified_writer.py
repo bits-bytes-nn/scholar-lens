@@ -1076,3 +1076,56 @@ def test_still_has_notes_carry_the_passage_each_problem_quotes() -> None:
         n for n in writer.final_notes(md.replace(target, "")) if "still has" in n
     ]
     assert "a slip" not in settled and "too short" in settled
+
+
+def _counting(markdown: str) -> list[Problem]:
+    """A problem that names the section's sentence count (no passage: it
+    never settles), and a slip while the first sentence is unchanged."""
+    n = len(prose_sentences(markdown))
+    slip = [Problem("slip", "a slip", "")] if "문장 가은" in markdown else []
+    return [Problem("count", f"{n} sentences, too few"), *slip]
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_a_sections_still_has_note_is_only_its_latest(resume: bool) -> None:
+    """#161: one section's "still has" note was on the checklist once per
+    whole-post round. Only the latest stays, with what it found."""
+    sentences = _sentences(5)
+    model = Model()
+    writer = _writer(model)
+    mark = writer.state_mark()
+    md = _verify(writer, _section(sentences), verifiers=VerifierSet((_counting,)))
+    added = "새 문장은 캐시를 씁니다 [[E1]]."
+    model.edits = [Edit(find=sentences[0], replace=f"{sentences[0]} {added}")]
+    md = _whole_post_fix(writer, md)[0][1]
+    assert added in md
+    still = [n for n in writer.notes if "still has" in n]
+    assert len(still) == 2 and "5 sentences" in still[0] and "6 sentences" in still[1]
+    if resume:
+        state = WriterState.model_validate(
+            writer.state_since(mark).model_dump(mode="json")
+        )
+        writer = _writer(Model())
+        writer.replay_state(state)
+    (final,) = [n for n in writer.final_notes(md) if "still has" in n]
+    assert "6 sentences" in final and "a slip" in final
+    assert [k for k, _, _ in writer.final_reports(md)] == ["count", "slip"]
+
+
+def test_a_section_whose_latest_checks_find_nothing_has_no_still_has_note() -> None:
+    """A whole-post fix that settles the problem: the earlier note, which
+    quotes no passage and so would never settle, goes too."""
+    sentences = _sentences(5)
+    model = Model()
+    writer = _writer(model)
+
+    def slip(markdown: str) -> list[Problem]:
+        return [Problem("slip", "a slip")] if "문장 가은" in markdown else []
+
+    md = _verify(writer, _section(sentences), verifiers=VerifierSet((slip,)))
+    assert any("still has" in n for n in writer.notes)
+    model.edits = [Edit(find="문장 가은", replace="문장 하나는")]
+    md = _whole_post_fix(writer, md)[0][1]
+    assert "문장 가은" not in md
+    assert not any("still has" in n for n in writer.final_notes(md))
+    assert writer.final_reports(md) == []

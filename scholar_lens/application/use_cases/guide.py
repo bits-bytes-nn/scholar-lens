@@ -44,12 +44,15 @@ from scholar_lens.domain.evidence import (
     SourceDocument,
     authority_rank,
 )
+from scholar_lens.domain.evidence_draft import noted_rules
 from scholar_lens.domain.guide.authority import (
     official_reference,
     unverified_identifiers,
 )
 from scholar_lens.domain.guide.evidence_guide import (
     SOURCE_ID_PREFIX,
+    identifier_notes,
+    identifier_problems,
     install_requirements,
     python_blocks,
     unknown_extras,
@@ -77,6 +80,7 @@ from scholar_lens.domain.sources import (
 )
 from scholar_lens.domain.tags import controlled_tag_notes
 from scholar_lens.domain.text import public_error
+from scholar_lens.domain.verifiers import Problem
 
 logger = logging.getLogger(__name__)
 
@@ -269,23 +273,31 @@ async def write_guide_with_evidence(
         )
     sdk_params = {p for c in sdk.callables.values() for p in c.params} if sdk else set()
 
-    def identifier_check(markdown: str) -> list[str]:
+    def identifier_check(markdown: str) -> list[Problem]:
         # Flags and arguments, product import paths and install extras that
         # neither the official pages, the package's code nor the package
-        # index shows (they fail as pasted).
-        blocks = python_blocks(markdown)
+        # index shows (they fail as pasted), each labelled by what it is.
+        flags = [
+            i
+            for i in unverified_identifiers(markdown, official_text, products)
+            if i not in sdk_params
+        ]
         return [
+            *identifier_problems("unknown_flags", flags),
             *(
-                i
-                for i in unverified_identifiers(markdown, official_text, products)
-                if i not in sdk_params
-            ),
-            *(
-                api_problems(blocks, sdk)
+                identifier_problems(
+                    "unknown_api", api_problems(python_blocks(markdown), sdk)
+                )
                 if sdk is not None
-                else unverified_imports(markdown, official_text, products)
+                else identifier_problems(
+                    "unknown_imports",
+                    unverified_imports(markdown, official_text, products),
+                )
             ),
-            *unknown_extras(markdown, {n: e for n, (_, e) in provided.items()}),
+            *identifier_problems(
+                "unknown_extras",
+                unknown_extras(markdown, {n: e for n, (_, e) in provided.items()}),
+            ),
         ]
 
     runner = tools.code_runner()
@@ -338,12 +350,9 @@ async def write_guide_with_evidence(
         ),
     )
     notes = [*generator.notes, *dict.fromkeys(index_notes), *result.notes]
-    if unverified := identifier_check(result.body):
-        notes.append(
-            "Flags/metrics the official pages fetched for this guide never "
-            "mention; verify them against the current reference: "
-            + ", ".join(unverified)
-        )
+    # What a section's note already reports is not reported again.
+    reported = {(kind, item) for kind, item, _ in result.reported}
+    notes += identifier_notes(identifier_check(result.body), reported)
     figures = [
         e.figure_url
         for e in result.ledger
@@ -372,6 +381,7 @@ async def write_guide_with_evidence(
         },
         notes=notes,
         blocking=list(result.blocking),
+        noted_rules=noted_rules(result.reported),
         image_urls=[u for u in figures if u not in set(broken)],
         link_urls=list(
             dict.fromkeys(u for p in corpus.pages for u in (p.url, p.final_url) if u)
@@ -655,4 +665,5 @@ def _build_publish_request(
         pr_body=pr_body,
         commit_message=f"feat: add technical guide for '{guide.topic}'",
         kind="guide",
+        noted_rules=list(guide.noted_rules),
     )

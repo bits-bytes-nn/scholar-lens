@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from scholar_lens.domain.publishing import (
+    CHECKLIST_ITEM_MAX_CHARS,
     PR_BODY_BEGIN,
     PR_BODY_END,
     PR_BODY_MAX_CHARS,
@@ -37,11 +38,25 @@ def test_a_short_checklist_is_whole() -> None:
     assert body.endswith("### Review checklist\n- [ ] a\n- [ ] b")
 
 
-def test_a_long_item_does_not_hide_the_short_ones_after_it() -> None:
-    warnings = ["first", "x" * (PR_BODY_MAX_CHARS + 1), "last"]
-    body = with_review_checklist("b", warnings)
+def test_a_long_item_is_cut_not_hidden() -> None:
+    """The published guides had items of up to 2,123 characters: each shows
+    its start, marked as cut (the run's result keeps it whole)."""
+    long = "Section 'A' still has: " + "numbers [1] here; " * 200
+    body = with_review_checklist(
+        "b", ["first", long, "last"], blocking=["x " * PR_BODY_MAX_CHARS]
+    )
+    items = [line for line in body.split("\n") if line.startswith("- [ ] ")]
+    assert len(items) == 4 and "not shown" not in body
+    assert all(len(i) <= len("- [ ] ") + CHECKLIST_ITEM_MAX_CHARS for i in items)
     assert "- [ ] first" in body and "- [ ] last" in body
-    assert "1 more item(s) not shown" in body
+    assert any(i.startswith("- [ ] Section 'A' still has: ") for i in items)
+    assert all(i.endswith("…") for i in items if "numbers" in i or "x x" in i)
+
+
+def test_items_the_same_once_cut_are_listed_once() -> None:
+    head = "y" * CHECKLIST_ITEM_MAX_CHARS
+    body = with_review_checklist("b", [head + " one", head + " two"])
+    assert body.count("- [ ] ") == 1
 
 
 def test_the_publishers_notes_lead_and_survive_a_cut(tmp_path) -> None:  # type: ignore[no-untyped-def]
@@ -56,7 +71,7 @@ def test_the_publishers_notes_lead_and_survive_a_cut(tmp_path) -> None:  # type:
         pr_body="body",
         commit_message="m",
     )
-    request.validation_warnings = [f"warning {i}: " + "y" * 1_000 for i in range(100)]
+    request.validation_warnings = [f"warning {i}: " + "y" * 1_000 for i in range(300)]
     body = request.pr_body_with_checklist(["Replaces the published post `p`."])
     assert body.index("Replaces the published post") < body.index("warning 0:")
     assert "more item(s) not shown" in body

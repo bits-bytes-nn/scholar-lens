@@ -31,7 +31,8 @@ class Problem:
         text: The message the writer is shown (it may quote ``where``).
         where: The passage the problem is in ("" when it is the section's).
         item: The one listed item the problem is about (a number, a paper,
-            an image), shown in ``text`` as ``[item]`` ("" when none).
+            an image), shown in ``text`` as ``[item]`` ("" when none); for a
+            writing-rule hit, the rule with the text it flags (not listed).
     """
 
     kind: str
@@ -78,6 +79,14 @@ def messages(problems: Iterable[Problem]) -> list[str]:
 def message_items(problems: Iterable[Problem]) -> list[tuple[str, str]]:
     """:func:`messages`, each with the passage its problems quote ("" when
     none): what a PR note that names the passage carries."""
+    return [(text, where) for text, where, _ in message_reports(problems)]
+
+
+def message_reports(
+    problems: Iterable[Problem],
+) -> list[tuple[str, str, list[tuple[str, str]]]]:
+    """:func:`message_items`, each with the (kind, item) of the problems it
+    lists: what a later check skips when a note already reports it."""
     groups: dict[tuple[str, str, str], list[Problem]] = {}
     order: list[tuple[str, str, str] | Problem] = []
     for p in problems:
@@ -89,13 +98,20 @@ def message_items(problems: Iterable[Problem]) -> list[tuple[str, str]]:
             groups[shape] = []
             order.append(shape)
         groups[shape].append(p)
-    out = []
+    out: list[tuple[str, str, list[tuple[str, str]]]] = []
     for entry in order:
         if isinstance(entry, Problem):
-            out.append((entry.text, entry.where))
+            out.append((entry.text, entry.where, [(entry.kind, entry.item)]))
         else:
-            listed = ", ".join(p.item for p in groups[entry])
-            out.append((entry[2].replace("\0", f"[{listed}]", 1), entry[1]))
+            group = groups[entry]
+            listed = ", ".join(p.item for p in group)
+            out.append(
+                (
+                    entry[2].replace("\0", f"[{listed}]", 1),
+                    entry[1],
+                    [(p.kind, p.item) for p in group],
+                )
+            )
     return out
 
 
