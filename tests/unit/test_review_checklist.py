@@ -129,3 +129,12 @@ def test_kept_text_is_cut_at_a_blank_line() -> None:
     body = kept.body("new")
     assert len(body) <= PR_BODY_MAX_CHARS
     assert "a note." in body and "```python" not in body
+
+
+def test_a_cut_inside_a_code_block_closes_it() -> None:
+    from scholar_lens.domain.publishing import PR_BODY_MAX_CHARS
+
+    code = "```python\n" + "x = 1\n\n" * (PR_BODY_MAX_CHARS // 7) + "```"
+    body = KeptPrText.of(f"{PR_BODY_BEGIN}\nold\n{PR_BODY_END}\n\n{code}").body("new")
+    assert len(body) <= PR_BODY_MAX_CHARS
+    assert body.count("```") % 2 == 0

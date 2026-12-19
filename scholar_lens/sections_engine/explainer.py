@@ -1741,7 +1741,9 @@ def claim_items(where: str, problems: list[str]) -> list[str]:
     by ``where`` (tags defanged: they quote the paper), at most
     :data:`MAX_CLAIM_ITEMS`, contradictions first; one more item counts the
     rest, which go to the run's log (the checklist is the run's warnings)."""
-    problems = sorted(problems, key=lambda p: not is_wrong(p))
+    problems = sorted(
+        problems, key=lambda p: (p.endswith(_SUPPORTED_MARK), not is_wrong(p))
+    )
     items = [
         clip(
             neutralize_prompt_tags(f"{where} claim to check against the paper: {p}"),

@@ -226,3 +226,17 @@ def test_only_the_items_a_note_shows_count_as_reported() -> None:
     cut = settled_items([rendered], {rendered: note}, draft, max_chars=80)
     assert 0 < len(cut) < len(shown)
     assert all(i.text in clip(rendered, 80) for i in cut)
+
+
+def test_an_item_cut_off_counts_even_when_its_text_shows_elsewhere() -> None:
+    long = "uses a name: [client, client_v2] " + "x " * 200
+    draft = "client client_v2 here"
+    note = quoted_note(
+        "Section 'Usage' still has: ",
+        [(long, "client_v2"), ("uses a name: [client", "client here")],
+        draft,
+        problems=[[("name", "client_v2")], [("name", "client")]],
+    )
+    rendered = note.render()
+    cut = settled_items([rendered], {rendered: note}, draft, max_chars=300)
+    assert [p for i in cut for p in i.problems] == []

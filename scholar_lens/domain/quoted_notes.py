@@ -168,8 +168,15 @@ def settled_items(
         if q is None:
             continue
         seen = q.render(left)
-        seen = " ".join(seen.split()) if max_chars is None else clip(seen, max_chars)
-        out += [i for i in left[: q.shown] if " ".join(i.text.split()) in seen]
+        if max_chars is not None:
+            seen = clip(seen, max_chars).removesuffix("…").rstrip()
+        seen = " ".join(seen.split())
+        shown = q.head.replace(COUNT, str(len(left)))
+        for n, item in enumerate(left[: q.shown]):
+            shown += (" | " if n else "") + item.text
+            if not seen.startswith(" ".join(shown.split())):
+                break
+            out.append(item)
     return out
 
 

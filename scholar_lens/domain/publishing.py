@@ -357,15 +357,21 @@ class KeptPrText:
         return f"{before}{span}{after}"
 
 
+_FENCE_CLOSE = "\n```"
+
+
 def _cut_at_paragraph(text: str, limit: int) -> str:
     """``text`` within ``limit`` characters, whole when it fits: cut at the
-    last blank line in its second half (a code fence or table is rarely left
-    half open), else at the limit."""
+    last blank line in its second half, else at the limit, and a code block
+    left open closed."""
     if len(text) <= limit:
         return text
-    head = text[:limit]
+    head = text[: max(0, limit - len(_FENCE_CLOSE))]
     cut = head.rfind("\n\n")
-    return head[:cut] if cut >= limit // 2 else head
+    head = head[:cut] if cut >= len(head) // 2 else head
+    # A blank line inside a code block is a cut point too: close the block so
+    # what follows is not rendered as code.
+    return head + _FENCE_CLOSE if head.count("```") % 2 else head
 
 
 def s3_post_folder(s3_prefix: str, draft_id: str | None = None) -> str:

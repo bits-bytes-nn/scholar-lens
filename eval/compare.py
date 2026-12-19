@@ -35,20 +35,23 @@ _VENDORS = ("anthropic.", "openai.")
 
 def _model(model_id: str) -> str:
     """A model id without its cross-region prefix, vendor, ARN part, version
-    suffix ("-v1:0") and context tag ("[1m]"), so a judge and a writer named
+    suffix ("-v1:0", "-1:0") and context tag ("[1m]"), so a judge and a writer named
     by different routes compare equal.
 
     Raises:
         ValueError: ``model_id`` is an application inference profile ARN,
             which does not name its model.
     """
-    if ":application-inference-profile/" in model_id:
+    if re.search(r":(?:application-inference-profile|provisioned-model)/", model_id):
         raise ValueError(
             f"{model_id}: name the model, not an application inference profile"
+            " or provisioned model"
         )
     value = model_id.rsplit("/", 1)[-1].strip().lower()
     value = re.sub(r"\[[^\]]*\]$", "", value)
-    value = re.sub(r"-v\d+(?::\d+)?$", "", value)
+    # Bedrock's version suffix: "-v1:0" or, for some vendors, "-1:0" (a bare
+    # "-v3" is part of a name like "deepseek-v3").
+    value = re.sub(r"-v?\d+:\d+$", "", value)
     head, _, rest = value.partition(".")
     if rest and head in _GEO_PREFIXES:
         value = rest

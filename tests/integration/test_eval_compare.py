@@ -161,7 +161,7 @@ def test_the_judge_must_not_be_a_writer_model(tmp_path: Path) -> None:
         "us.anthropic.claude-opus-5-5",
         "anthropic.claude-opus-5-5-v1:0",
         "claude-opus-5-5[1m]",
-        "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-opus-5-5-v1",
+        "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-opus-5-5-v1:0",
     ],
 )
 def test_one_model_named_by_any_route_compares_equal(writer: str) -> None:
@@ -175,3 +175,12 @@ def test_an_application_profile_names_no_model() -> None:
 
     with pytest.raises(ValueError, match="application inference profile"):
         _model("arn:aws:bedrock:ap-northeast-2:1:application-inference-profile/abc")
+
+
+def test_version_suffixes_without_v_and_names_with_v() -> None:
+    from eval.compare import _model
+
+    assert _model("openai.gpt-oss-120b-1:0") == _model("openai.gpt-oss-120b")
+    assert _model("deepseek.deepseek-v3") != _model("deepseek.deepseek-v2")
+    with pytest.raises(ValueError, match="provisioned model"):
+        _model("arn:aws:bedrock:us-east-1:1:provisioned-model/abc")
