@@ -752,7 +752,9 @@ class EvidenceWriter:
         replaced since (a later run of them noted other problems, or none)."""
         latest = set(dict(self._leftovers).values())
         replaced = {text for _, text in self._leftovers if text} - latest
-        return [n for n in self.notes if n not in replaced]
+        # A later run of a section's checks that leaves the same problems
+        # notes the same text again: it is one note.
+        return list(dict.fromkeys(n for n in self.notes if n not in replaced))
 
     def final_notes(self, post: str) -> list[str]:
         """The run's notes as the final ``post`` leaves them: a section's

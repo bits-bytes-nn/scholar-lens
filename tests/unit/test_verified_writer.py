@@ -1129,3 +1129,21 @@ def test_a_section_whose_latest_checks_find_nothing_has_no_still_has_note() -> N
     assert "문장 가은" not in md
     assert not any("still has" in n for n in writer.final_notes(md))
     assert writer.final_reports(md) == []
+
+
+def test_a_still_has_note_found_again_unchanged_is_one_note() -> None:
+    """DSPy and SGLang reruns (2026-12-20): a whole-post fix that left a
+    section's problems as they were noted the same text a second time."""
+    sentences = _sentences(5)
+    model = Model()
+    writer = _writer(model)
+
+    def slip(markdown: str) -> list[Problem]:
+        return [Problem("slip", "a slip")] if "문장 가은" in markdown else []
+
+    md = _verify(writer, _section(sentences), verifiers=VerifierSet((slip,)))
+    added = "새 문장은 캐시를 씁니다 [[E1]]."
+    model.edits = [Edit(find=sentences[1], replace=f"{sentences[1]} {added}")]
+    md = _whole_post_fix(writer, md)[0][1]
+    assert len([n for n in writer.notes if "still has" in n]) == 2
+    assert len([n for n in writer.final_notes(md) if "still has" in n]) == 1
