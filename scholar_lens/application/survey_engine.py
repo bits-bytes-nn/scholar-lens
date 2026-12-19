@@ -468,7 +468,8 @@ class EvidenceSurveyEngine(PostEngine[EvidenceOutline, OutlineSection, EvidenceS
             parts.append(markdown)
             if attached := self._attachment(section.kind, outline, ledger):
                 parts.append(attached)
-        body = cite_papers("\n\n".join(p.strip() for p in parts if p.strip()), ledger)
+        marked = "\n\n".join(p.strip() for p in parts if p.strip())
+        body = cite_papers(marked, ledger)
         return EvidenceSurvey(
             title=outline.title,
             body=body,
@@ -476,6 +477,6 @@ class EvidenceSurveyEngine(PostEngine[EvidenceOutline, OutlineSection, EvidenceS
             ledger=ledger,
             plan=self._plan,
             documents=self._kinds,
-            notes=self.notes,
+            notes=self.final_notes(marked),
             blocking=self.blocking,
         )

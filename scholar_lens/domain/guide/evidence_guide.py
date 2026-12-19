@@ -35,6 +35,7 @@ from scholar_lens.domain.program import python_blocks as python_blocks  # re-exp
 from scholar_lens.domain.program import (
     python_code_problems as python_code_problems,  # re-exported
 )
+from scholar_lens.domain.program import syntax_problems
 from scholar_lens.domain.program_run import command_installs
 from scholar_lens.domain.specs.guide import GUIDE_SPEC, TLDR_TITLE
 from scholar_lens.domain.verifiers import Problem
@@ -155,10 +156,11 @@ def guide_outline_problems(
 
 def guide_draft_problems(markdown: str, *, code_language: str = "") -> list[Problem]:
     """Guide-only problems of a section draft: an internal source id in the
-    text, the same code in two SDK languages, and code blocks longer than
-    the paragraph around them can explain. A problem of a line or sentence
-    quotes it as its passage."""
-    problems: list[Problem] = []
+    text, the same code in two SDK languages, code blocks longer than the
+    paragraph around them can explain, and a Python block that does not
+    parse (:func:`~scholar_lens.domain.program.syntax_problems`). A problem
+    of a line or sentence quotes it as its passage."""
+    problems: list[Problem] = syntax_problems(markdown)
     for line, role in zip(markdown.split("\n"), block_lines(markdown), strict=True):
         if role == "code" and MARKER.search(line):
             quoted = line.strip()[:120]

@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from scholar_lens.application.checkpoints import WriterState
 from scholar_lens.application.evidence_writer import (
     ClaimCheck,
     Edit,
@@ -952,3 +953,120 @@ def test_a_whole_post_fix_sees_what_the_claim_check_judges_it_against() -> None:
     assert "[E9]" in context and "[E1]" in context
     assert "the SDK definition" in context
     assert writer.reference == ""
+
+
+# ---- what deletions orphan --------------------------------------------------------
+
+
+class _Mender(Model):
+    """A fix that, asked to mend what a deletion orphaned (and only then),
+    answers ``mend``; the problems of every fix are kept."""
+
+    def __init__(self, bad: Callable[[str], bool], mend: list[Edit]) -> None:
+        super().__init__(bad=bad)
+        self.mend = mend
+        self.problems: list[str] = []
+
+    async def structured(self, *, schema: Any, prompt: str, **kwargs: Any) -> Any:
+        if schema is SectionEdits:
+            self.problems.append(prompt.split("<problems>", 1)[-1])
+            if "(removed:" in prompt:
+                return SectionEdits(edits=self.mend)
+            return SectionEdits()
+        return await super().structured(schema=schema, prompt=prompt, **kwargs)
+
+
+# SGLang (#161): the premise of an illustration deleted, its conclusion kept.
+_PREMISE = (
+    "가상의 수치로 보면 TPOT가 10 ms와 30 ms인 요청 두 개의 평균은 20 ms입니다 [[E1]]."
+)
+_CONCLUSION = "실제 평균 TPS는 100과 33.3의 평균인 약 66.7입니다 [[EX]]."
+
+
+def _orphaning_draft() -> str:
+    head = _sentences(4)
+    return _section([*head, f"캐시는 요청을 줄입니다 [[E1]]. {_PREMISE} {_CONCLUSION}"])
+
+
+def test_what_a_deletion_orphans_is_mended_and_checked_again() -> None:
+    mended = "평균 TPS는 요청별 TPS의 평균입니다 [[EX]]."
+    model = _Mender(lambda s: s == _PREMISE, [Edit(find=_CONCLUSION, replace=mended)])
+    writer = _writer(model)
+    out = _verify(writer, _orphaning_draft())
+    assert _PREMISE not in out and _CONCLUSION not in out and mended in out
+    # The mend names the kept passage and what was removed.
+    (asked,) = [p for p in model.problems if "(removed:" in p]
+    assert "33.3" in asked and "TPOT가 10 ms" in asked
+    # The mended sentence went through the claim check.
+    assert any(mended in sent for sent in model.sent)
+    assert not any("may depend on the removed text" in n for n in writer.notes)
+
+
+def test_a_mend_that_is_not_taken_names_the_orphan_on_the_checklist() -> None:
+    model = _Mender(lambda s: s == _PREMISE, [])
+    writer = _writer(model)
+    out = _verify(writer, _orphaning_draft())
+    assert _PREMISE not in out and _CONCLUSION in out
+    (note,) = [n for n in writer.notes if "may depend on the removed text" in n]
+    assert "continues" in note and "33.3" in note
+    # The note quotes the passage: it settles once the final post lost it.
+    assert writer.final_notes(out) == writer.notes
+    assert note not in writer.final_notes(out.replace(_CONCLUSION, ""))
+
+
+def test_a_mended_sentence_still_unsupported_is_deleted_without_a_second_mend() -> None:
+    mended = "그래서 평균 TPS는 항상 66.7입니다 [[E1]]."
+    model = _Mender(
+        lambda s: s in (_PREMISE, mended), [Edit(find=_CONCLUSION, replace=mended)]
+    )
+    writer = _writer(model)
+    out = _verify(writer, _orphaning_draft())
+    assert _PREMISE not in out and mended not in out
+    assert len([p for p in model.problems if "(removed:" in p]) == 1
+
+
+# ---- notes that quote the post ----------------------------------------------------
+
+
+def test_a_review_note_settles_when_a_later_fix_removes_its_sentence() -> None:
+    sentences = _sentences(5)
+    writer = _writer(_Reviewed(sentences[0], []))
+    md = _verify(writer, _section(sentences), verifiers=VerifierSet((_subheadings,)))
+    (note,) = [n for n in writer.notes if "review problems no fix addressed" in n]
+    assert writer.final_notes(md) == writer.notes
+    # A whole-post fix rewrote the sentence the review named.
+    final = md.replace(sentences[0], "고친 문장은 캐시를 씁니다 [[E1]].")
+    assert note not in writer.final_notes(final)
+
+
+def test_quoted_notes_settle_the_same_after_a_checkpoint_replay() -> None:
+    sentences = _sentences(5)
+    whole = _writer(_Reviewed(sentences[0], []))
+    mark = whole.state_mark()
+    md = _verify(whole, _section(sentences), verifiers=VerifierSet((_subheadings,)))
+    state = WriterState.model_validate(whole.state_since(mark).model_dump(mode="json"))
+    assert state.quoted
+    resumed = _writer(Model())
+    resumed.replay_state(state)
+    final = md.replace(sentences[0], "")
+    assert resumed.final_notes(final) == whole.final_notes(final)
+    assert resumed.final_notes(md) == whole.notes
+
+
+def test_still_has_notes_carry_the_passage_each_problem_quotes() -> None:
+    sentences = _sentences(5)
+    target = sentences[2]
+
+    def flagged(markdown: str) -> list[Problem]:
+        return (
+            [Problem("slip", f"a slip: {target}", target)] if target in markdown else []
+        ) + [Problem("short", "too short")]
+
+    writer = _writer(Model())
+    md = _verify(writer, _section(sentences), verifiers=VerifierSet((flagged,)))
+    (note,) = [n for n in writer.notes if "still has" in n]
+    assert "a slip" in note and "too short" in note
+    (settled,) = [
+        n for n in writer.final_notes(md.replace(target, "")) if "still has" in n
+    ]
+    assert "a slip" not in settled and "too short" in settled
