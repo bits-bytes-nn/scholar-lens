@@ -18,7 +18,9 @@ scripts/check.sh lint
 scripts/check.sh test -x  # extra arguments go to pytest
 ```
 
-CI also runs pip-audit, a Docker build and a CDK synth. A pull request should pass `scripts/check.sh`.
+CI also runs pip-audit, a gitleaks scan of the history, a Docker build and a CDK synth. A pull request should pass `scripts/check.sh`.
+
+`pre-commit install` (with `pipx install pre-commit`) runs the fast part before each commit: ruff, black, the import contracts, the lock check, YAML/JSON syntax, large files and gitleaks on the staged changes (`.pre-commit-config.yaml`). A finding that is not a secret (an invented key in a test fixture) goes in `.gitleaksignore` by its fingerprint.
 
 ## Conventions
 
