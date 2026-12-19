@@ -1505,6 +1505,15 @@ def test_claim_items_are_capped_with_one_count_item(
     assert f"문장 {MAX_CLAIM_ITEMS + 2}입니다." in caplog.text
 
 
+def test_the_claim_cap_keeps_contradictions_first() -> None:
+    from scholar_lens.sections_engine.explainer import MAX_CLAIM_ITEMS, claim_items
+
+    unsupported = [f"근거 {i}입니다. || unsupported: x" for i in range(MAX_CLAIM_ITEMS)]
+    items = claim_items("Review body", [*unsupported, "틀린 문장. || wrong: y"])
+    assert "틀린 문장. || wrong: y" in items[0]
+    assert items[-1].endswith("…and 1 more claim item(s); see the run's log.")
+
+
 async def test_gaps_the_last_edit_round_reports_are_noted() -> None:
     def edit(_: dict[str, Any]) -> str:
         return "<missing_coverage>- rank 4 결과</missing_coverage>"
@@ -2003,7 +2012,20 @@ async def test_new_recheck_findings_are_counted_not_listed() -> None:
     )
     assert FIRST_FIX in body and left == []
     (note,) = [n for n in reviewer.notes if "the recheck after the claim" in n]
-    assert "raised 2 claim(s)" in note
+    assert "raised 2 unsupported claim(s)" in note
+
+
+async def test_a_new_contradiction_from_the_recheck_is_listed() -> None:
+    found = "- 중간 문장입니다. || wrong: 본문과 다름"
+    body, left, reviewer, _ = await _resolve_many(
+        TWO_IN_ONE,
+        [f"- {FIRST} || wrong: 다섯"],
+        {FIRST: FIRST_FIX},
+        [found, f"- {SECOND} || unsupported: 새로 본 문제"],
+    )
+    assert FIRST_FIX in body and left == [found]
+    (note,) = [n for n in reviewer.notes if "the recheck after the claim" in n]
+    assert "raised 1 unsupported claim(s)" in note
 
 
 async def test_a_recheck_line_on_a_listed_sentence_is_kept() -> None:

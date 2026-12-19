@@ -23,6 +23,8 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from scholar_lens.domain.text import clip
+
 # Evidence and illustration markers ("[[E12]]", "[[E1], [E2]]", "[[EX]]")
 # and a survey's citation keys ("[@key]"): what code adds to or removes from
 # the text between a note and the final post.
@@ -141,11 +143,34 @@ def settle_notes(
 
 
 def settled_items(
-    notes: Sequence[str], quoted: Mapping[str, QuotedNote], post: str
+    notes: Sequence[str],
+    quoted: Mapping[str, QuotedNote],
+    post: str,
+    *,
+    max_chars: int | None = None,
 ) -> list[QuotedItem]:
     """The items of ``quoted``'s notes among ``notes`` that :func:`settle_notes`
-    leaves for the final ``post``, in order: what the notes still report."""
-    return [i for _, q, left in _settled(notes, quoted, post) if q for i in left]
+    leaves for the final ``post`` and shows, in order: what the notes still
+    report to a reader. An item past a note's ``shown`` is not shown; with
+    ``max_chars``, neither is one cut off when the note is clipped to it.
+
+    Args:
+        notes: The run's notes, in order.
+        quoted: Rendered note -> its items.
+        post: The final post (markers may still be in it).
+        max_chars: The length a reader sees of each note (None: all of it).
+
+    Returns:
+        The items shown, in order.
+    """
+    out = []
+    for _, q, left in _settled(notes, quoted, post):
+        if q is None:
+            continue
+        seen = q.render(left)
+        seen = " ".join(seen.split()) if max_chars is None else clip(seen, max_chars)
+        out += [i for i in left[: q.shown] if " ".join(i.text.split()) in seen]
+    return out
 
 
 def _settled(

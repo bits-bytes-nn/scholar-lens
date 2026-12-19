@@ -153,3 +153,25 @@ def test_the_judge_must_not_be_a_writer_model(tmp_path: Path) -> None:
     (run / "run.json").unlink()
     with pytest.raises(ValueError, match="run.json is missing"):
         compare(run, confirm)
+
+
+@pytest.mark.parametrize(
+    "writer",
+    [
+        "us.anthropic.claude-opus-5-5",
+        "anthropic.claude-opus-5-5-v1:0",
+        "claude-opus-5-5[1m]",
+        "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-opus-5-5-v1",
+    ],
+)
+def test_one_model_named_by_any_route_compares_equal(writer: str) -> None:
+    from eval.compare import _model
+
+    assert _model(writer) == _model("global.anthropic.claude-opus-5-5")
+
+
+def test_an_application_profile_names_no_model() -> None:
+    from eval.compare import _model
+
+    with pytest.raises(ValueError, match="application inference profile"):
+        _model("arn:aws:bedrock:ap-northeast-2:1:application-inference-profile/abc")

@@ -101,7 +101,10 @@ How a good guide on this blog is written:
   deliberately not runnable (a signature, a stub, part of a larger file)
   starts with the line `"""
     + EXCERPT_MARKER
-    + """: <what it shows>`.
+    + """: <what it shows>`. In a usage or operations section an excerpt
+  still uses only names earlier blocks define or it imports: show the
+  omitted part a reader needs in an earlier block, or put a fragment of a
+  larger file in a concepts or internals section.
 - Keep a fact's qualifier (Python only, a version, a provider, a
   condition) wherever you state it. When two official pages disagree (a
   default on one page, another on a second), say so with each page's scope

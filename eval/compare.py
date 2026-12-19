@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -33,9 +34,21 @@ _VENDORS = ("anthropic.", "openai.")
 
 
 def _model(model_id: str) -> str:
-    """A model id without its cross-region prefix, vendor and ARN part, so a
-    judge and a writer named by different routes compare equal."""
+    """A model id without its cross-region prefix, vendor, ARN part, version
+    suffix ("-v1:0") and context tag ("[1m]"), so a judge and a writer named
+    by different routes compare equal.
+
+    Raises:
+        ValueError: ``model_id`` is an application inference profile ARN,
+            which does not name its model.
+    """
+    if ":application-inference-profile/" in model_id:
+        raise ValueError(
+            f"{model_id}: name the model, not an application inference profile"
+        )
     value = model_id.rsplit("/", 1)[-1].strip().lower()
+    value = re.sub(r"\[[^\]]*\]$", "", value)
+    value = re.sub(r"-v\d+(?::\d+)?$", "", value)
     head, _, rest = value.partition(".")
     if rest and head in _GEO_PREFIXES:
         value = rest

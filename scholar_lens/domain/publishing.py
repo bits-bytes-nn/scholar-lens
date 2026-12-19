@@ -172,6 +172,7 @@ PR_BODY_MAX_CHARS = 60_000
 # The most of one item a PR body shows (the run's result keeps it whole under
 # ``warnings``): the published guides' longest items ran to 2,000 characters.
 CHECKLIST_ITEM_MAX_CHARS = 300
+BLOCKING_HEADING = "### Blocking"
 
 
 def with_review_checklist(
@@ -192,7 +193,8 @@ def with_review_checklist(
     if blocking := _shown(blocking):
         items = "\n".join(f"- [ ] {b}" for b in blocking)
         parts.append(
-            "### Blocking\nDo not merge before each of these is resolved:\n" + items
+            f"{BLOCKING_HEADING}\nDo not merge before each of these is resolved:\n"
+            + items
         )
     if warnings := _shown(warnings):
         head = "### Review checklist\n"
@@ -270,12 +272,28 @@ def _ticked_items(text: str) -> frozenset[str]:
 
 
 def _with_ticks(text: str, ticked: frozenset[str]) -> str:
-    """``text`` with the unticked items whose text is in ``ticked`` ticked."""
+    """``text`` with the unticked items whose text is in ``ticked`` ticked,
+    except under "### Blocking": a rerun that finds a blocking problem again
+    shows it open, whatever a person ticked before."""
     lines = text.split("\n")
+    blocking = _blocking_lines(lines)
     for start, end, is_ticked in list(_checklist_items(lines)):
-        if not is_ticked and _item_text(lines, start, end) in ticked:
+        if start in blocking or is_ticked:
+            continue
+        if _item_text(lines, start, end) in ticked:
             lines[start] = "- [x] " + lines[start][len("- [ ] ") :]
     return "\n".join(lines)
+
+
+def _blocking_lines(lines: list[str]) -> set[int]:
+    """The indexes of the lines under a "### Blocking" heading."""
+    inside, out = False, set()
+    for i, line in enumerate(lines):
+        if line.startswith("#"):
+            inside = line.strip() == BLOCKING_HEADING
+        elif inside:
+            out.add(i)
+    return out
 
 
 @dataclass(frozen=True)
@@ -334,9 +352,20 @@ class KeptPrText:
         limit = PR_BODY_MAX_CHARS - len(span)
         if len(before) + len(after) > limit:
             room = max(0, limit - len(_KEPT_TEXT_CUT))
-            before = before[:room]
-            after = after[: room - len(before)] + _KEPT_TEXT_CUT
+            before = _cut_at_paragraph(before, room)
+            after = _cut_at_paragraph(after, room - len(before)) + _KEPT_TEXT_CUT
         return f"{before}{span}{after}"
+
+
+def _cut_at_paragraph(text: str, limit: int) -> str:
+    """``text`` within ``limit`` characters, whole when it fits: cut at the
+    last blank line in its second half (a code fence or table is rarely left
+    half open), else at the limit."""
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    cut = head.rfind("\n\n")
+    return head[:cut] if cut >= limit // 2 else head
 
 
 def s3_post_folder(s3_prefix: str, draft_id: str | None = None) -> str:

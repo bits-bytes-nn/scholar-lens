@@ -68,6 +68,7 @@ from scholar_lens.domain.markdown.math import unglue_fences
 from scholar_lens.domain.orphans import Orphan, deletion_orphans, present
 from scholar_lens.domain.post_spec import Limits
 from scholar_lens.domain.prompts.rules import FIX_ANSWER, for_language
+from scholar_lens.domain.publishing import CHECKLIST_ITEM_MAX_CHARS
 from scholar_lens.domain.quoted_notes import (
     COUNT,
     QuotedNote,
@@ -762,11 +763,18 @@ class EvidenceWriter:
 
     def final_reports(self, post: str) -> list[tuple[str, str, str]]:
         """(kind, item, passage quoted) of each problem the final notes
-        (:meth:`final_notes`) report: what a later check of the whole post
-        leaves out so each problem is reported once."""
+        (:meth:`final_notes`) show a reader of the PR checklist (within each
+        note's ``shown`` items and its cut to the checklist's item length):
+        what a later check of the whole post leaves out so each problem is
+        reported once, and an item no note shows is reported again."""
         return [
             (kind, item, i.quote)
-            for i in settled_items(self._current_notes(), self._quoted, post)
+            for i in settled_items(
+                self._current_notes(),
+                self._quoted,
+                post,
+                max_chars=CHECKLIST_ITEM_MAX_CHARS,
+            )
             for kind, item in i.problems
         ]
 

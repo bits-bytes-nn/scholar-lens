@@ -217,7 +217,8 @@ def named_versions(texts: Iterable[str], results: Iterable[str] = ()) -> list[st
 # Digits that state no quantity, by their form: inline code (an identifier,
 # a command line), a date (ISO "2026-12-12" or "2026-12", "2026/12/12";
 # Korean "2026년 12월 12일", "2026년", "12월 3일") and a version ("v1.2",
-# "1.3.4", a pin "==1.3" or "@0.6").
+# "1.3.4", a package pin "torch>=2.1" or "pkg@0.6": the operator right
+# after a name, no unit after the number, so "p<=0.05" and ">= 95%" stay).
 _INLINE_CODE = re.compile(r"`[^`\n]+`")
 _DAY = r"(?:0?[1-9]|[12]\d|3[01])"
 _MONTH = r"(?:0?[1-9]|1[0-2])"
@@ -230,7 +231,9 @@ _DATE = re.compile(
 _VERSION = re.compile(
     r"(?<![\w.])[vV]\d+(?:\.\d+)*(?![\w.])"
     r"|(?<![\w.])\d+\.\d+\.\d+[\w.+-]*"
-    r"|(?:[=<>~!]=|@)\s*\d+(?:\.\d+)*"
+    r"|@\d+(?:\.\d+)*"
+    r"|(?<=[A-Za-z0-9_\]-]{2})\s*[=<>~!]=\s*\d+(?:\.\d+)*"
+    r"(?![\d.]|\s*(?:%|[xX×배초]|ms\b|s\b))"
 )
 
 

@@ -1279,19 +1279,22 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
         for p in after:
             if any(about(p, r.new) for r in undone):
                 continue
-            (standing if same_sentence_as_any(p, problems) else unlisted).append(p)
+            # A new contradiction is as credible as the first check's: kept
+            # (claim_items caps the list); a new unsupported one is counted.
+            listed = same_sentence_as_any(p, problems) or is_wrong(p)
+            (standing if listed else unlisted).append(p)
         if unlisted:
             logger.info(
-                "%s: the recheck raised %d claim(s) the first check did not list "
-                "(not noted): %s",
+                "%s: the recheck raised %d unsupported claim(s) the first check did "
+                "not list (not noted): %s",
                 label,
                 len(unlisted),
                 unlisted,
             )
             self.notes.append(
                 f"{label}: the recheck after the claim rewrites raised "
-                f"{len(unlisted)} claim(s) about sentences the first check did "
-                "not list; not itemised (see the run's log)."
+                f"{len(unlisted)} unsupported claim(s) about sentences the first "
+                "check did not list; not itemised (see the run's log)."
             )
         left = kept_problems(problems, standing, candidate)
         logger.info(
@@ -1736,8 +1739,9 @@ MAX_CLAIM_ITEMS = 10
 def claim_items(where: str, problems: list[str]) -> list[str]:
     """One PR checklist item per claim problem the fix round left, each led
     by ``where`` (tags defanged: they quote the paper), at most
-    :data:`MAX_CLAIM_ITEMS`; one more item counts the rest, which go to
-    the run's log (the checklist is the run's warnings)."""
+    :data:`MAX_CLAIM_ITEMS`, contradictions first; one more item counts the
+    rest, which go to the run's log (the checklist is the run's warnings)."""
+    problems = sorted(problems, key=lambda p: not is_wrong(p))
     items = [
         clip(
             neutralize_prompt_tags(f"{where} claim to check against the paper: {p}"),

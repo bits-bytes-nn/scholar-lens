@@ -20,6 +20,7 @@ from scholar_lens.domain.guide.evidence_guide import (
 )
 from scholar_lens.domain.markdown.lint import same_passage, writing_notes
 from scholar_lens.domain.quoted_notes import quoted_note, settled_items
+from scholar_lens.domain.text import clip
 from scholar_lens.domain.verifiers import Problem, message_reports
 
 
@@ -207,3 +208,21 @@ def test_message_reports_list_each_grouped_problem() -> None:
         ("numbers [1, 2] here", "문장", [("n", "1"), ("n", "2")]),
         ("too short", "", [("short", "")]),
     ]
+
+
+def test_only_the_items_a_note_shows_count_as_reported() -> None:
+    draft = " ".join(f"Figure {i} shows the result." for i in range(1, 9))
+    note = quoted_note(
+        "Section 'Results' still has: ",
+        [(f"refers to Figure {i}", f"Figure {i} shows") for i in range(1, 9)],
+        draft,
+        problems=[[("figure", f"Figure {i}")] for i in range(1, 9)],
+    )
+    rendered = note.render()
+    shown = settled_items([rendered], {rendered: note}, draft)
+    assert [p for i in shown for p in i.problems] == [
+        ("figure", f"Figure {i}") for i in range(1, 6)
+    ]
+    cut = settled_items([rendered], {rendered: note}, draft, max_chars=80)
+    assert 0 < len(cut) < len(shown)
+    assert all(i.text in clip(rendered, 80) for i in cut)

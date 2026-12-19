@@ -105,3 +105,27 @@ def test_s3_folders_have_one_layout() -> None:
     assert s3_images_folder("", s3_rejected_folder(""), "s") == (
         "rejected/blog-images/s"
     )
+
+
+def test_a_rerun_never_ticks_a_blocking_item() -> None:
+    old = KeptPrText.of(
+        f"{PR_BODY_BEGIN}\n### Blocking\n- [x] claim check did not run\n\n"
+        f"### Review checklist\n- [x] fixed by hand\n{PR_BODY_END}"
+    )
+    new = old.body(
+        "### Blocking\n- [ ] claim check did not run\n\n"
+        "### Review checklist\n- [ ] fixed by hand"
+    )
+    assert "- [ ] claim check did not run" in new
+    assert "- [x] fixed by hand" in new
+
+
+def test_kept_text_is_cut_at_a_blank_line() -> None:
+    from scholar_lens.domain.publishing import PR_BODY_MAX_CHARS
+
+    notes = "a note.\n\n" * (PR_BODY_MAX_CHARS // 18)
+    fence = "```python\n" + "x = 1\n" * (PR_BODY_MAX_CHARS // 12) + "```"
+    kept = KeptPrText.of(f"{PR_BODY_BEGIN}\nold\n{PR_BODY_END}\n\n{notes}{fence}")
+    body = kept.body("new")
+    assert len(body) <= PR_BODY_MAX_CHARS
+    assert "a note." in body and "```python" not in body
