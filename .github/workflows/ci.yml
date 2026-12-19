@@ -183,6 +183,7 @@ jobs:
         run: poetry run python scripts/ci_synth_check.py
 
   secret-scan:
+    # A required check on main: a leaked key blocks the merge.
     name: Secret scan
     runs-on: ubuntu-latest
     timeout-minutes: 10
