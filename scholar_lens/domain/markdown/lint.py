@@ -126,7 +126,6 @@ ENVELOPE_TAGS: tuple[str, ...] = (
     "already_taught",
     "previous_sections",
     "key_targets",
-    "headline_targets",
     "explanation",
     "has_more",
     "key_takeaways",

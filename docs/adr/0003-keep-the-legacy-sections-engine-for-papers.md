@@ -2,7 +2,7 @@
 
 > Maintainer design notes, in Korean. The English overview is [architecture.md](../architecture.md); setup is in [getting-started.md](../getting-started.md).
 
-- 상태: 일부 대체(ADR 0004). 기본값 결정은 유효하고, 삭제 기준은 0004가 대체합니다.
+- 상태: 대체됨(ADR 0005). 삭제 기준은 0004가, 기본값 결정은 0005가 대체했습니다(리뷰·요약은 sections 엔진만 씀).
 - 관련: `docs/history/engine-transition.md`(배경의 코드·아키텍처, E9), `explanation.engine`, `summary.engine`
 
 ## 배경

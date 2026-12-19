@@ -36,7 +36,6 @@ def test_a_spec_names_exactly_its_outline_kinds(spec: PostSpec, section: type) -
     named = {c.kind for c in spec.outline_checks if isinstance(c, KindCount)}
     for kinds_of_spec in (
         named,
-        set(spec.fixed_titles),
         spec.depth_kinds,
         spec.runnable_kinds,
         set(spec.attachments),
