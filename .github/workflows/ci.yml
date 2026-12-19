@@ -88,6 +88,8 @@ jobs:
           if-no-files-found: ignore
 
   audit:
+    # Not a required check: an advisory published today would block every
+    # unrelated PR. The weekly scheduled run surfaces it instead.
     name: Dependency audit (pip-audit)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -147,8 +149,7 @@ jobs:
           python3 -c "import json; assert json.load(open('out.json'))['status'] == 'rejected'"
 
   cdk-synth:
-    # Required by branch protection on main; the same synth also runs in
-    # tests/integration/test_infra_contract.py.
+    # The same synth also runs in tests/integration/test_infra_contract.py.
     name: CDK synth (infra validation)
     runs-on: ubuntu-latest
     timeout-minutes: 20

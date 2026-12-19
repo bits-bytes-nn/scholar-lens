@@ -4,12 +4,12 @@
 
 **AI/ML 논문과 기술 문서를 블로그에 바로 올릴 수 있는 글로 바꿉니다. 심층 리뷰, 간결한 요약, 실습형 기술 가이드, 연구 주제의 논문 서베이를 만듭니다.**
 
-로컬이나 내 AWS 계정의 AWS Batch에서 실행하고, 내 Jekyll 블로그에 게시합니다. 사람과 코딩 에이전트가 같은 CLI를 씁니다. Amazon Bedrock의 Claude로 동작합니다.
+로컬이나 내 AWS 계정의 AWS Batch에서 실행하고, 내 Jekyll 블로그에 게시합니다. 사람과 코딩 에이전트가 같은 CLI를 씁니다. Amazon Bedrock의 Claude(또는 OpenAI GPT)로 동작합니다.
 
 [![CI](https://github.com/bits-bytes-nn/scholar-lens/actions/workflows/ci.yml/badge.svg)](https://github.com/bits-bytes-nn/scholar-lens/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![AWS CDK](https://img.shields.io/badge/IaC-AWS%20CDK-orange)
-![Bedrock](https://img.shields.io/badge/LLM-Amazon%20Bedrock%20(Claude)-green)
+![Bedrock](https://img.shields.io/badge/LLM-Amazon%20Bedrock%20(Claude%20%7C%20GPT)-green)
 
 [시작하기(영문)](./docs/getting-started.md) · [아키텍처(영문)](./docs/architecture.md) · [English README](./README.md) · [설계 문서](./docs/design.md)
 
