@@ -80,15 +80,12 @@ from scholar_lens.domain.coverage import (
     document_targets,
     extraction_documents,
     extraction_text,
-    headline_evidence,
-    headline_problems,
     repair_coverage,
     target_lines,
     targets_from,
     unassigned,
     uncited,
     unsatisfiable,
-    unused_source_sections,
     without_evidence,
 )
 from scholar_lens.domain.evidence import (
@@ -475,15 +472,7 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
         targets: list[CoverageTarget] = []
         if read:
             low, high = spec.count
-            kinds = "\n".join(
-                f"- {k.name}: {k.meaning}"
-                + (
-                    f" (the first {k.headline} of this kind are the post's headline)"
-                    if k.headline
-                    else ""
-                )
-                for k in spec.kinds
-            )
+            kinds = "\n".join(f"- {k.name}: {k.meaning}" for k in spec.kinds)
             prompt = "\n\n".join(
                 [
                     self.prompt_head(),
@@ -631,7 +620,7 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
         )
         prompt = base
         problems: list[str] = []
-        best: tuple[OutlineT, list[str], tuple[int, int, int], list[str]] | None = None
+        best: tuple[OutlineT, tuple[int, int]] | None = None
         known = {e.id for e in ledger}
         with usage_stage("outline"):
             for attempt in range(self.run.outline_repairs + 1):
@@ -676,24 +665,18 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
                 # weighed after coverage: an outline that keeps them is kept
                 # with a note.
                 titles = sentence_title_problems(s.title for s in outline.sections)
-                # The same way: source sections the readers recorded
-                # evidence from that the outline leaves out entirely.
-                gaps = unused_source_sections(
-                    self.covered_documents(), ledger, used, same
-                )
                 if not problems:
                     # The structurally sound outline that maps the most
-                    # targets, then leaves out the fewest source sections,
-                    # then has the fewest sentence titles (the later one on a
-                    # tie): what the last attempt gives back.
-                    rank = (len(missing), len(gaps), len(titles))
-                    if best is None or rank <= best[2]:
-                        best = (outline, missing, rank, gaps)
-                    if not missing and not gaps and not titles:
+                    # targets, then has the fewest sentence titles (the
+                    # later one on a tie): what the last attempt gives back.
+                    rank = (len(missing), len(titles))
+                    if best is None or rank <= best[1]:
+                        best = (outline, rank)
+                    if not missing and not titles:
                         return self._noted_coverage(outline, ledger)
                     if attempt == self.run.outline_repairs:
                         break
-                problems += missing + gaps + titles
+                problems += missing + titles
                 logger.warning(
                     "%s attempt %d unusable: %s",
                     name.capitalize(),
@@ -713,15 +696,10 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
             logger.warning(
                 "%s: no attempt was free of coverage gaps and sentence titles; "
                 "keeping the sound outline that mapped the most, %d key targets "
-                "unmapped, %d source sections left out, %d sentence titles.",
+                "unmapped, %d sentence titles.",
                 name.capitalize(),
-                *best[2],
+                *best[1],
             )
-            if best[3]:
-                self.notes.append(
-                    "Source sections the outline leaves out (evidence was "
-                    "recorded from them): " + " | ".join(g[:160] for g in best[3][:6])
-                )
             return self._noted_coverage(best[0], ledger)
         raise ValueError(
             f"The {name} breaks the rules after repairs: " + "; ".join(problems)
@@ -856,7 +834,6 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
                 self.run.outline_repairs,
                 self.spec.empty_sections,
                 self.spec.evidence.same_code_language,
-                [d.paper_id for d in self.covered_documents()],
             ],
             lambda: self.planned(ledger),
             dump=lambda o: cast(BaseModel, o).model_dump(mode="json"),
@@ -1426,19 +1403,9 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
         states (the one place a fact is said twice)."""
         tldr = self.spec.tldr
         assert tldr is not None
-        # The headline targets' evidence comes first: the TL;DR must state
-        # them (docs/engine.md, 4.6), and the prompt shows a bounded list.
-        flagged = [
-            eid
-            for t in self.targets
-            if t.headline
-            for eid in outline.coverage.get(t.id, ())
-        ]
         pool = [
             e
-            for eid in dict.fromkeys(
-                [*section.evidence, *flagged, *self.cited(written)]
-            )
+            for eid in dict.fromkeys([*section.evidence, *self.cited(written)])
             if (e := ledger.get(eid)) is not None
         ]
         # Figures stay in their sections.
@@ -1446,11 +1413,6 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
         shown = (pool if tldr.figures_in_prompt else context)[
             : self.limits.tldr_evidence
         ]
-        headline = headline_evidence(
-            self.targets,
-            outline.coverage,
-            {e.id for e in shown if e.kind != "figure"},
-        )
         openings = "\n".join(
             f"- {section_heading(md) or s.title}: "
             + " ".join(prose_sentences(md)[:2])[:400]
@@ -1459,15 +1421,6 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
         prompt = self.tldr_prompt(
             outline, section, target, openings, evidence_lines(shown)
         )
-        if headline:
-            prompt += "\n\n" + block(
-                "headline_targets",
-                "State each of these, citing its evidence:\n"
-                + "\n".join(
-                    f"- {t.id}: {t.statement} (evidence: {', '.join(ids)})"
-                    for t, ids in headline
-                ),
-            )
         draft = await self.draft(
             prompt,
             shown,
@@ -1498,10 +1451,6 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
             problems = as_problems(tldr.kind, self.tldr_problems(md))
             if tldr.no_body_copies:
                 problems += copied_sentences(md, body)
-            cited_here = {i for snt in prose_sentences(md) for i in cited_ids(snt)}
-            problems += as_problems(
-                "coverage_headline", headline_problems(headline, cited_here)
-            )
             return problems
 
         markdown = await self.verify_and_fix(
@@ -1559,12 +1508,6 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
     def outline_problems(self, outline: OutlineT, ledger: EvidenceLedger) -> list[str]:
         """What makes an outline unusable (the outline writer is told)."""
         raise NotImplementedError
-
-    def covered_documents(self) -> Sequence[SourceDocument]:
-        """The sources whose every section with recorded evidence the
-        outline should draw on (none by default: a guide or survey picks
-        from many sources; a kind built on one source would name it)."""
-        return ()
 
     def cited_elsewhere(self, outline: OutlineT) -> set[str]:
         """Evidence the outline cites outside its sections (a table)."""
@@ -1646,11 +1589,9 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
 
     def finish_section(self, section: SectionT, markdown: str) -> str:
         """A written section with its heading: the outline title when the
-        draft has none, and code's title for a kind the spec fixes."""
+        draft has none."""
         if not markdown.lstrip().startswith("## "):
             return f"## {section.title}\n\n{markdown.lstrip()}"
-        if section.kind in self.spec.fixed_titles:
-            return _with_title(markdown, section.title)
         return markdown
 
     # ---- hooks: whole post and assembly -----------------------------------------

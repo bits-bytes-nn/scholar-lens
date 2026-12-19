@@ -3,7 +3,7 @@
 A post kind names where its targets come from (``PostSpec.coverage``): an
 extraction from some of its sources, one target per document a user chose,
 or its plan. The reader records their evidence first, the outline maps each
-target to that evidence, the TL;DR cites the headline ones, and the body is
+target to that evidence, and the body is
 checked at the end for targets it never cites. What a target means is the
 model's judgement; mapping, counting and checking are code here.
 """
@@ -34,8 +34,6 @@ class CoverageTarget(BaseModel):
     statement: str
     source: str
     kind: str = ""
-    # Whether the TL;DR must state it.
-    headline: bool = False
     # The sources whose evidence can state it, when ``source`` is not one
     # (a survey lineage: its papers); empty: ``source`` itself.
     evidence_sources: list[str] = Field(default_factory=list)
@@ -123,9 +121,7 @@ def targets_from(
 ) -> list[CoverageTarget]:
     """The extraction's answer as targets numbered from ``T{start}``: at
     most ``spec.count[1]``, empty statements dropped, an unknown kind read
-    as the spec's first, an unknown source as the first of ``sources``, and
-    the first targets of each headline kind (up to its ``headline``)
-    marked as headline.
+    as the spec's first and an unknown source as the first of ``sources``.
 
     Args:
         answer: The extraction's answer.
@@ -137,8 +133,6 @@ def targets_from(
         The targets, in the answer's order.
     """
     kinds = [k.name for k in spec.kinds]
-    headline = spec.headline_kinds
-    taken: dict[str, int] = {}
     out: list[CoverageTarget] = []
     for item in answer.targets:
         if len(out) >= spec.count[1]:
@@ -150,14 +144,12 @@ def targets_from(
         source = (
             item.source if item.source in sources else (sources[0] if sources else "")
         )
-        taken[kind] = taken.get(kind, 0) + 1
         out.append(
             CoverageTarget(
                 id=f"T{start + len(out)}",
                 statement=statement,
                 source=source,
                 kind=kind,
-                headline=taken[kind] <= headline.get(kind, 0),
             )
         )
     return out
@@ -186,8 +178,7 @@ def document_targets(
 def target_lines(targets: Sequence[CoverageTarget]) -> str:
     """The targets as prompt lines: id, kind, source and statement."""
     return "\n".join(
-        f"- {t.id} ({t.kind or 'target'}{', headline' if t.headline else ''}; "
-        f"source {t.source}): {t.statement}"
+        f"- {t.id} ({t.kind or 'target'}; " f"source {t.source}): {t.statement}"
         for t in targets
     )
 
@@ -266,36 +257,6 @@ def coverage_problems(
     ]
 
 
-def headline_evidence(
-    targets: Sequence[CoverageTarget],
-    coverage: Mapping[str, Sequence[str]],
-    available: Collection[str],
-) -> list[tuple[CoverageTarget, list[str]]]:
-    """(target, its mapped evidence among ``available``) of each headline
-    target that has such evidence: what the TL;DR must cite."""
-    out = []
-    for t in targets:
-        if t.headline and (
-            ids := [e for e in coverage.get(t.id, ()) if e in available]
-        ):
-            out.append((t, ids))
-    return out
-
-
-def headline_problems(
-    headline: Sequence[tuple[CoverageTarget, Sequence[str]]], cited: Collection[str]
-) -> list[str]:
-    """One TL;DR problem per headline target none of whose evidence the
-    TL;DR (``cited``) cites."""
-    have = set(cited)
-    return [
-        f"the TL;DR does not state the key target {t.id} ({t.statement[:160]}): "
-        f"state it and cite {', '.join(ids)}"
-        for t, ids in headline
-        if not have & set(ids)
-    ]
-
-
 def uncited(
     targets: Sequence[CoverageTarget],
     coverage: Mapping[str, Sequence[str]],
@@ -304,44 +265,3 @@ def uncited(
     """The targets none of whose mapped evidence the body cites."""
     have = set(cited)
     return [t for t in targets if not set(coverage.get(t.id, ())) & have]
-
-
-# A source section the readers recorded at least this many items from is
-# part of what the post covers.
-MIN_SECTION_EVIDENCE = 2
-
-
-def unused_source_sections(
-    documents: Iterable[SourceDocument],
-    ledger: Iterable[Evidence],
-    used: Collection[str],
-    same: Mapping[str, str],
-    *,
-    min_items: int = MIN_SECTION_EVIDENCE,
-) -> list[str]:
-    """Source sections the readers found worth ``min_items`` or more pieces
-    of evidence from, none of which the outline uses (an item counts as used
-    when it, or the item it duplicates, is): what a post built only from
-    its outline would leave out of the source. One problem per section, for
-    the outline writer."""
-    # Each fact once: a duplicate counts as the item it repeats (the one
-    # the outline was shown).
-    recorded: dict[tuple[str, str], list[str]] = {}
-    for e in ledger:
-        kept = same.get(e.id, e.id)
-        ids = recorded.setdefault((e.paper_id, e.anchor), [])
-        if kept not in ids:
-            ids.append(kept)
-    problems = []
-    for document in documents:
-        for section in document.sections:
-            ids = recorded.get((document.paper_id, section.anchor), [])
-            if len(ids) < min_items or any(i in used for i in ids):
-                continue
-            name = section.heading or section.anchor
-            problems.append(
-                f"source section {section.anchor} '{name[:80]}' of {document.paper_id} "
-                f"has {len(ids)} evidence items ({', '.join(ids[:6])}) and no "
-                "section uses any: give its main point to the section it belongs to"
-            )
-    return problems
