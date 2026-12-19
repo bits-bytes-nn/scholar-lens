@@ -256,8 +256,7 @@ class CoverageSpec:
 
     One structured call extracts ``count`` targets from the documents whose
     authority is in ``authorities`` (every document when empty), reading
-    the sections whose heading names one of ``sections`` (each document's
-    outline when empty); every document whose authority is in
+    each document's outline and opening; every document whose authority is in
     ``per_document`` is a target of its own, in code. A kind that derives
     its targets from its plan (no model call) extracts none: ``count`` is
     ``(0, 0)``."""
@@ -265,10 +264,9 @@ class CoverageSpec:
     kinds: tuple[TargetKind, ...] = ()
     count: tuple[int, int] = (0, 0)
     authorities: frozenset[str] = frozenset()
-    sections: tuple[str, ...] = ()
     per_document: frozenset[str] = frozenset()
-    # Characters of a document's opening text shown with its headings when
-    # ``sections`` names none (enough for its first paragraph or two).
+    # Characters of a document's opening text shown with its headings
+    # (enough for its first paragraph or two).
     opening_chars: int = 800
     # The kind of a per-document target, and what it is.
     document_kind: TargetKind = TargetKind(

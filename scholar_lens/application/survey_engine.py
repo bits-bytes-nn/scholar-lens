@@ -42,6 +42,7 @@ from scholar_lens.application.post_engine import (
 from scholar_lens.domain.evidence import EvidenceLedger, SourceDocument
 from scholar_lens.domain.evidence_draft import free_numbers
 from scholar_lens.domain.prompts import survey_evidence as prompts
+from scholar_lens.domain.prompts.rules import KOREAN
 from scholar_lens.domain.specs.survey import REFERENCE_KINDS, SURVEY_SPEC
 from scholar_lens.domain.survey.evidence_post import (
     EvidenceOutline,
@@ -104,7 +105,7 @@ class EngineSettings:
 
     @property
     def korean(self) -> bool:
-        return self.language == "Korean"
+        return self.language == KOREAN
 
 
 @dataclass
@@ -120,6 +121,9 @@ class EvidenceSurvey:
     # Problems the post may not be published with as is (the PR lists
     # them first, under Blocking).
     blocking: list[str] = field(default_factory=list)
+    # (kind, item, passage) of each problem ``notes`` report: a check of
+    # the whole survey leaves these out.
+    reported: list[tuple[str, str, str]] = field(default_factory=list)
 
 
 class EvidenceUnavailable(RuntimeError):
@@ -479,4 +483,5 @@ class EvidenceSurveyEngine(PostEngine[EvidenceOutline, OutlineSection, EvidenceS
             documents=self._kinds,
             notes=self.final_notes(marked),
             blocking=self.blocking,
+            reported=self.final_reports(marked),
         )

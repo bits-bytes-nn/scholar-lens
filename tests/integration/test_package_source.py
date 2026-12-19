@@ -154,9 +154,7 @@ def test_a_partial_source_makes_the_product_index_partial() -> None:
         "from gear.unread import Thing\nfrom gear import unread_sub\n"
         "from gear.core import spin, missing\n"
     )
-    assert api_problems([code], index) == [
-        "`missing` is not in `gear.core` (gear gear 1.0)"
-    ]
+    assert api_problems([code], index) == ["`missing` is not in `gear.core` (gear 1.0)"]
 
 
 # ---- the run's target release ---------------------------------------------------

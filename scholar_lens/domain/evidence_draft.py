@@ -13,11 +13,11 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 
 from scholar_lens.domain.evidence import Evidence, EvidenceLedger, near_duplicate
-from scholar_lens.domain.markdown.lint import drop_empty_headings
+from scholar_lens.domain.markdown.lint import drop_empty_headings, writing_hits
 from scholar_lens.domain.markdown.math import DISPLAY_MATH, fence_roles
 from scholar_lens.domain.post_spec import Limits
 from scholar_lens.domain.prompt_safety import ZERO_WIDTH_SPACE, strip_defanging
-from scholar_lens.domain.quality_gate import rule_issues
+from scholar_lens.domain.quality_gate import publish_blockers
 from scholar_lens.domain.validation import unsourced_numbers
 from scholar_lens.domain.verifiers import Problem, item_problems
 
@@ -214,10 +214,36 @@ def named_versions(texts: Iterable[str], results: Iterable[str] = ()) -> list[st
     return list(found)
 
 
+# Digits that state no quantity, by their form: inline code (an identifier,
+# a command line), a date (ISO "2026-12-12" or "2026-12", "2026/12/12";
+# Korean "2026년 12월 12일", "2026년", "12월 3일") and a version ("v1.2",
+# "1.3.4", an exact pin glued to its name "sglang==0.5", "pkg~=1.2" or
+# "pkg@0.6"; a range or comparison ("torch>=2.1", "accuracy >= 0.95") states
+# its number, and inline code is blanked already).
+_INLINE_CODE = re.compile(r"`[^`\n]+`")
+_DAY = r"(?:0?[1-9]|[12]\d|3[01])"
+_MONTH = r"(?:0?[1-9]|1[0-2])"
+_YEAR = r"(?:19|20)\d{2}"
+_DATE = re.compile(
+    rf"(?<![\d.]){_YEAR}([-/]){_MONTH}(?:\1{_DAY})?(?![\d.])"
+    rf"|(?<![\d.])(?:{_YEAR}\s*년(?:\s*{_MONTH}\s*월(?:\s*{_DAY}\s*일)?)?"
+    rf"|{_MONTH}\s*월(?:\s*{_DAY}\s*일)?)"
+)
+_VERSION = re.compile(
+    r"(?<![\w.])[vV]\d+(?:\.\d+)*(?![\w.])"
+    r"|(?<![\w.])\d+\.\d+\.\d+[\w.+-]*"
+    r"|@\d+(?:\.\d+)*"
+    r"|(?<=[A-Za-z0-9_\]-])(?:==|~=)\d+(?:\.\d+)*(?![\d.%×]|[A-Za-z배초])"
+)
+
+
 def _claim_text(sentence: str, free: str = "") -> str:
-    """``sentence`` as its numbers are checked: markers, keys, glued names
-    and the sources' name-version pairs (``free.names``) out."""
-    text = _NAMED_NUMBER.sub(" ", _plain(sentence))
+    """``sentence`` as its numbers are checked: markers, keys, inline code,
+    dates, versions, glued names and the sources' name-version pairs
+    (``free.names``) out."""
+    text = _plain(sentence)
+    for form in (_INLINE_CODE, _DATE, _VERSION, _NAMED_NUMBER):
+        text = form.sub(" ", text)
     for name in getattr(free, "names", ()):
         text = re.sub(rf"(?i)\b{re.escape(name)}(?!\d|\.\d)", " ", text)
     return text
@@ -324,6 +350,8 @@ def merge_thin_subsections(before: str, after: str) -> str:
 
 # The problem kind of a section below its depth's visuals minimum.
 VISUALS_PROBLEM = "visuals"
+# The problem kind of a writing-rule hit (its item: the rule and what it flags).
+RULE_PROBLEM = "rule"
 # The problem kind of a section whose prose is below its minimum length.
 TOO_SHORT_PROBLEM = "too_short"
 # The asset kinds (:func:`assets`) that count as a section's visuals.
@@ -337,7 +365,7 @@ def section_problems(
     own: Iterable[str],
     earlier: Iterable[str],
     ledger: EvidenceLedger,
-    earlier_numbers: Mapping[str, str],
+    earlier_numbers: Mapping[tuple[str, str], str],
     figure_urls: Iterable[str],
     free_numbers: str,
     depth: str = "",
@@ -352,8 +380,9 @@ def section_problems(
     """Deterministic problems of a section draft (each quotes its sentence):
     a missing heading, unknown or foreign evidence ids, a number without
     evidence or not in the cited evidence, a number an earlier section
-    already stated, a sentence about the post's own inputs, an unassigned or
-    missing figure. What a sentence means (talk about the post's sources, a
+    already stated from the same evidence (``earlier_numbers``: (number,
+    evidence id) -> the section, :func:`cited_numbers`), a sentence about
+    the post's own inputs, an unassigned or missing figure. What a sentence means (talk about the post's sources, a
     claim that a source leaves something out, style) is the claim check's
     and the review's, in any language. ``limits`` gives the length shares
     and the visuals by depth (the spec's); ``minimum_length``: whether the
@@ -437,11 +466,15 @@ def section_problems(
                 )
         if not example:
             for n in dict.fromkeys(numbers):
-                if n in earlier_numbers and not _MODEL_SIZE.match(n):
+                stated = next(
+                    (earlier_numbers[(n, i)] for i in ids if (n, i) in earlier_numbers),
+                    None,
+                )
+                if stated is not None and not _MODEL_SIZE.match(n):
                     problems.append(
                         Problem(
                             "numbers_repeated",
-                            f"[{n}] already stated in '{earlier_numbers[n]}': "
+                            f"[{n}] already stated in '{stated}': "
                             f"refer back without repeating: {quoted}",
                             quoted,
                             item=n,
@@ -513,9 +546,18 @@ def section_problems(
     # A rule hit is "rule 'offending text': context"; the context is its
     # position (what quality_gate.added_slips also leaves out), so an edit
     # nearby that leaves the hit as it is adds no problem.
+    # The item is the rule with the text it flags: a whole-post check of the
+    # same rule and passage skips what this section's note reports.
+    unmarked = MARKER.sub("", markdown)
+    rule_hits = {h.text: h for h in writing_hits(unmarked)}
     problems += [
-        Problem("rule", issue, issue.split(":", 1)[1] if ":" in issue else "")
-        for issue in rule_issues(MARKER.sub("", markdown))
+        Problem(RULE_PROBLEM, text, h.passage, item=h.rule)
+        for text, h in rule_hits.items()
+    ]
+    problems += [
+        Problem(RULE_PROBLEM, issue, issue.split(":", 1)[1] if ":" in issue else "")
+        for issue in publish_blockers(unmarked)
+        if issue not in rule_hits
     ]
     if (need := dict(limits.min_visuals).get(depth, 0)) and visual_count(
         markdown
@@ -614,10 +656,36 @@ def add_missing_figures(markdown: str, figures: Sequence[Evidence]) -> str:
     return markdown.rstrip() + ("\n\n" + "\n\n".join(extra) + "\n" if extra else "\n")
 
 
-def section_numbers(markdown: str, free_numbers: str) -> set[str]:
-    return {
-        n for s in prose_sentences(markdown) for n in stated_numbers(s, free_numbers)
-    }
+def noted_rules(reported: Iterable[tuple[str, str, str]]) -> list[tuple[str, str]]:
+    """(rule, passage) of the writing-rule hits among ``reported`` ((kind,
+    item, passage) a post's notes report) that quote a passage: what the
+    publisher's check of the whole body leaves out."""
+    return list(
+        dict.fromkeys(
+            (item, passage)
+            for kind, item, passage in reported
+            if kind == RULE_PROBLEM and item and passage
+        )
+    )
+
+
+def cited_numbers(
+    markdown: str, free_numbers: str, ledger: EvidenceLedger
+) -> set[tuple[str, str]]:
+    """(number, evidence id) of each number a sentence of ``markdown``
+    states with an evidence item it cites that states the number itself
+    (its quote, claim, cell, code or LaTeX): what a later section repeats
+    when it states the number from the same evidence again. A number of the
+    writer's own illustration, or one no cited item states, is none."""
+    found: set[tuple[str, str]] = set()
+    for sentence in prose_sentences(markdown):
+        if is_illustration(sentence):
+            continue
+        numbers = stated_numbers(sentence, free_numbers)
+        for i in cited_ids(sentence) if numbers else ():
+            support = _support([i], ledger, None)
+            found.update((n, i) for n in numbers if not unsourced_numbers(n, support))
+    return found
 
 
 # What is left of a line once its only sentence is removed: a list marker,

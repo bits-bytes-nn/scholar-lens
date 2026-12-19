@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 
 import boto3
 import pytest
+import requests
 from moto import mock_aws
 
 from scholar_lens import cli
@@ -31,7 +32,13 @@ from scholar_lens.domain.publishing import (
 )
 from scholar_lens.domain.validation import PostValidationError
 from scholar_lens.entrypoints import runtime as saved_post
-from tests.integration.test_publisher import PNG, VALID_POST, FakeGithub, FakeRepo
+from tests.integration.test_publisher import (
+    PNG,
+    VALID_POST,
+    FakeGithub,
+    FakeRepo,
+    _blob_sha,
+)
 
 BROKEN = VALID_POST.replace('paper_author: "Microsoft"', 'author: "Edward Hu"')
 _CONFIG = Github(
@@ -187,7 +194,7 @@ def test_publish_exit_codes(
 
     class DownGithub(FakeGithub):
         def get_repo(self, name: str) -> Any:
-            raise RuntimeError("GitHub is down")
+            raise requests.ConnectionError("GitHub is down")
 
     monkeypatch.setattr("scholar_lens.adapters.github.publisher.Github", DownGithub)
     capsys.readouterr()
@@ -196,6 +203,18 @@ def test_publish_exit_codes(
     assert result["status"] == "failed" and "GitHub is down" in result["pr_error"]
     assert result["markdown_path"] == str(outcome.markdown_path)
     assert result["kind"] == "review"
+
+    # A bug in the PR step is no "PR failed": the run fails with its
+    # traceback logged (not exit 5).
+    class BuggyGithub(FakeGithub):
+        def get_repo(self, name: str) -> Any:
+            raise AttributeError("'NoneType' object has no attribute 'sha'")
+
+    monkeypatch.setattr("scholar_lens.adapters.github.publisher.Github", BuggyGithub)
+    assert cli.main(["publish", str(outcome.markdown_path)]) == cli.EXIT_FAILED
+    result = json.loads(capsys.readouterr().out)
+    assert result.get("pr_error") is None
+    assert result["error"].startswith("AttributeError:")
 
     # No token for a wanted PR: failed before anything is written.
     monkeypatch.delenv("GITHUB_TOKEN")
@@ -233,6 +252,45 @@ def test_an_unknown_request_field_fails_loudly(context: Any, tmp_path: Path) -> 
         publish.load_saved_post(
             context, str(_write_request(tmp_path, {**_REQUIRED, "version": 2}))
         )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("post_name", "../../etc/passwd"),
+        ("post_name", "2026-01-01-My Guide"),
+        ("post_name", "my-guide"),
+        ("post_name", "2026-01-01-a..b"),
+        ("published_path", "_posts/../secrets.md"),
+        ("published_path", "drafts/2026-01-01-my-guide.md"),
+        ("published_path", "_posts/2026-01-01-my-guide.txt"),
+    ],
+)
+def test_a_request_with_an_unsafe_name_is_refused(
+    context: Any, tmp_path: Path, field: str, value: str
+) -> None:
+    post = _write_request(tmp_path, {**_REQUIRED, field: value})
+    with pytest.raises(publish.SavedPostError, match="not one this version"):
+        publish.load_saved_post(context, str(post))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "2026-01-01-my-guide",
+        "2026-01-01-untitled-1a2b3c4d",
+        "2026-01-01-lora-summary",
+        # Older slugs kept dots and the double hyphen of ": " (real posts).
+        "2025-10-11-gemini-2.5--pushing-the-frontier-with-advanced-reasoning--"
+        "multimodality--long-context--and-next-generation-agentic-capabilities",
+        "2026-01-12-deepseek-v3.2--pushing-the-frontier-of-open-large-language-models",
+    ],
+)
+def test_real_post_names_are_accepted(name: str) -> None:
+    saved = SavedPublishRequest(
+        **_REQUIRED, post_name=name, published_path=f"_posts/{name}.md"
+    )
+    assert saved.post_name == name
 
 
 def test_missing_optional_request_fields_take_their_defaults(
@@ -302,6 +360,84 @@ def test_a_rejected_post_in_s3_brings_its_images(tmp_path: Path) -> None:
     assert loaded.markdown == markdown
     assert (loaded.staged_images_dir / "my-guide-1.png").read_bytes() == PNG
     assert loaded.post_name == "2026-11-08-my-guide"
+
+
+def _keys(handler: S3Handler) -> dict[str, bytes]:
+    client = handler._s3_client
+    return {
+        o["Key"]: client.get_object(Bucket=BUCKET, Key=o["Key"])["Body"].read()
+        for o in client.list_objects_v2(Bucket=BUCKET).get("Contents", [])
+    }
+
+
+def test_a_no_pr_run_never_overwrites_the_published_copy(
+    tmp_path: Path, repo: FakeRepo
+) -> None:
+    with mock_aws():
+        boto3.client("s3", region_name="us-east-1").create_bucket(Bucket=BUCKET)
+        handler = S3Handler(boto3.Session(region_name="us-east-1"), BUCKET)
+        context = _context(tmp_path, handler, prefix="scholar-lens")
+        published = {
+            "scholar-lens/posts/2026-11-08-my-guide.md": b"the merged post",
+            "scholar-lens/posts/2026-11-08-my-guide.request.json": b"{}",
+            "scholar-lens/assets/images/my-guide-1.png": b"merged figure",
+        }
+        for key, data in published.items():
+            handler._s3_client.put_object(Bucket=BUCKET, Key=key, Body=data)
+        work_dir = tmp_path / "papers" / "guide-my-guide"
+        (work_dir / "figures").mkdir(parents=True)
+        (work_dir / "figures" / "fig1.png").write_bytes(PNG)
+        request = _request(work_dir, VALID_POST + "\n![LoRA 구조 그림](fig1.png)\n")
+        request.post_name = "2026-11-08-my-guide"
+        outcome = asyncio.run(publish_artifact(context, request, create_pr=False))
+
+        keys = _keys(handler)
+        for key, data in published.items():
+            assert keys[key] == data  # the published copy is untouched
+        assert outcome.s3_uri is not None
+        draft = outcome.s3_uri.removeprefix(f"s3://{BUCKET}/").rpartition("/")[0]
+        assert draft.startswith("scholar-lens/posts/drafts/")
+        assert sorted(k for k in keys if k.startswith(draft)) == [
+            f"{draft}/2026-11-08-my-guide.md",
+            f"{draft}/2026-11-08-my-guide.request.json",
+            f"{draft}/blog-images/my-guide/my-guide-1.png",
+        ]
+        assert keys[f"{draft}/blog-images/my-guide/my-guide-1.png"] == PNG
+
+        # `publish s3://<draft>` reads the draft and its own images back ...
+        loaded = publish.load_saved_post(context, outcome.s3_uri)
+        assert (loaded.staged_images_dir / "my-guide-1.png").read_bytes() == PNG
+        assert not loaded.review_notes[1:]  # no "images not found" note
+        # ... and, with a PR, publishes it to the posts folder like a run.
+        republished = asyncio.run(publish_artifact(context, loaded, create_pr=True))
+        assert republished.pr_url and republished.s3_uri == (
+            f"s3://{BUCKET}/scholar-lens/posts/2026-11-08-my-guide.md"
+        )
+        assert _keys(handler)["scholar-lens/assets/images/my-guide-1.png"] == PNG
+        # A second --no-pr run gets another draft folder.
+        again = asyncio.run(publish_artifact(context, loaded, create_pr=False))
+        assert again.s3_uri and again.s3_uri != outcome.s3_uri
+
+
+def test_republishing_an_unchanged_merged_post_succeeds_without_a_pr(
+    context: Any, repo: FakeRepo, tmp_path: Path
+) -> None:
+    work_dir = tmp_path / "guide-my-guide"
+    work_dir.mkdir()
+    outcome = asyncio.run(
+        publish_artifact(context, _request(work_dir, VALID_POST), create_pr=False)
+    )
+    assert outcome.markdown_path is not None
+    # The post as it was merged: the base branch has it byte for byte.
+    data = outcome.markdown_path.read_bytes()
+    repo.blobs[_blob_sha(data)] = data
+    base_tree = repo.trees[repo.commits[repo.refs["heads/main"]][0]]
+    base_tree[f"_posts/{outcome.markdown_path.name}"] = _blob_sha(data)
+
+    result = saved_post.run_publish(str(outcome.markdown_path), create_pr=True)
+    assert result.status == "succeeded" and result.pr_url is None
+    assert any("already has this post unchanged" in w for w in result.warnings)
+    assert not repo.pulls
 
 
 def test_a_republished_post_keeps_the_images_it_shows(tmp_path: Path) -> None:

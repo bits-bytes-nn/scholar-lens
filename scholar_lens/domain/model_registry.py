@@ -27,8 +27,9 @@ class LanguageModelInfo(BaseModel):
         description="Maximum number of tokens the model can generate in a single response."
     )
     input_price_per_mtok: float = Field(
-        description="List price in USD per million input tokens (first-party "
-        "rate; Bedrock pricing can differ, so costs derived from it are estimates)."
+        description="List price in USD per million input tokens (Anthropic's "
+        "first-party rate for Claude, the Bedrock Global cross-region rate for "
+        "GPT; costs derived from it are estimates)."
     )
     output_price_per_mtok: float = Field(
         description="List price in USD per million output tokens."

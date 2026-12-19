@@ -3,9 +3,9 @@ environment variable names (plain enums, no I/O)."""
 
 from enum import Enum, auto
 
-# A soft token budget (guide, survey plan and write) is a hard ceiling at this
-# multiple of it: past the budget the optional checks are skipped, past the
-# ceiling the run aborts before the next call.
+# A soft token budget (the survey plan, a review's optional checks) is a hard
+# ceiling at this multiple of it: past the budget the optional checks are
+# skipped, past the ceiling the run aborts before the next call.
 HARD_BUDGET_MULTIPLE: float = 1.5
 
 
@@ -100,8 +100,12 @@ class LocalPaths(str, Enum):
 
 
 class S3Paths(AutoNamedEnum):
+    # Under POSTS: a --no-pr run's post, request and images, one folder per
+    # run (see domain/publishing.py::s3_post_folder).
+    DRAFTS = auto()
     GUIDES = auto()
     POSTS = auto()
+    REJECTED = auto()
     RESULTS = auto()
     SURVEYS = auto()
     TRANSLATION_GUIDELINE = auto()

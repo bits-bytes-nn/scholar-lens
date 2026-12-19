@@ -17,10 +17,15 @@
 # Hand fixes of markup, tags or list rendering are not claims and are left out.
 # `status: partial` marks a sentence only partly wrong (one word, or a detail
 # read off a figure): scored apart from the firm entries.
+# split: dev | confirm (ADR 0002). Every case so far is dev: the check
+# prompts were tuned and judged on them (claim-replay-2 to -4), so they
+# may guide work but do not decide a default. A confirm case is one no
+# prompt change has been measured on before it joined the set.
 version: 1
 
 cases:
   rewoo:
+    split: dev
     arxiv: "2305.18323"
     post: s3:posts/2026-11-17-rewoo-decoupling-reasoning-from-observations-for-efficient-augmented-language-summary.md
     kind: summary
@@ -31,6 +36,7 @@ cases:
         source: a04991e
         note: Table 2 gives ReWOO 70.2 and ReAct 64.8.
   codeact:
+    split: dev
     arxiv: "2402.01030"
     post: s3:posts/2026-11-17-executable-code-actions-elicit-better-llm-agents-summary.md
     kind: summary
@@ -38,6 +44,7 @@ cases:
     note: No hand fix of a claim; flags are scored as unconfirmed, not as false alarms.
     clean: false
   dspy:
+    split: dev
     arxiv: "2310.03714"
     post: s3:posts/2026-11-17-dspy-compiling-declarative-language-model-calls-into-self-improving-pipelines.md
     kind: review
@@ -58,6 +65,7 @@ cases:
         source: f080698
         note: The paper gives no mechanism for the multihop Psg gain.
   mipro:
+    split: dev
     arxiv: "2406.11695"
     post: s3:posts/2026-11-17-optimizing-instructions-and-demonstrations-for-multi-stage-language-model.md
     kind: review
@@ -78,6 +86,7 @@ cases:
         source: 20acfa3
         note: Section 5 and Appendix B.4 describe different settings; the post called it a contradiction.
   gepa:
+    split: dev
     arxiv: "2507.19457"
     post: s3:posts/2026-11-17-gepa-reflective-prompt-evolution-can-outperform-reinforcement-learning.md
     kind: review
@@ -110,12 +119,14 @@ cases:
         source: 4d2be6a
         note: +12 matches the Qwen3 8B table (32.00 vs 20.00), not GPT-4.1 Mini (8 points).
   lora:
+    split: dev
     arxiv: "2106.09685"
     post: eval/baselines/2026-11-03/out/summary-lora.md
     kind: summary
     truth: []
     clean: true
   kimi:
+    split: dev
     arxiv: "2507.20534"
     post: eval/baselines/2026-11-03/out/review-kimi.md
     kind: review

@@ -123,7 +123,6 @@ _SPEC = CoverageSpec(
         TargetKind("result", "a result"),
     ),
     count=(1, 3),
-    sections=("abstract",),
 )
 
 
@@ -145,16 +144,10 @@ def test_extracted_targets_are_numbered_and_capped() -> None:
     assert targets[2].statement == "a claim"
 
 
-def test_the_extraction_reads_the_named_sections() -> None:
-    text = extraction_text(_SPEC, [_paper()], 10_000)
-    assert text.startswith("[2305.18290] DPO")
-    assert "without a reward model" in text and "PPO, which is unstable" not in text
-
-
 @pytest.mark.parametrize("chars", [5, 40, 10_000])
 def test_a_documents_opening_is_the_specs_share(chars: int) -> None:
 
-    spec = dataclasses.replace(_SPEC, sections=(), opening_chars=chars)
+    spec = dataclasses.replace(_SPEC, opening_chars=chars)
     paper = _paper()
     opening = paper.sections[0].text[:chars]
     text = extraction_text(spec, [paper], 100_000)

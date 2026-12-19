@@ -1305,7 +1305,9 @@ def _quoting_checker(passage: str) -> FakeChain:
     return FakeChain(check)
 
 
-async def test_an_open_defect_the_edit_pass_edited_gets_a_short_note() -> None:
+async def test_an_open_defect_the_edit_pass_edited_is_logged_not_noted(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     passage = "실험 결과 본문입니다."
 
     def edit(payload: dict[str, Any]) -> str:
@@ -1316,13 +1318,15 @@ async def test_an_open_defect_the_edit_pass_edited_gets_a_short_note() -> None:
         )
 
     reviewer = _reviewer(checker=_quoting_checker(passage), editor=FakeChain(edit))
-    review = await reviewer.run()
+    with caplog.at_level("INFO", logger="scholar_lens.sections_engine.explainer"):
+        review = await reviewer.run()
     assert passage not in review.body
     assert not any("open must-fix/missing item" in n for n in review.notes)
-    # Edited is not proof of fixed: the section keeps a short note.
-    assert (
-        sum("whose listed items the edit pass changed" in n for n in review.notes) == 1
+    # Edited is not proof of fixed, but leaves nothing to act on: logged only.
+    assert not any(
+        "whose listed items the edit pass changed" in n for n in review.notes
     )
+    assert "whose listed items the edit pass changed" in caplog.text
 
 
 async def test_an_open_defect_the_edit_pass_left_is_noted() -> None:
@@ -1486,6 +1490,28 @@ def test_each_claim_left_is_its_own_checklist_item() -> None:
     assert len(items) == 2
     assert items[0] == "Review body claim to check against the paper: a || wrong: x"
     assert len(items[1]) == 600
+
+
+def test_claim_items_are_capped_with_one_count_item(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from scholar_lens.sections_engine.explainer import MAX_CLAIM_ITEMS, claim_items
+
+    problems = [f"문장 {i}입니다. || wrong: x" for i in range(MAX_CLAIM_ITEMS + 3)]
+    with caplog.at_level("INFO", logger="scholar_lens.sections_engine.explainer"):
+        items = claim_items("Review body", problems)
+    assert len(items) == MAX_CLAIM_ITEMS + 1
+    assert items[-1] == "Review body: …and 3 more claim item(s); see the run's log."
+    assert f"문장 {MAX_CLAIM_ITEMS + 2}입니다." in caplog.text
+
+
+def test_the_claim_cap_keeps_contradictions_first() -> None:
+    from scholar_lens.sections_engine.explainer import MAX_CLAIM_ITEMS, claim_items
+
+    unsupported = [f"근거 {i}입니다. || unsupported: x" for i in range(MAX_CLAIM_ITEMS)]
+    items = claim_items("Review body", [*unsupported, "틀린 문장. || wrong: y"])
+    assert "틀린 문장. || wrong: y" in items[0]
+    assert items[-1].endswith("…and 1 more claim item(s); see the run's log.")
 
 
 async def test_gaps_the_last_edit_round_reports_are_noted() -> None:
@@ -1814,7 +1840,8 @@ async def test_a_final_part_rewrite_that_breaks_its_rules_is_not_used() -> None:
 @pytest.mark.parametrize(
     "rewrite",
     [
-        "성능이 $5 예산으로 2배 좋았습니다.",
+        "성능이 $x 예산으로 2배 좋았습니다.",
+        "성능이 $x$ 예산으로 2배 좋았습니다.",
         "1. 성능이 2배 좋았습니다.",
         "성능이 [2배](https://x.org) 좋았습니다.",
     ],
@@ -1871,3 +1898,159 @@ async def test_a_rewrite_between_two_inline_math_spans_is_used() -> None:
         [],
     )
     assert body == rewrite and left == []
+
+
+async def _resolve_many(
+    text: str,
+    problems: list[str],
+    fixes: dict[str, str],
+    after: list[str] | None,
+) -> tuple[str, list[str], Any, FakeChain]:
+    """Resolve ``problems`` in ``text``: each sentence in ``fixes`` is
+    rewritten to its value; any other is judged supported."""
+
+    def answer(payload: dict[str, Any]) -> dict[str, str]:
+        if new := fixes.get(payload["sentence"]):
+            return {"verdict": "fix", "sentence": new}
+        return {"verdict": "correct", "sentence": ""}
+
+    resolver = FakeChain(answer)
+    reviewer = _reviewer(resolver=resolver)
+
+    async def recheck(_: dict[str, str]) -> list[str] | None:
+        return after
+
+    parts, left = await reviewer._resolve_claims(
+        {"body": text}, problems, recheck, label="test"
+    )
+    return parts["body"], left, reviewer, resolver
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    ["API 비용은 $86였습니다.", "API 비용은 $86와 $120였습니다."],
+)
+async def test_a_sentence_with_prices_is_rewritten(sentence: str) -> None:
+    # A price's `$` is no math: the locator and the rewrite check do not
+    # read an odd count of `$` as split or unbalanced math.
+    rewrite = sentence.replace("였습니다", "로 보고되었습니다")
+    text = f"앞 문장입니다. {sentence} 뒤 문장입니다."
+    body, left = await _resolve(
+        text,
+        f"- {sentence} || wrong: 논문은 다른 비용을 말합니다",
+        {"verdict": "fix", "sentence": rewrite},
+        [],
+    )
+    assert body == f"앞 문장입니다. {rewrite} 뒤 문장입니다." and left == []
+
+
+async def test_a_rewrite_between_two_prices_is_used() -> None:
+    # "$86와 $120": the text between two prices is no inline-math token the
+    # rewrite would have to keep.
+    text = "GEPA의 비용은 $86와 $120 사이였습니다."
+    rewrite = "GEPA의 비용은 $86에서 최대 $120였습니다."
+    body, left = await _resolve(
+        text,
+        f"- {text} || wrong: 범위가 다릅니다",
+        {"verdict": "fix", "sentence": rewrite},
+        [],
+    )
+    assert body == rewrite and left == []
+
+
+TWO_IN_ONE = "GEPA는 모든 과제에서 앞섰습니다. 중간 문장입니다. 비용은 절반이었습니다."
+FIRST, SECOND = "GEPA는 모든 과제에서 앞섰습니다.", "비용은 절반이었습니다."
+FIRST_FIX, SECOND_FIX = "GEPA는 다섯 과제에서 앞섰습니다.", "비용은 약간 적었습니다."
+
+
+async def test_two_disputed_sentences_in_one_paragraph_are_both_rewritten() -> None:
+    body, left, _, _ = await _resolve_many(
+        TWO_IN_ONE,
+        [f"- {FIRST} || wrong: 다섯", f"- {SECOND} || unsupported: 근거 없음"],
+        {FIRST: FIRST_FIX, SECOND: SECOND_FIX},
+        [],
+    )
+    assert body == f"{FIRST_FIX} 중간 문장입니다. {SECOND_FIX}" and left == []
+
+
+async def test_an_undo_of_one_rewrite_in_a_paragraph_keeps_the_other() -> None:
+    # The recheck disputes the first rewrite only: that sentence alone goes
+    # back; the second rewrite, after it in the same line, stays.
+    longer = "GEPA는 과제 대부분에서 조금 앞섰다고 보고되었습니다."
+    body, left, _, _ = await _resolve_many(
+        TWO_IN_ONE,
+        [f"- {FIRST} || wrong: 다섯", f"- {SECOND} || unsupported: 근거 없음"],
+        {FIRST: longer, SECOND: SECOND_FIX},
+        [f"- {longer} || wrong: 여전히"],
+    )
+    assert body == f"{FIRST} 중간 문장입니다. {SECOND_FIX}"
+    assert len(left) == 1 and FIRST in left[0]
+
+
+async def test_wrong_claims_are_resolved_before_unsupported_ones() -> None:
+    from scholar_lens.sections_engine.explainer import PaperReviewer
+
+    sentences = [f"문장 {i}번은 길게 씁니다." for i in range(8)]
+    problems = [f"- {s} || unsupported: 근거 없음" for s in sentences[:7]]
+    problems.append(f"- {sentences[7]} || wrong: 논문과 다름")
+    fixes = {s: s.replace("길게", "짧게") for s in sentences}
+    body, _, _, resolver = await _resolve_many(" ".join(sentences), problems, fixes, [])
+    calls = [c["sentence"] for c in resolver.calls]  # type: ignore[attr-defined]
+    assert len(calls) == PaperReviewer.MAX_RESOLVED_CLAIMS
+    assert calls[0] == sentences[7] and "문장 7번은 짧게" in body
+
+
+async def test_new_recheck_findings_are_counted_not_listed() -> None:
+    body, left, reviewer, _ = await _resolve_many(
+        TWO_IN_ONE,
+        [f"- {FIRST} || wrong: 다섯"],
+        {FIRST: FIRST_FIX},
+        [
+            "- 중간 문장입니다. || unsupported: 새로 본 문제",
+            f"- {SECOND} || unsupported: 새로 본 문제",
+        ],
+    )
+    assert FIRST_FIX in body and left == []
+    (note,) = [n for n in reviewer.notes if "the recheck after the claim" in n]
+    assert "raised 2 unsupported claim(s)" in note
+
+
+async def test_a_new_contradiction_from_the_recheck_is_listed() -> None:
+    found = "- 중간 문장입니다. || wrong: 본문과 다름"
+    body, left, reviewer, _ = await _resolve_many(
+        TWO_IN_ONE,
+        [f"- {FIRST} || wrong: 다섯"],
+        {FIRST: FIRST_FIX},
+        [found, f"- {SECOND} || unsupported: 새로 본 문제"],
+    )
+    assert FIRST_FIX in body and left == [found]
+    (note,) = [n for n in reviewer.notes if "the recheck after the claim" in n]
+    assert "raised 1 unsupported claim(s)" in note
+
+
+async def test_a_recheck_line_on_a_listed_sentence_is_kept() -> None:
+    # The second sentence was listed but judged supported, so not rewritten:
+    # the recheck's line about it stays on the list.
+    again = f"- {SECOND} || wrong: 다시 본 문제"
+    body, left, reviewer, _ = await _resolve_many(
+        TWO_IN_ONE,
+        [f"- {FIRST} || wrong: 다섯", f"- {SECOND} || unsupported: 근거 없음"],
+        {FIRST: FIRST_FIX},
+        [again],
+    )
+    assert FIRST_FIX in body and again in left
+    assert not any("the recheck after the claim" in n for n in reviewer.notes)
+
+
+async def test_an_unlocated_sentence_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("INFO", logger="scholar_lens.sections_engine.explainer"):
+        body, left = await _resolve(
+            TWO_IN_ONE,
+            "- 어디에도 없는 문장입니다. || wrong: x",
+            {"verdict": "fix", "sentence": "고친 문장입니다."},
+            [],
+        )
+    assert body == TWO_IN_ONE and len(left) == 1
+    assert "claim sentence not located" in caplog.text

@@ -402,7 +402,10 @@ def test_a_cells_pip_lines_install() -> None:
     ]
 
 
-def test_an_excerpt_is_not_judged_by_the_static_check() -> None:
+def test_an_excerpt_skips_syntax_but_not_its_names() -> None:
+    # A fragment need not parse, but in a section a reader runs, what an
+    # excerpt uses must come from earlier blocks (a guide's "# excerpt:
+    # haiku_trainset must be defined" hid a NameError).
     from scholar_lens.domain.program import python_code_problems
 
     sections = [
@@ -415,7 +418,10 @@ def test_an_excerpt_is_not_judged_by_the_static_check() -> None:
         ),
         ("발췌2", _py("# excerpt\nresult = handle.remote(x)"), True),
     ]
-    assert python_code_problems(sections) == []
+    ((title, problem),) = python_code_problems(sections)
+    assert title == "발췌2" and "handle, x" in problem
+    defined = [("준비", _py("handle = object()\nx = 1"), True), *sections]
+    assert python_code_problems(defined) == []
 
 
 def test_a_package_that_uses_the_product_is_not_the_posts_misuse(

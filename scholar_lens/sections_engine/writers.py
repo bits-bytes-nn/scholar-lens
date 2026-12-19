@@ -114,20 +114,22 @@ class SectionsPaperWriter:
 
 
 def _citation_notes(citation_summarizer: CitationSummarizer) -> list[str]:
-    """A note when some prerequisite references had no abstract or text to
-    summarize (the sections citing them were written without the summary)."""
-    notes = []
-    for idents, what in (
-        (citation_summarizer.unsourced_references(), "had no abstract or text to"),
-        (list(dict.fromkeys(citation_summarizer.failed)), "failed to"),
-    ):
-        if idents:
-            shown = ", ".join(f"'{ident[:80]}'" for ident in idents[:5])
-            more = f" and {len(idents) - 5} more" if len(idents) > 5 else ""
-            notes.append(
-                f"{len(idents)} cited reference(s) {what} summarize: {shown}{more}."
-            )
-    return notes
+    """A note when some prerequisite references failed to summarize; those
+    with no abstract or text to summarize (the sections citing them were
+    written without the summary) are only logged: nothing to act on."""
+    if unsourced := citation_summarizer.unsourced_references():
+        logger.info(
+            "%s", _references_line(unsourced, "had no abstract or text to summarize")
+        )
+    if failed := list(dict.fromkeys(citation_summarizer.failed)):
+        return [_references_line(failed, "failed to summarize")]
+    return []
+
+
+def _references_line(idents: list[str], what: str) -> str:
+    shown = ", ".join(f"'{ident[:80]}'" for ident in idents[:5])
+    more = f" and {len(idents) - 5} more" if len(idents) > 5 else ""
+    return f"{len(idents)} cited reference(s) {what}: {shown}{more}."
 
 
 def code_index(

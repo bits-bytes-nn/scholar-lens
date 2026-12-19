@@ -101,7 +101,10 @@ How a good guide on this blog is written:
   deliberately not runnable (a signature, a stub, part of a larger file)
   starts with the line `"""
     + EXCERPT_MARKER
-    + """: <what it shows>`.
+    + """: <what it shows>`. In a usage or operations section an excerpt
+  still uses only names earlier blocks define or it imports: show the
+  omitted part a reader needs in an earlier block, or put a fragment of a
+  larger file in a concepts or internals section.
 - Keep a fact's qualifier (Python only, a version, a provider, a
   condition) wherever you state it. When two official pages disagree (a
   default on one page, another on a second), say so with each page's scope
@@ -342,6 +345,9 @@ Do not report matters of taste. Return no issues when there are none.
 """
     + GUIDE_PRINCIPLES
     + SELF_REFERENCE_CHECKS
+    # The writer's rule for its own illustrations: an [[EX]] mark is not a
+    # placeholder to report.
+    + ILLUSTRATION_MARK
     + SECURITY
 )
 
@@ -351,7 +357,7 @@ nothing else. Rewrite or delete exactly the sentences or code blocks named;
 keep every other sentence, heading, figure, equation, table, code block and
 evidence marker as it is. A claim the evidence does not support is narrowed
 to what the evidence says or deleted.
-""" + GUIDE_PRINCIPLES + MATH_RULES + SDK_SOURCE + SECURITY
+""" + GUIDE_PRINCIPLES + ILLUSTRATION_MARK + MATH_RULES + SDK_SOURCE + SECURITY
 
 # The whole-post reads (prompts.rules composes them): what the guide is,
 # what its code trace adds to the shared one, and what every read ends with.

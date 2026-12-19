@@ -68,18 +68,20 @@ from scholar_lens.domain.markdown.math import unglue_fences
 from scholar_lens.domain.orphans import Orphan, deletion_orphans, present
 from scholar_lens.domain.post_spec import Limits
 from scholar_lens.domain.prompts.rules import FIX_ANSWER, for_language
+from scholar_lens.domain.publishing import CHECKLIST_ITEM_MAX_CHARS
 from scholar_lens.domain.quoted_notes import (
     COUNT,
     QuotedNote,
     quoted_note,
     settle_notes,
+    settled_items,
 )
 from scholar_lens.domain.text import clip, public_error
 from scholar_lens.domain.usage_context import usage_stage
 from scholar_lens.domain.verifiers import (
     Problem,
     VerifierSet,
-    message_items,
+    message_reports,
     messages,
 )
 
@@ -455,6 +457,13 @@ def _named(draft: str, title: str) -> str:
     return section_heading(draft) or title
 
 
+def _section_key(title: str, checks: SectionChecks) -> str:
+    """A section by its title and what its checks read (two sections may
+    share a title; an object id does not survive a checkpoint)."""
+    context = evidence_lines([*checks.earlier, *checks.own]) + checks.reference
+    return f"{title}\n{_fingerprint(context)}"
+
+
 def _removable(verdict: str) -> bool:
     """A sentence code removes when the writer could not fix it: one that
     contradicts its evidence or talks about the post's sources."""
@@ -618,6 +627,10 @@ class EvidenceWriter:
         # Notes that quote the post, by their text: their items settle
         # against the final post (:meth:`final_notes`).
         self._quoted: dict[str, QuotedNote] = {}
+        # (section key, its "still has" note; "" when its checks found
+        # nothing), each time a section's checks ran last: only a section's
+        # latest note is final (:meth:`final_notes`).
+        self._leftovers: list[tuple[str, str]] = []
         # Problems the post may not be published with as is (a check that
         # did not run, a claim check that objects to most of a section).
         self._blocking: list[str] = []
@@ -661,20 +674,22 @@ class EvidenceWriter:
         self._blocking = list(problems)
         self._unchecked.clear()
 
-    def state_mark(self) -> tuple[int, int, int, int, int]:
+    def state_mark(self) -> tuple[int, int, int, int, int, int]:
         """Where the shared state stands (notes, blocking, verdicts, the
-        unanswered claim units and the sections' unchecked blocks)."""
+        unanswered claim units, the sections' unchecked blocks and their
+        latest "still has" notes)."""
         return (
             len(self.notes),
             len(self._blocking),
             len(self.verdicts),
             len(self._unanswered),
             len(self._unchecked_log),
+            len(self._leftovers),
         )
 
-    def state_since(self, mark: tuple[int, int, int, int, int]) -> WriterState:
+    def state_since(self, mark: tuple[int, int, int, int, int, int]) -> WriterState:
         """What was added to the shared state since ``mark``, in order."""
-        notes, blocking, verdicts, unanswered, unchecked = mark
+        notes, blocking, verdicts, unanswered, unchecked, leftovers = mark
         return WriterState(
             notes=self.notes[notes:],
             blocking=self._blocking[blocking:],
@@ -687,6 +702,7 @@ class EvidenceWriter:
                 for s, p, c, e, r in list(self._unanswered)[unanswered:]
             ],
             unchecked=self._unchecked_log[unchecked:],
+            leftovers=self._leftovers[leftovers:],
             quoted=[
                 self._quoted[n]
                 for n in dict.fromkeys(self.notes[notes:])
@@ -711,23 +727,56 @@ class EvidenceWriter:
             self._unanswered[(s, p, tuple(c), e, r)] = None
         for section, problem in state.unchecked:
             self._set_unchecked(section, problem)
+        self._leftovers.extend(state.leftovers)
 
     def _note_quoting(
-        self, head: str, items: Iterable[tuple[str, str]], draft: str
-    ) -> None:
+        self,
+        head: str,
+        items: Iterable[tuple[str, str]],
+        draft: str,
+        *,
+        problems: Sequence[Sequence[tuple[str, str]]] = (),
+    ) -> str:
         """A PR note of ``items`` ((as shown, the passage of ``draft`` each
         quotes)) after ``head``: it settles against the final post
-        (:meth:`final_notes`)."""
-        note = quoted_note(head, items, draft)
+        (:meth:`final_notes`). ``problems``: the (kind, item) each item
+        reports. Returns the note."""
+        note = quoted_note(head, items, draft, problems=problems)
         text = note.render()
         self._quoted[text] = note
         self.notes.append(text)
+        return text
+
+    def _current_notes(self) -> list[str]:
+        """The run's notes without a section's "still has" notes its checks
+        replaced since (a later run of them noted other problems, or none)."""
+        latest = set(dict(self._leftovers).values())
+        replaced = {text for _, text in self._leftovers if text} - latest
+        return [n for n in self.notes if n not in replaced]
 
     def final_notes(self, post: str) -> list[str]:
-        """The run's notes as the final ``post`` leaves them: an item that
+        """The run's notes as the final ``post`` leaves them: a section's
+        "still has" note only as its checks last left it, an item that
         quotes a passage the post no longer has is gone, and so is a note
         with no item left (:func:`~scholar_lens.domain.quoted_notes.settle_notes`)."""
-        return settle_notes(self.notes, self._quoted, post)
+        return settle_notes(self._current_notes(), self._quoted, post)
+
+    def final_reports(self, post: str) -> list[tuple[str, str, str]]:
+        """(kind, item, passage quoted) of each problem the final notes
+        (:meth:`final_notes`) show a reader of the PR checklist (within each
+        note's ``shown`` items and its cut to the checklist's item length):
+        what a later check of the whole post leaves out so each problem is
+        reported once, and an item no note shows is reported again."""
+        return [
+            (kind, item, i.quote)
+            for i in settled_items(
+                self._current_notes(),
+                self._quoted,
+                post,
+                max_chars=CHECKLIST_ITEM_MAX_CHARS,
+            )
+            for kind, item in i.problems
+        ]
 
     # ---- read -------------------------------------------------------------------
 
@@ -1169,7 +1218,7 @@ class EvidenceWriter:
             self.notes.append(
                 f"Section '{_named(draft, title)}': a lone $$ was removed."
             )
-        self._note_leftovers(draft, title=title, verifiers=verifiers)
+        self._note_leftovers(draft, title=title, checks=checks, verifiers=verifiers)
         self._block_unchecked(draft, title=title, checks=checks)
         return draft
 
@@ -1194,15 +1243,27 @@ class EvidenceWriter:
         return [*own, *(earlier[i] for i in picked)]
 
     def _note_leftovers(
-        self, draft: str, *, title: str, verifiers: VerifierSet
+        self,
+        draft: str,
+        *,
+        title: str,
+        checks: SectionChecks,
+        verifiers: VerifierSet | None = None,
     ) -> None:
-        """A PR note of the problems the section's verifier set still finds."""
+        """A PR note of the problems the section's verifier set
+        (``verifiers``, default its checks') still finds; it replaces the
+        section's earlier one (a later run that finds nothing leaves none)."""
+        text = ""
+        verifiers = checks.verifiers if verifiers is None else verifiers
         if leftover := verifiers.run(draft):
-            self._note_quoting(
+            reports = message_reports(leftover)
+            text = self._note_quoting(
                 f"Section '{_named(draft, title)}' still has: ",
-                message_items(leftover),
+                [(t, where) for t, where, _ in reports],
                 draft,
+                problems=[p for _, _, p in reports],
             )
+        self._leftovers.append((_section_key(title, checks), text))
 
     async def _settle(
         self,
@@ -1458,12 +1519,8 @@ class EvidenceWriter:
                 if key in self._unanswered and key not in self.verdicts
             )
         )
-        # The section by its title and what its checks read (two sections
-        # may share a title; an object id does not survive a checkpoint).
-        context = evidence_lines([*checks.earlier, *checks.own]) + checks.reference
-        section = f"{title}\n{_fingerprint(context)}"
         self._set_unchecked(
-            section,
+            _section_key(title, checks),
             (
                 (
                     f"The claim check of '{_named(draft, title)}' gave no verdict for {len(left)} "
@@ -1574,7 +1631,7 @@ class EvidenceWriter:
                     later=later,
                     baseline=md,
                 )
-                self._note_leftovers(md, title=title, verifiers=checks.verifiers)
+                self._note_leftovers(md, title=title, checks=checks)
             self.reference = ""
             out.append((section, md))
         return out

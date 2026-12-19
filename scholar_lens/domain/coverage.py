@@ -70,19 +70,12 @@ def extraction_documents(
     ]
 
 
-def _named(heading: str, words: Sequence[str]) -> bool:
-    lowered = heading.lower()
-    return any(w in lowered for w in words)
-
-
 def extraction_text(
     spec: CoverageSpec, documents: Sequence[SourceDocument], budget: int
 ) -> str:
     """The source text the extraction reads, each document under its id:
-    the sections whose heading names one of ``spec.sections`` (the first
-    two when none does), or, when the spec names none, the document's
-    headings and opening. Each document gets an equal share of ``budget``
-    characters; the text is defanged as prompt data.
+    the document's headings and opening. Each document gets an equal share
+    of ``budget`` characters; the text is defanged as prompt data.
 
     Args:
         spec: The post kind's coverage spec.
@@ -97,14 +90,9 @@ def extraction_text(
     share = max(budget // len(documents), 1)
     parts: list[str] = []
     for d in documents:
-        if spec.sections:
-            chosen = [s for s in d.sections if _named(s.heading, spec.sections)]
-            chosen = chosen or list(d.sections[:2])
-            text = "\n\n".join(f"{s.heading}\n{s.text}".strip() for s in chosen)
-        else:
-            headings = "; ".join(s.heading for s in d.sections if s.heading)
-            opening = d.sections[0].text[: spec.opening_chars] if d.sections else ""
-            text = f"Headings: {headings}\n{opening}".strip()
+        headings = "; ".join(s.heading for s in d.sections if s.heading)
+        opening = d.sections[0].text[: spec.opening_chars] if d.sections else ""
+        text = f"Headings: {headings}\n{opening}".strip()
         header = f"[{d.paper_id}] {d.title}" + (
             f" ({d.authority})" if d.authority else ""
         )

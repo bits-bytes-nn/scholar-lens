@@ -4,12 +4,12 @@
 
 **Turn AI/ML papers and documentation into blog-ready posts: in-depth reviews, concise summaries, hands-on technical guides, and surveys of a research topic's papers.**
 
-Runs locally or on AWS Batch in your own AWS account, driven by a CLI that people and coding agents share, and publishes to your own Jekyll blog. Powered by Claude on Amazon Bedrock.
+Runs locally or on AWS Batch in your own AWS account, driven by a CLI that people and coding agents share, and publishes to your own Jekyll blog. Powered by Claude, or OpenAI GPT, on Amazon Bedrock.
 
 [![CI](https://github.com/bits-bytes-nn/scholar-lens/actions/workflows/ci.yml/badge.svg)](https://github.com/bits-bytes-nn/scholar-lens/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![AWS CDK](https://img.shields.io/badge/IaC-AWS%20CDK-orange)
-![Bedrock](https://img.shields.io/badge/LLM-Amazon%20Bedrock%20(Claude)-green)
+![Bedrock](https://img.shields.io/badge/LLM-Amazon%20Bedrock%20(Claude%20%7C%20GPT)-green)
 
 [Getting started](./docs/getting-started.md) · [Architecture](./docs/architecture.md) · [한국어 README](./README.ko.md)
 

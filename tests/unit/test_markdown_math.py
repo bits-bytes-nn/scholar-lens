@@ -894,3 +894,36 @@ def test_inline_math_inside_text_in_a_display_is_unnested() -> None:
     )
     code = "```python\nx = '$$\\text{a$b$}$$'\n```\n"
     assert norm(code).strip() == code.strip()
+
+
+@pytest.mark.parametrize(
+    ("text", "spans"),
+    [
+        ("비용은 $86입니다.", []),
+        ("비용은 $86와 $120입니다.", []),
+        ("지표 $$f_p$$와 $x$입니다.", ["$$f_p$$", "$x$"]),
+        ("`$a$` 코드와 $$b$$입니다.", ["$$b$$"]),
+    ],
+)
+def test_inline_math_spans_leave_prices_as_prose(text: str, spans: list[str]) -> None:
+    from scholar_lens.domain.markdown.math import inline_math_spans
+
+    assert [text[a:b] for a, b in inline_math_spans(text)] == spans
+
+
+@pytest.mark.parametrize(
+    ("text", "stray"),
+    [
+        ("비용은 $86입니다.", False),
+        ("비용은 $86와 $120입니다.", False),
+        ("지표 $$f_p$$와 $x$입니다.", False),
+        (r"달러 기호 \$ 하나입니다.", False),
+        ("`$` 코드입니다.", False),
+        ("지표 $x 입니다.", True),
+        ("지표 $$f_p 입니다.", True),
+    ],
+)
+def test_a_stray_math_dollar_is_told_from_a_price(text: str, stray: bool) -> None:
+    from scholar_lens.domain.markdown.math import stray_math_dollar
+
+    assert stray_math_dollar(text) is stray

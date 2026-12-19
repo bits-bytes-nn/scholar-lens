@@ -5,14 +5,17 @@
 The run directory holds ``blind-mapping.json`` ({"<item>/X": "<version>",
 "<item>/Y": "<version>"}) and one judgment file per session,
 ``<item>[-<session>].json``, each with ``preference.overall`` ("X", "Y" or
-"tie") and per-criterion preferences. Only the set's ``confirm`` items
-decide; others are reported. An item needs exactly three sessions.
+"tie") and per-criterion preferences, and ``run.json`` with the models
+that wrote the posts ({"writer_models": [...]}): a judge must be another
+model. Only the set's ``confirm`` items decide; others are reported. An
+item needs exactly three sessions.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -25,6 +28,54 @@ SESSIONS = 3
 # outvote one noisy item.
 MIN_CONFIRM_ITEMS = 3
 _PICKS = {"X", "Y", "tie"}
+# Cross-region prefixes and vendors a model id may carry ("us.anthropic.…").
+_GEO_PREFIXES = {"us", "eu", "apac", "jp", "au", "global"}
+_VENDORS = ("anthropic.", "openai.")
+
+
+def _model(model_id: str) -> str:
+    """A model id without its cross-region prefix, vendor, ARN part, version
+    suffix ("-v1:0", "-1:0") and context tag ("[1m]"), so a judge and a writer named
+    by different routes compare equal.
+
+    Raises:
+        ValueError: ``model_id`` is an application inference profile ARN,
+            which does not name its model.
+    """
+    if re.search(r":(?:application-inference-profile|provisioned-model)/", model_id):
+        raise ValueError(
+            f"{model_id}: name the model, not an application inference profile"
+            " or provisioned model"
+        )
+    value = model_id.rsplit("/", 1)[-1].strip().lower()
+    value = re.sub(r"\[[^\]]*\]$", "", value)
+    # Bedrock's version suffix: "-v1:0" or, for some vendors, "-1:0" (a bare
+    # "-v3" is part of a name like "deepseek-v3").
+    value = re.sub(r"-v?\d+:\d+$", "", value)
+    head, _, rest = value.partition(".")
+    if rest and head in _GEO_PREFIXES:
+        value = rest
+    for vendor in _VENDORS:
+        value = value.removeprefix(vendor)
+    return value
+
+
+def _writer_models(run: Path) -> set[str]:
+    """The run's writer models (``run.json``).
+
+    Raises:
+        ValueError: No ``run.json`` or no writer model in it.
+    """
+    path = run / "run.json"
+    if not path.exists():
+        raise ValueError(
+            "run.json is missing: record the writer models "
+            '({"writer_models": [...]}) so the judge can be checked against them'
+        )
+    models = json.loads(path.read_text(encoding="utf-8")).get("writer_models") or []
+    if not models:
+        raise ValueError("run.json names no writer_models")
+    return {_model(str(m)) for m in models}
 
 
 def _pick(value: object) -> bool:
@@ -99,8 +150,9 @@ def compare(run: Path, confirm: set[str]) -> dict[str, Any]:
     Raises:
         ValueError: fewer than ``MIN_CONFIRM_ITEMS`` confirm items, a confirm
             item not judged, an item without exactly three distinct sessions,
-            a judgment missing a field (:func:`_judgment`), or a preference
-            the mapping does not resolve.
+            a judgment missing a field (:func:`_judgment`), a preference
+            the mapping does not resolve, no recorded writer model, or a
+            judge that is one of the writer models (JUDGE.md).
     """
     mapping = json.loads((run / "blind-mapping.json").read_text(encoding="utf-8"))
     items: dict[str, Any] = {}
@@ -113,6 +165,13 @@ def compare(run: Path, confirm: set[str]) -> dict[str, Any]:
     judged = _sessions(run)
     if missing := sorted(confirm - set(judged)):
         raise ValueError(f"confirm items not judged: {', '.join(missing)}")
+    writers = _writer_models(run)
+    judges = {str(j["judge_model"]) for js in judged.values() for j in js}
+    if same := sorted(j for j in judges if _model(j) in writers):
+        raise ValueError(
+            f"judge model(s) {', '.join(same)} also wrote the posts: "
+            "judge on another model (JUDGE.md)"
+        )
     for item, sessions in judged.items():
         if len(sessions) != SESSIONS:
             raise ValueError(f"{item}: {len(sessions)} sessions, need {SESSIONS}")
@@ -152,9 +211,8 @@ def compare(run: Path, confirm: set[str]) -> dict[str, Any]:
         "items": items,
         "totals": dict(totals),
         "lost_on_f": sorted(lost_on_f),
-        "judge_models": sorted(
-            {str(j["judge_model"]) for js in judged.values() for j in js}
-        ),
+        "judge_models": sorted(judges),
+        "writer_models": sorted(writers),
         "decision": decided[0] if decided else "no measurable difference",
     }
 

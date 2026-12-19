@@ -43,12 +43,14 @@ from scholar_lens.application.run import (
 from scholar_lens.application.survey_engine import EngineSettings, EvidenceSurveyEngine
 from scholar_lens.domain.constants import S3Paths
 from scholar_lens.domain.evidence import SourceDocument
+from scholar_lens.domain.evidence_draft import noted_rules
 from scholar_lens.domain.ids import paper_url
 from scholar_lens.domain.jobs import JobRequest
 from scholar_lens.domain.markdown.lint import drop_unknown_images, fill_image_alts
 from scholar_lens.domain.markdown.math import has_math, normalize_math
 from scholar_lens.domain.post_format import build_post_meta, render_front_matter
 from scholar_lens.domain.post_names import title_slug
+from scholar_lens.domain.prompts.rules import KOREAN
 from scholar_lens.domain.publishing import PublishRequest, build_pr_body
 from scholar_lens.domain.survey.plan import (
     PlanPaper,
@@ -171,6 +173,9 @@ class Survey:
     notes: list[str] = field(default_factory=list)
     # Problems the post may not be published with as is (listed first).
     blocking: list[str] = field(default_factory=list)
+    # (rule, passage) of the writing-rule hits ``notes`` report
+    # (:attr:`~scholar_lens.domain.publishing.PublishRequest.noted_rules`).
+    noted_rules: list[tuple[str, str]] = field(default_factory=list)
     # Figures offered to the writers: url -> (paper id, caption).
     figures: dict[str, tuple[str, str]] = field(default_factory=dict)
 
@@ -252,6 +257,7 @@ async def write_survey_with_evidence(
         reading=reading,
         notes=[*notes, *result.notes],
         blocking=list(result.blocking),
+        noted_rules=noted_rules(result.reported),
         figures=figures,
     )
 
@@ -300,7 +306,7 @@ def survey_body(survey: Survey, language: str) -> tuple[str, list[str]]:
     owners = {url: papers[paper_id] for url, (paper_id, _) in owned.items()}
     captions = {url: caption for url, (_, caption) in owned.items()}
     body = drop_unknown_images(body, set(owners))
-    body = fill_image_alts(body, captions, survey.title, korean=language == "Korean")
+    body = fill_image_alts(body, captions, survey.title, korean=language == KOREAN)
     body = credit_figures(body, owners, language)
     notes = []
     if unknown:
@@ -427,6 +433,7 @@ async def run_survey_write(
         commit_message=f"feat: add paper survey '{survey.title}'",
         kind="survey",
         published_path=published.path if published else None,
+        noted_rules=list(survey.noted_rules),
     )
     publish_request.link_sources = plan_link_sources(survey.plan)
     publish_request.blocking += survey.blocking

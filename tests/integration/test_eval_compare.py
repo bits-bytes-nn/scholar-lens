@@ -39,6 +39,7 @@ def _judge(
 
 def _run(tmp_path: Path, picks: dict[str, list[str]]) -> Path:
     (tmp_path / "blind-mapping.json").write_text(json.dumps(_MAPPING))
+    (tmp_path / "run.json").write_text(json.dumps({"writer_models": ["writer"]}))
     for item, sessions in picks.items():
         for s, pick in enumerate(sessions):
             _judge(tmp_path, item, s, pick)
@@ -137,3 +138,49 @@ def test_an_f_loss_on_a_dev_item_does_not_veto(tmp_path: Path) -> None:
         _judge(run, "d", n, "tie", f="X")
     out = compare(run, {"a", "b", "c"})
     assert out["decision"] == "new" and out["lost_on_f"] == []
+
+
+def test_the_judge_must_not_be_a_writer_model(tmp_path: Path) -> None:
+    run = _run(tmp_path, {i: ["X", "X", "Y"] for i in "abc"})
+    confirm = set("abc")
+    assert compare(run, confirm)["writer_models"] == ["writer"]
+    # The same model through a cross-region profile is the same model.
+    (run / "run.json").write_text(
+        json.dumps({"writer_models": ["anthropic.judge-model"]})
+    )
+    with pytest.raises(ValueError, match="also wrote the posts"):
+        compare(run, confirm)
+    (run / "run.json").unlink()
+    with pytest.raises(ValueError, match="run.json is missing"):
+        compare(run, confirm)
+
+
+@pytest.mark.parametrize(
+    "writer",
+    [
+        "us.anthropic.claude-opus-5-5",
+        "anthropic.claude-opus-5-5-v1:0",
+        "claude-opus-5-5[1m]",
+        "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-opus-5-5-v1:0",
+    ],
+)
+def test_one_model_named_by_any_route_compares_equal(writer: str) -> None:
+    from eval.compare import _model
+
+    assert _model(writer) == _model("global.anthropic.claude-opus-5-5")
+
+
+def test_an_application_profile_names_no_model() -> None:
+    from eval.compare import _model
+
+    with pytest.raises(ValueError, match="application inference profile"):
+        _model("arn:aws:bedrock:ap-northeast-2:1:application-inference-profile/abc")
+
+
+def test_version_suffixes_without_v_and_names_with_v() -> None:
+    from eval.compare import _model
+
+    assert _model("openai.gpt-oss-120b-1:0") == _model("openai.gpt-oss-120b")
+    assert _model("deepseek.deepseek-v3") != _model("deepseek.deepseek-v2")
+    with pytest.raises(ValueError, match="provisioned model"):
+        _model("arn:aws:bedrock:us-east-1:1:provisioned-model/abc")

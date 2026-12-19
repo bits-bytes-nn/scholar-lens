@@ -451,8 +451,9 @@ def _code_findings(
     parse), problems are reported for ``checked`` sections only (the running
     example's usage, not an internals excerpt). After a star import later
     names are unknowable and are not reported. A checked block with a
-    ``...`` placeholder (:func:`placeholder_lines`) is a problem unless its
-    first line is :data:`EXCERPT_MARKER`. Parsing and scopes come from the
+    ``...`` placeholder (:func:`placeholder_lines`) or that does not parse
+    is a problem unless its first line is :data:`EXCERPT_MARKER`; an
+    excerpt's undefined names are reported all the same. Parsing and scopes come from the
     standard library (``ast``, ``symtable``)."""
     known = set(dir(builtins)) | {"__name__", "__file__"}
     reliable = True
@@ -463,10 +464,12 @@ def _code_findings(
         for block in python_blocks(markdown):
             session = _session_code(block)
             code = block if session is None else session
-            # An excerpt is marked as part of a larger file: neither its
-            # syntax nor its names are the reader's paste (its definitions
-            # still count for later blocks).
-            report = checked and session is None and not is_excerpt(code)
+            # An excerpt is marked as part of a larger file: its syntax and
+            # placeholders are not the reader's paste, but in a section a
+            # reader runs the names it uses must still come from earlier
+            # blocks (its definitions count for later blocks).
+            pasted = checked and session is None
+            report = pasted and not is_excerpt(code)
             try:
                 tree = ast.parse(code)
                 table = symtable.symtable(code, "<guide>", "exec")
@@ -500,7 +503,7 @@ def _code_findings(
                 )
             bound = _bound_names(table)
             missing = sorted(_free_globals(table) - bound - known)
-            if report and reliable and missing:
+            if pasted and reliable and missing:
                 problems.append(
                     _CodeFinding(
                         title,

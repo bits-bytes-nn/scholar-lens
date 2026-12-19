@@ -157,11 +157,13 @@ class PaperSectionPrompt(BasePrompt):
     """Writes (continues, or revises) one planned section of the review."""
 
     # Every section's writer calls share the system prompt and the run's
-    # outline, glossary and guideline. (A section's own prefix is not cached:
-    # most sections are written in one call, and a write nothing reads back
-    # costs more than it saves.)
+    # outline, glossary and guideline; a section's attempts and
+    # continuations share its brief, sources and earlier sections too (on
+    # 2026-12-17's four runs, 26 of 26 sections took a second attempt and 18
+    # a third). What changes per call (the text so far, the draft to revise,
+    # the feedback) comes after the second point.
     cache_system = True
-    cache_after = ("</translation_guideline>",)
+    cache_after = ("</translation_guideline>", "</previous_sections>")
 
     input_variables: list[str] = [
         "plan_outline",

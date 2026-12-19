@@ -42,7 +42,12 @@ from scholar_lens.domain.constants import LanguageModelId
 from scholar_lens.domain.evidence_draft import section_heading
 from scholar_lens.domain.ids import arxiv_link_key, paper_url
 from scholar_lens.domain.markdown.lint import writing_issues
-from scholar_lens.domain.markdown.math import fence_roles, indented_code_lines
+from scholar_lens.domain.markdown.math import (
+    fence_roles,
+    indented_code_lines,
+    inline_math_spans,
+    stray_math_dollar,
+)
 from scholar_lens.domain.paper.models import (
     Paper,
     ReviewText,
@@ -53,11 +58,13 @@ from scholar_lens.domain.prompt_safety import fenced, neutralize_prompt_tags
 from scholar_lens.domain.quality_gate import publish_blockers
 from scholar_lens.domain.quoted import (
     disputed,
+    disputed_at,
     finding_fixed,
     fix_kept,
+    is_wrong,
     kept_problems,
-    locate_disputed,
     reported_claims,
+    same_sentence_as_any,
     squash,
 )
 from scholar_lens.domain.review_plan import (
@@ -794,8 +801,8 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
     def _open_section_notes(self, article: str, *, edited: bool) -> list[str]:
         """One review note per section kept below the bar, listing only the
         items ``article`` still carries after the edit pass (all of them when
-        none ran); sections with none left are named with their scores in
-        two shared notes (items edited, no item listed).
+        none ran); sections with no item listed are named with their scores
+        in one shared note, those whose items were all edited in the log.
         Missing coverage cannot be told apart from a reworded addition, so it
         stays."""
         if not self.open_sections:
@@ -808,9 +815,9 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             must_fix = section.still_open(article) if edited else section.must_fix
             edited_items = len(section.must_fix) - len(must_fix)
             open_items = [*section.missing, *must_fix]
-            # A below-bar section always keeps a mention: an item counts as
-            # settled when its passage was edited, which is not proof of a
-            # fix. Those without an open item share one note.
+            # An item counts as settled when its passage was edited, which is
+            # not proof of a fix, but leaves nothing to act on: those are
+            # logged. Those that never listed an item share one note.
             if not open_items:
                 named = f"'{section.heading}' ({section.score})"
                 (settled if edited_items else unlisted).append(named)
@@ -824,9 +831,11 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 + "; ".join(clip(item) for item in open_items[:3])
             )
         if settled:
-            notes.append(
+            # Nothing left to act on: every listed item was edited.
+            logger.info(
                 "Sections kept below the quality bar whose listed items the edit "
-                "pass changed (score): " + ", ".join(settled) + "; skim them."
+                "pass changed (score): %s",
+                ", ".join(settled),
             )
         if unlisted:
             notes.append(
@@ -1084,44 +1093,66 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
     ) -> tuple[dict[str, str], list[str]]:
         """``parts`` with each sentence a claim check still disputes rewritten
         from the paper, one call per sentence (at most
-        ``MAX_RESOLVED_CLAIMS``), and the problems left to note.
+        ``MAX_RESOLVED_CLAIMS``, wrong ones before unsupported ones), and the
+        problems left to note. Rewrites are applied one after another, each
+        sentence located in the text the earlier ones left, so one paragraph
+        may get several.
 
         The rewriter first judges the sentence itself (the checker is often
         wrong): a sentence it finds supported stays, noted as such. A rewrite
         that breaks its part's structure, or leaves the parts failing
         ``acceptable`` (the final parts' own checks), is not used. One
         recheck reads the rewritten text; a rewrite it disputes again goes
-        back to the original sentence, whose problem is then noted. A spent
-        budget stops resolving and keeps the written text; a sentence that
-        cannot be located, a failed call or a failed recheck leaves it as it
-        was. Only refused access stops the run."""
+        back to the original sentence (in its line only), whose problem is
+        then noted. Of the recheck's other lines only those about a sentence
+        the first check listed are noted; the rest are counted in one note.
+        A spent budget stops resolving and keeps the written text; a sentence
+        that cannot be located (logged), a failed call or a failed recheck
+        leaves it as it was. Only refused access stops the run."""
         # The mark is this method's: a checker line never brings its own.
         problems = [p.removesuffix(_SUPPORTED_MARK) for p in problems]
         if not problems:
             return parts, problems
         paper = self._source().text
         fitted = ""
-        # (part, the located line, that line with the rewrite, the new sentence)
-        rewrites: list[tuple[str, str, str, str]] = []
+        # Each rewrite is applied as it comes, so the next sentence is
+        # located in the text as it now stands (a paragraph is one line).
+        current = dict(parts)
+        rewrites: list[_Rewrite] = []
         supported: list[str] = []
-        seen: list[tuple[str, str]] = []  # (line, sentence) already handled
-        for problem in problems[: self.MAX_RESOLVED_CLAIMS]:
+        seen: set[tuple[str, int, str]] = set()  # (part, line, sentence) judged
+        # Within the cap, what the paper contradicts comes first.
+        for problem in sorted(problems, key=lambda p: not is_wrong(p))[
+            : self.MAX_RESOLVED_CLAIMS
+        ]:
             found = next(
                 (
                     (key, hit)
-                    for key, text in parts.items()
-                    if (hit := locate_disputed(text, problem))
+                    for key, text in current.items()
+                    if (hit := disputed_at(text, problem))
                 ),
                 None,
             )
             if found is None:
+                logger.info(
+                    "%s claim sentence not located (rewritten already, or not "
+                    "one prose sentence): %r",
+                    label,
+                    clip(problem, 160),
+                )
                 continue
-            key, (sentence, line) = found
-            if any(line == done for done, _ in seen):
-                # One rewrite per line and pass: a second would be applied to
-                # a line the first already changed. Its problem is noted.
+            key, (row, start, sentence) = found
+            line = current[key].split("\n")[row]
+            if (key, row, sentence) in seen or any(
+                r.overlaps(key, row, start, len(sentence)) for r in rewrites
+            ):
+                # Another objection to a sentence already judged or
+                # rewritten: its problem is noted.
+                logger.info(
+                    "%s claim sentence already handled: %r", label, clip(sentence, 120)
+                )
                 continue
-            seen.append((line, sentence))
+            seen.add((key, row, sentence))
             if self._over_soft_token_budget():
                 logger.info("%s claim resolution stopped: token budget.", label)
                 break
@@ -1172,7 +1203,8 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             if (
                 new.startswith(_BLOCK_MARKUP)
                 or _ORDERED_ITEM.match(new)
-                or any(new.count(m) % 2 for m in ("**", "$", "`"))
+                or any(new.count(m) % 2 for m in ("**", "`"))
+                or stray_math_dollar(new)
                 or _inline_tokens(new) - _inline_tokens(sentence)
             ):
                 # A sentence goes back as a sentence: no heading, list,
@@ -1190,12 +1222,14 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                     "%s claim rewrite skipped (drops %s).", label, sorted(lost)[0]
                 )
                 continue
-            new_line = line.replace(sentence, new, 1)
-            changed = _replace_line(parts[key], line, new_line)
-            if lost_structure(parts[key], changed):
+            rewrite = _Rewrite(key, row, start, sentence, new)
+            changed = rewrite.apply(current)
+            if lost_structure(current[key], changed[key]):
                 logger.info("%s claim rewrite skipped (structure lost).", label)
                 continue
-            rewrites.append((key, line, new_line, new))
+            rewrite.shift_others(rewrites, len(new) - len(sentence))
+            rewrites.append(rewrite)
+            current = changed
         if not rewrites:
             logger.info(
                 "%s: %d claim problem(s), none rewritten (%d judged supported).",
@@ -1205,13 +1239,7 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             )
             return parts, _with_second_reading(problems, supported)
 
-        def applied(kept: list[tuple[str, str, str, str]]) -> dict[str, str]:
-            out = dict(parts)
-            for key, old_line, new_line, _ in kept:
-                out[key] = _replace_line(out[key], old_line, new_line)
-            return out
-
-        candidate = applied(rewrites)
+        candidate = current
         if not acceptable(candidate):
             logger.info("%s claim rewrites not kept: the parts' checks fail.", label)
             return parts, _with_second_reading(problems, supported)
@@ -1233,22 +1261,48 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 or any(own and own in f for f in fragments)
             )
 
-        undone = [r for r in rewrites if any(about(p, r[3]) for p in after)]
-        if undone:
-            # Rebuilt from the original with the kept rewrites only.
-            candidate = applied([r for r in rewrites if r not in undone])
+        undone = [r for r in rewrites if any(about(p, r.new) for p in after)]
+        for rewrite in reversed(undone):
+            # Only that sentence goes back, in its line; the other rewrites
+            # (in the same line too) stay.
+            candidate = rewrite.apply(candidate, undo=True)
+            rewrite.shift_others(rewrites, len(rewrite.sentence) - len(rewrite.new))
         if undone and not acceptable(candidate):
             return parts, _with_second_reading(problems, supported)
-        # The recheck's lines about an undone rewrite no longer apply (its
-        # original sentence's problem is noted instead); every other stays.
-        standing = [p for p in after if not any(about(p, r[3]) for r in undone)]
+        kept = [r for r in rewrites if r not in undone]
+        # From the recheck, only what is about a sentence the first check
+        # listed: a line about a rewrite undid it (its original sentence's
+        # problem is noted instead), and a second reading's new findings
+        # elsewhere are counted, not listed.
+        standing: list[str] = []
+        unlisted: list[str] = []
+        for p in after:
+            if any(about(p, r.new) for r in undone):
+                continue
+            # A new contradiction is as credible as the first check's: kept
+            # (claim_items caps the list); a new unsupported one is counted.
+            listed = same_sentence_as_any(p, problems) or is_wrong(p)
+            (standing if listed else unlisted).append(p)
+        if unlisted:
+            logger.info(
+                "%s: the recheck raised %d unsupported claim(s) the first check did "
+                "not list (not noted): %s",
+                label,
+                len(unlisted),
+                unlisted,
+            )
+            self.notes.append(
+                f"{label}: the recheck after the claim rewrites raised "
+                f"{len(unlisted)} unsupported claim(s) about sentences the first "
+                "check did not list; not itemised (see the run's log)."
+            )
         left = kept_problems(problems, standing, candidate)
         logger.info(
             "%s: %d claim problem(s); %d rewritten and kept, %d rewritten and "
             "undone, %d judged supported; %d left.",
             label,
             len(problems),
-            len(rewrites) - len(undone),
+            len(kept),
             len(undone),
             len(supported),
             len(left),
@@ -1604,27 +1658,61 @@ _LINK_URL = re.compile(r"\]\((https?://[^)\s]+)\)")
 _CLAIM_NOTE_CHARS = 600
 
 
-# The blog writes inline math as $$…$$, so the double form is read first (a
-# single-$ pattern would pair one span's closing $ with the next's opening).
-_INLINE_TOKEN = re.compile(
-    r"\]\(([^)\s]+)\)|\$\$[^$\n]+\$\$|\$[^$\n]+\$|`[^`\n]+`|\[\^[^\]]+\]"
-)
+# Link targets, code spans and footnote marks; inline math is read by
+# :func:`inline_math_spans`, which knows a price's ``$`` from math.
+_INLINE_TOKEN = re.compile(r"\]\(([^)\s]+)\)|`[^`\n]+`|\[\^[^\]]+\]")
 
 
-def _replace_line(text: str, old: str, new: str) -> str:
-    """``text`` with its first line equal to ``old`` replaced by ``new``."""
-    lines = text.split("\n")
-    for i, line in enumerate(lines):
-        if line == old:
-            lines[i] = new
-            break
-    return "\n".join(lines)
+@dataclass(eq=False)
+class _Rewrite:
+    """One claim rewrite: ``sentence``, at offset ``start`` of line ``row``
+    of part ``key``, replaced by ``new``. Rewrites of one line keep their
+    offsets current (:meth:`shift_others`), so each is applied and undone
+    exactly where it stands."""
+
+    key: str
+    row: int
+    start: int
+    sentence: str
+    new: str
+
+    def overlaps(self, key: str, row: int, start: int, length: int) -> bool:
+        """Whether ``length`` characters at ``start`` of that line touch this
+        rewrite's new sentence."""
+        return (
+            (key, row) == (self.key, self.row)
+            and start < self.start + len(self.new)
+            and self.start < start + length
+        )
+
+    def apply(self, parts: dict[str, str], *, undo: bool = False) -> dict[str, str]:
+        """``parts`` with this rewrite made (or undone)."""
+        old, new = (self.new, self.sentence) if undo else (self.sentence, self.new)
+        lines = parts[self.key].split("\n")
+        line = lines[self.row]
+        end = self.start + len(old)
+        if line[self.start : end] != old:
+            raise ValueError(f"claim rewrite out of place in its line: {old[:80]!r}")
+        lines[self.row] = line[: self.start] + new + line[end:]
+        return {**parts, self.key: "\n".join(lines)}
+
+    def shift_others(self, rewrites: list[_Rewrite], shift: int) -> None:
+        """Move the offsets of the ``rewrites`` after this one in its line by
+        ``shift`` (this one's change in length)."""
+        for other in rewrites:
+            if (
+                other is not self
+                and (other.key, other.row) == (self.key, self.row)
+                and other.start > self.start
+            ):
+                other.start += shift
 
 
 def _inline_tokens(sentence: str) -> set[str]:
     """The link targets, inline math, code spans and footnote marks of a
-    sentence: what a rewrite must keep."""
-    return {m.group(1) or m.group(0) for m in _INLINE_TOKEN.finditer(sentence)}
+    sentence: what a rewrite must keep (a price is no math)."""
+    tokens = {m.group(1) or m.group(0) for m in _INLINE_TOKEN.finditer(sentence)}
+    return tokens | {sentence[a:b] for a, b in inline_math_spans(sentence)}
 
 
 # Line starts that make a rewritten sentence a block of its own.
@@ -1643,16 +1731,33 @@ def _with_second_reading(problems: list[str], supported: list[str]) -> list[str]
     return [f"{p}{_SUPPORTED_MARK}" if p in judged else p for p in problems]
 
 
+# Claim items one ``claim_items`` call puts on the PR checklist; the rest
+# are counted in one more item and logged.
+MAX_CLAIM_ITEMS = 10
+
+
 def claim_items(where: str, problems: list[str]) -> list[str]:
     """One PR checklist item per claim problem the fix round left, each led
-    by ``where`` (tags defanged: they quote the paper)."""
-    return [
+    by ``where`` (tags defanged: they quote the paper), at most
+    :data:`MAX_CLAIM_ITEMS`, contradictions first; one more item counts the
+    rest, which go to the run's log (the checklist is the run's warnings)."""
+    problems = sorted(
+        problems, key=lambda p: (p.endswith(_SUPPORTED_MARK), not is_wrong(p))
+    )
+    items = [
         clip(
             neutralize_prompt_tags(f"{where} claim to check against the paper: {p}"),
             _CLAIM_NOTE_CHARS,
         )
-        for p in problems
+        for p in problems[:MAX_CLAIM_ITEMS]
     ]
+    if rest := problems[MAX_CLAIM_ITEMS:]:
+        for p in rest:
+            logger.info("%s claim not itemised: %s", where, clip(p, _CLAIM_NOTE_CHARS))
+        items.append(
+            f"{where}: …and {len(rest)} more claim item(s); see the run's log."
+        )
+    return items
 
 
 def _split_writer_output(raw: str) -> tuple[str, bool]:

@@ -23,6 +23,7 @@ from scholar_lens.domain.post_names import post_slug, same_post
 from scholar_lens.domain.publishing import (
     BLOG_IMAGE_REF,
     BLOG_IMAGES_DIR,
+    KeptPrText,
     PublishError,
     PublishRequest,
     generated_commit_message,
@@ -119,7 +120,10 @@ class BlogBranchSync:
                     ]
         return list(dict.fromkeys(posts))
 
-    def sync(self, request: PublishRequest, markdown_path: Path) -> str:
+    def sync(self, request: PublishRequest, markdown_path: Path) -> str | None:
+        """Commit the post (+ images) on the artifact's branch and return
+        its open PR's URL; None when the base branch already has this exact
+        post (no commit, no PR)."""
         branch = self._branch(request.branch_id)
         base_sha = self.repo.get_git_ref(f"heads/{self.config.base_branch}").object.sha
         head_ref = self._find_ref(branch)
@@ -203,10 +207,11 @@ class BlogBranchSync:
                 branch,
             )
         elif parent_sha == base_sha:
-            raise PublishError(
-                f"'{self.config.base_branch}' already contains this post unchanged; "
-                "no pull request needed."
+            logger.warning(
+                "'%s' already contains this post unchanged; no pull request needed.",
+                self.config.base_branch,
             )
+            return None
         else:
             logger.info("Branch '%s' already has this exact content.", branch)
         return self._open_or_update_pull(branch, request, open_pull, notes)
@@ -466,18 +471,25 @@ class BlogBranchSync:
             return pull
         return None
 
+    @staticmethod
+    def _pr_body(request: PublishRequest, notes: list[str], pull: Any) -> str:
+        """The PR body: the generated part (marked) replaces only the
+        generated part of ``pull``'s current body, keeping a person's text
+        around it and their ticks (:class:`KeptPrText`)."""
+        kept = KeptPrText.of(pull.body if pull is not None else None)
+        return kept.body(request.pr_body_with_checklist(notes, max_chars=kept.room))
+
     def _open_or_update_pull(
         self, branch: str, request: PublishRequest, pull: Any, notes: list[str]
     ) -> str:
-        body = request.pr_body_with_checklist(notes)
         if pull is not None:
-            pull.edit(title=request.pr_title, body=body)
+            pull.edit(title=request.pr_title, body=self._pr_body(request, notes, pull))
             logger.info("Updated the existing pull request: %s", pull.html_url)
             return pull.html_url
         try:
             pull = self.repo.create_pull(
                 title=request.pr_title,
-                body=body,
+                body=self._pr_body(request, notes, None),
                 head=branch,
                 base=self.config.base_branch,
             )
@@ -487,6 +499,6 @@ class BlogBranchSync:
             pull = self._open_pull(branch) if e.status == 422 else None
             if pull is None:
                 raise
-            pull.edit(title=request.pr_title, body=body)
+            pull.edit(title=request.pr_title, body=self._pr_body(request, notes, pull))
         logger.info("Created a pull request: %s", pull.html_url)
         return pull.html_url

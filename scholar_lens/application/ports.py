@@ -310,7 +310,10 @@ class PostPublisher(Protocol):
 
     async def create_pull_request(
         self, request: PublishRequest, markdown_path: Path
-    ) -> str: ...
+    ) -> str | None:
+        """The open PR's URL; None when the blog's base branch already has
+        this exact post. Raises ``PublishError`` when the PR failed."""
+        ...
 
 
 @dataclass(frozen=True)

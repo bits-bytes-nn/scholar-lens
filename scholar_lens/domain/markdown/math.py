@@ -357,6 +357,27 @@ def protected_spans(markdown: str) -> list[tuple[int, int]]:
     return sorted(spans)
 
 
+def inline_math_spans(text: str) -> list[tuple[int, int]]:
+    """``(start, end)`` of the ``$``-delimited math in ``text``: ``$$…$$``
+    spans and single-``$`` spans that are no currency amounts
+    (:func:`protected_spans`). Prices ("$86", "$86와 $120") are prose."""
+    return [(a, b) for a, b in protected_spans(text) if text.startswith("$", a)]
+
+
+def stray_math_dollar(text: str) -> bool:
+    """Whether ``text`` has a ``$`` outside its code and math spans that is
+    no price (a digit follows a price's ``$``) and is not escaped: math that
+    opens or closes outside ``text``."""
+    inside = in_spans(protected_spans(text))
+    return any(
+        ch == "$"
+        and not inside(i)
+        and not text[i + 1 : i + 2].isdigit()
+        and not (i and text[i - 1] == "\\")
+        for i, ch in enumerate(text)
+    )
+
+
 def in_spans(spans: list[tuple[int, int]]) -> Callable[[int], bool]:
     """Whether an offset falls in one of ``spans`` (sorted, disjoint)."""
     starts = [s for s, _ in spans]

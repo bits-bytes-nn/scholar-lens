@@ -96,13 +96,13 @@ from scholar_lens.domain.evidence import (
 )
 from scholar_lens.domain.evidence_draft import (
     cited_ids,
+    cited_numbers,
     copied_sentences,
     free_numbers,
     named_versions,
     prose_length,
     prose_sentences,
     section_heading,
-    section_numbers,
     section_problems,
 )
 from scholar_lens.domain.glossary import glossary_view
@@ -936,10 +936,10 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
         targets: Sequence[int],
     ) -> tuple[list[tuple[SectionT, str]], tuple[SectionT, int] | None]:
         """Every section in order (the TL;DR set aside, written last), and
-        the numbers each states tracked by the section that states them
-        first."""
+        the numbers each states from its cited evidence, by (number,
+        evidence id), tracked by the section that states them first."""
         written: list[tuple[SectionT, str]] = []
-        numbers: dict[str, str] = {}
+        numbers: dict[tuple[str, str], str] = {}
         tldr: tuple[SectionT, int] | None = None
         for section, target in zip(outline.sections, targets, strict=True):
             if self.spec.is_tldr(section.kind):
@@ -949,8 +949,8 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
                 outline, ledger, section, written, numbers, glossary, target
             )
             heading = section_heading(markdown) or section.title
-            for n in section_numbers(markdown, self.free):
-                numbers.setdefault(n, heading)
+            for key in cited_numbers(markdown, self.free, ledger):
+                numbers.setdefault(key, heading)
             written.append((section, markdown))
         return written, tldr
 
@@ -960,7 +960,7 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
         ledger: EvidenceLedger,
         section: SectionT,
         written: list[tuple[SectionT, str]],
-        numbers: dict[str, str],
+        numbers: dict[tuple[str, str], str],
         glossary: Mapping[str, str],
         target: int,
     ) -> str:
@@ -1100,7 +1100,7 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
     def section_verifiers(
         self,
         ctx: SectionContext[OutlineT, SectionT],
-        numbers: Mapping[str, str],
+        numbers: Mapping[tuple[str, str], str],
         exhausted: Collection[str],
     ) -> VerifierSet:
         """The verifier set of a section, built once: the shared code checks,

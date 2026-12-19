@@ -24,6 +24,7 @@ from scholar_lens.domain.markdown.links import (
     md_link_url,
 )
 from scholar_lens.domain.markdown.math import segments
+from scholar_lens.domain.prompts.rules import KOREAN
 from scholar_lens.domain.survey.plan import (
     MAX_EXCLUDED,
     PlanPaper,
@@ -337,7 +338,7 @@ def survey_method(plan: SurveyPlan, language: str) -> str:
     most ``MAX_EXCLUDED`` of the candidates it passed over, so the list is
     no count of every candidate left out; their reasons stay in the plan
     (they are in English)."""
-    korean = language == "Korean"
+    korean = language == KOREAN
     day = plan.created_at.astimezone(UTC).date()
     papers, lineages = len(plan.papers), len(plan.lineages)
     # A hand-edited entry may name the plan's paper by another id form, or

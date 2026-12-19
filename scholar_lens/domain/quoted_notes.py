@@ -11,7 +11,9 @@ keep only the items whose passage the final post still has
 (:func:`settle_notes`): a note with none left goes, the others are shown
 with the items left. An item that quotes nothing, or a passage the post
 did not have when the note was made (a reviewer's paraphrase), always
-stays.
+stays. An item also carries the problems it reports (their kind and item,
+:attr:`QuotedItem.problems`): what a later check of the whole post skips
+when a note already reports it (:func:`settled_items`).
 """
 
 from __future__ import annotations
@@ -19,7 +21,9 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+from scholar_lens.domain.text import clip
 
 # Evidence and illustration markers ("[[E12]]", "[[E1], [E2]]", "[[EX]]")
 # and a survey's citation keys ("[@key]"): what code adds to or removes from
@@ -45,13 +49,16 @@ def normalized(text: str) -> str:
 
 
 class QuotedItem(BaseModel):
-    """One item of a note: as shown, and the passage it quotes ("" when it
-    quotes none)."""
+    """One item of a note: as shown, the passage it quotes ("" when it
+    quotes none) and the (kind, item) of each problem it reports (a
+    :class:`~scholar_lens.domain.verifiers.Problem`'s ``kind`` and ``item``;
+    none for a note that reports no checked problem)."""
 
     model_config = ConfigDict(extra="forbid")
 
     text: str
     quote: str = ""
+    problems: list[tuple[str, str]] = Field(default_factory=list)
 
 
 class QuotedNote(BaseModel):
@@ -78,6 +85,7 @@ def quoted_note(
     draft: str,
     *,
     shown: int = 5,
+    problems: Sequence[Sequence[tuple[str, str]]] = (),
 ) -> QuotedNote:
     """A note of ``items`` ((as shown, passage quoted)) made on ``draft``: a
     passage ``draft`` does not have is not kept as the item's quote (the
@@ -88,6 +96,8 @@ def quoted_note(
         items: (text shown, passage it quotes) per item.
         draft: The text the passages are quoted from.
         shown: How many items the note shows.
+        problems: The (kind, item) of the problems each item reports, by
+            the items' order (an item past its end reports none).
 
     Returns:
         The note.
@@ -99,8 +109,9 @@ def quoted_note(
             QuotedItem(
                 text=shown_text,
                 quote=quote if quote.strip() and normalized(quote) in text else "",
+                problems=list(problems[i]) if i < len(problems) else [],
             )
-            for shown_text, quote in items
+            for i, (shown_text, quote) in enumerate(items)
         ],
         shown=shown,
     )
@@ -122,14 +133,65 @@ def settle_notes(
     Returns:
         The notes left, in order.
     """
-    text = normalized(post)
     out = []
-    for note in notes:
-        q = quoted.get(note)
+    for note, q, left in _settled(notes, quoted, post):
         if q is None:
             out.append(note)
-            continue
-        left = [i for i in q.items if not i.quote or normalized(i.quote) in text]
-        if left:
+        elif left:
             out.append(q.render(left))
+    return out
+
+
+def settled_items(
+    notes: Sequence[str],
+    quoted: Mapping[str, QuotedNote],
+    post: str,
+    *,
+    max_chars: int | None = None,
+) -> list[QuotedItem]:
+    """The items of ``quoted``'s notes among ``notes`` that :func:`settle_notes`
+    leaves for the final ``post`` and shows, in order: what the notes still
+    report to a reader. An item past a note's ``shown`` is not shown; with
+    ``max_chars``, neither is one cut off when the note is clipped to it.
+
+    Args:
+        notes: The run's notes, in order.
+        quoted: Rendered note -> its items.
+        post: The final post (markers may still be in it).
+        max_chars: The length a reader sees of each note (None: all of it).
+
+    Returns:
+        The items shown, in order.
+    """
+    out = []
+    for _, q, left in _settled(notes, quoted, post):
+        if q is None:
+            continue
+        seen = q.render(left)
+        if max_chars is not None:
+            seen = clip(seen, max_chars).removesuffix("…").rstrip()
+        seen = " ".join(seen.split())
+        shown = q.head.replace(COUNT, str(len(left)))
+        for n, item in enumerate(left[: q.shown]):
+            shown += (" | " if n else "") + item.text
+            if not seen.startswith(" ".join(shown.split())):
+                break
+            out.append(item)
+    return out
+
+
+def _settled(
+    notes: Sequence[str], quoted: Mapping[str, QuotedNote], post: str
+) -> list[tuple[str, QuotedNote | None, list[QuotedItem]]]:
+    """Each note, its items (None: it quotes nothing) and the items left."""
+    text = normalized(post)
+    out: list[tuple[str, QuotedNote | None, list[QuotedItem]]] = []
+    for note in notes:
+        q = quoted.get(note)
+        left = (
+            [i for i in q.items if not i.quote or normalized(i.quote) in text]
+            if q
+            else []
+        )
+        out.append((note, q, left))
     return out

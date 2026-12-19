@@ -141,6 +141,16 @@ _SOURCES = [
         # A pair's number elsewhere is still stated (Section 4.2 is no licence
         # for a 4.2% claim).
         ("정확도가 4.2% 올랐다.", ["4.2"]),
+        # A package pin states no number; a comparison does.
+        ("torch==2.1을 설치한다.", []),
+        ("pkg~=1.4와 pkg@0.6을 쓴다.", []),
+        ("정확도는 >= 95%를 유지했다.", ["95"]),
+        ("p<=0.05 수준에서 유의하다.", ["0.05"]),
+        ("pval<=0.05 수준에서 유의하다.", ["0.05"]),
+        ("accuracy >= 0.95를 유지했다.", ["0.95"]),
+        ("memory >= 16GB가 필요하다.", ["16"]),
+        ("requests>=1,000을 처리했다.", ["1,000"]),
+        ("~= 3.5x faster.", ["3.5"]),
     ],
 )
 def test_a_version_in_a_name_is_no_stated_number(

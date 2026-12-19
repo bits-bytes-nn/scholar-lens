@@ -3,20 +3,21 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from scholar_lens.domain.constants import LocalPaths
+from scholar_lens.domain.constants import LocalPaths, S3Paths
 from scholar_lens.domain.markdown.front_matter import split_front_matter_text
 from scholar_lens.domain.markdown.links import LinkSources, verify_links
 from scholar_lens.domain.post_names import (
     post_slug,
     title_slug,
 )
+from scholar_lens.domain.text import clip
 from scholar_lens.domain.validation import ArtifactKind
 
 # Blog image convention: one flat folder, referenced by absolute path.
@@ -29,8 +30,9 @@ REJECTED_SUFFIX = ".rejected.md"
 VIOLATIONS_OPENING = "<!-- violations\n"
 # The saved publish request of ``<name>.md`` is ``<name>.request.json``.
 REQUEST_SUFFIX = ".request.json"
-# Inside the rejected area (S3): the rejected posts' localized images.
-REJECTED_IMAGES_DIRNAME = "blog-images"
+# In S3, next to a post that is not in the posts folder (a draft or a
+# rejected post): its localized images, under ``<this>/<slug>/``.
+OWN_IMAGES_DIRNAME = "blog-images"
 # Scratch folder (inside the artifact's work_dir) holding the localized images
 # that are uploaded to S3 and committed to the blog, one sub-folder per post
 # slug: a paper's summary and review share the work_dir.
@@ -96,6 +98,10 @@ class PublishRequest:
     # not run, a claim check that objects to most of a section); listed
     # first in the PR body, under "Blocking".
     blocking: list[str] = field(default_factory=list)
+    # (rule, passage) of the writing-rule hits ``review_notes`` already
+    # report (a section's note): the publisher's check of the whole body
+    # leaves them out (:func:`~scholar_lens.domain.markdown.lint.writing_notes`).
+    noted_rules: list[tuple[str, str]] = field(default_factory=list)
     # Filled by Publisher.publish: non-blocking post-validation findings, shown
     # as a checklist in the PR body.
     validation_warnings: list[str] = field(default_factory=list)
@@ -111,6 +117,10 @@ class PublishRequest:
     # its links were checked when it was written, and edits since are the
     # user's.
     link_sources: LinkSources | None = None
+    # Set for a run that opens no PR (``--no-pr``): its S3 copy goes to its
+    # own draft folder (:func:`s3_post_folder`), never over a published
+    # post's. Not saved with the request: each publish decides it again.
+    draft_id: str | None = None
 
     @property
     def slug(self) -> str:
@@ -124,15 +134,19 @@ class PublishRequest:
         """This post's localized images; a rerun replaces only these."""
         return self.work_dir / _STAGED_IMAGES_DIRNAME / self.slug
 
-    def pr_body_with_checklist(self, extra_notes: Sequence[str] = ()) -> str:
+    def pr_body_with_checklist(
+        self, extra_notes: Sequence[str] = (), *, max_chars: int | None = None
+    ) -> str:
         """The PR body with its checklist: the publisher's ``extra_notes``
         (the post it replaces, hand edits to carry over) first, as only the
         PR shows them; then the validator and review notes, which the run's
-        result lists too."""
+        result lists too. ``max_chars`` (default :data:`PR_BODY_MAX_CHARS`)
+        is the room the checklist is cut to."""
         return with_review_checklist(
             self.pr_body,
             [*extra_notes, *self.validation_warnings],
             blocking=self.blocking,
+            max_chars=PR_BODY_MAX_CHARS if max_chars is None else max_chars,
         )
 
 
@@ -155,26 +169,36 @@ def verify_post_links(markdown: str, sources: LinkSources) -> tuple[str, list[st
 # GitHub refuses a pull request body over 65,536 characters; the checklist is
 # cut to stay under it with room for GitHub's own additions.
 PR_BODY_MAX_CHARS = 60_000
+# The most of one item a PR body shows (the run's result keeps it whole under
+# ``warnings``): the published guides' longest items ran to 2,000 characters.
+CHECKLIST_ITEM_MAX_CHARS = 300
+BLOCKING_HEADING = "### Blocking"
 
 
 def with_review_checklist(
-    body: str, warnings: Sequence[str], *, blocking: Sequence[str] = ()
+    body: str,
+    warnings: Sequence[str],
+    *,
+    blocking: Sequence[str] = (),
+    max_chars: int = PR_BODY_MAX_CHARS,
 ) -> str:
     """Append the blocking problems, then the post-validation warnings, to a
-    PR body as unchecked items, each once and as it is: a note built from an
-    error message is redacted where it is built (:func:`public_text`); the
-    others quote the post and its sources. Warnings that would take the body
-    past :data:`PR_BODY_MAX_CHARS` are left out and counted, later ones
-    first; blocking problems never are."""
+    PR body as unchecked items, each once and cut to
+    :data:`CHECKLIST_ITEM_MAX_CHARS` (marked with "…"; the run's result keeps
+    each whole): a note built from an error message is redacted where it is
+    built (:func:`public_text`); the others quote the post and its sources.
+    Warnings that would take the body past ``max_chars`` are left out and
+    counted, later ones first; blocking problems never are."""
     parts = [body]
-    if blocking := list(dict.fromkeys(blocking)):
+    if blocking := _shown(blocking):
         items = "\n".join(f"- [ ] {b}" for b in blocking)
         parts.append(
-            "### Blocking\nDo not merge before each of these is resolved:\n" + items
+            f"{BLOCKING_HEADING}\nDo not merge before each of these is resolved:\n"
+            + items
         )
-    if warnings := list(dict.fromkeys(warnings)):
+    if warnings := _shown(warnings):
         head = "### Review checklist\n"
-        room = PR_BODY_MAX_CHARS - len("\n\n".join(parts)) - len(head) - 200
+        room = max_chars - len("\n\n".join(parts)) - len(head) - 200
         shown: list[str] = []
         for w in warnings:
             item = f"- [ ] {w}"
@@ -190,6 +214,203 @@ def with_review_checklist(
             )
         parts.append(head + "\n".join(shown))
     return "\n\n".join(parts)
+
+
+# The part of a PR body this tool writes sits between these markers; a
+# rerun replaces only that part, so text a person adds before or after it
+# (a "Hand fixes" section) stays. GitHub does not render HTML comments.
+PR_BODY_BEGIN = "<!-- scholar-lens:begin -->"
+PR_BODY_END = "<!-- scholar-lens:end -->"
+# Heads the whole earlier body of a PR opened before the markers existed: it
+# cannot be told apart from what a person added, so a rerun keeps all of it.
+PREVIOUS_DESCRIPTION = (
+    "**Previous description** (written before this PR's generated part was "
+    "marked; kept as it was, delete what is outdated):"
+)
+# The generated part always gets at least this much room, however long the
+# kept text is; the kept text is then cut to fit.
+_MIN_GENERATED_CHARS = 20_000
+_KEPT_TEXT_CUT = (
+    "\n\n*(The rest of the earlier description was cut to keep the body under "
+    "GitHub's size limit for a PR body.)*\n"
+)
+_CHECK_ITEM = re.compile(r"^- \[([ xX])\] ")
+
+
+def _checklist_items(lines: list[str]) -> Iterator[tuple[int, int, bool]]:
+    """``(first line, end line, ticked)`` of each ``- [ ]`` item in
+    ``lines``: an item runs until the next item, a blank line or a heading."""
+    i = 0
+    while i < len(lines):
+        match = _CHECK_ITEM.match(lines[i])
+        if match is None:
+            i += 1
+            continue
+        end = i + 1
+        while (
+            end < len(lines)
+            and lines[end].strip()
+            and not _CHECK_ITEM.match(lines[end])
+            and not lines[end].startswith("#")
+        ):
+            end += 1
+        yield i, end, match.group(1) != " "
+        i = end
+
+
+def _item_text(lines: list[str], start: int, end: int) -> str:
+    return "\n".join([lines[start][len("- [ ] ") :], *lines[start + 1 : end]]).rstrip()
+
+
+def _ticked_items(text: str) -> frozenset[str]:
+    lines = text.splitlines()
+    return frozenset(
+        _item_text(lines, start, end)
+        for start, end, ticked in _checklist_items(lines)
+        if ticked
+    )
+
+
+def _with_ticks(text: str, ticked: frozenset[str]) -> str:
+    """``text`` with the unticked items whose text is in ``ticked`` ticked,
+    except under "### Blocking": a rerun that finds a blocking problem again
+    shows it open, whatever a person ticked before."""
+    lines = text.split("\n")
+    blocking = _blocking_lines(lines)
+    for start, end, is_ticked in list(_checklist_items(lines)):
+        if start in blocking or is_ticked:
+            continue
+        if _item_text(lines, start, end) in ticked:
+            lines[start] = "- [x] " + lines[start][len("- [ ] ") :]
+    return "\n".join(lines)
+
+
+def _blocking_lines(lines: list[str]) -> set[int]:
+    """The indexes of the lines under a "### Blocking" heading."""
+    inside, out = False, set()
+    for i, line in enumerate(lines):
+        if line.startswith("#"):
+            inside = line.strip() == BLOCKING_HEADING
+        elif inside:
+            out.add(i)
+    return out
+
+
+@dataclass(frozen=True)
+class KeptPrText:
+    """What a rerun keeps of a PR's current body: the text around the
+    generated part, and the checklist items a person ticked there.
+
+    * A body with one marked part (:data:`PR_BODY_BEGIN` …
+      :data:`PR_BODY_END`): the text before and after it, as it is.
+    * A body without the markers (a PR opened before them), or with broken
+      ones: the tool's text cannot be told apart from a person's, so the
+      whole old body is kept below the new part, under
+      :data:`PREVIOUS_DESCRIPTION` (markers left in it are dropped, so the
+      next rerun finds exactly one marked part).
+
+    Ticks carry over to the new part's items whose text is unchanged.
+    """
+
+    before: str = ""
+    after: str = ""
+    ticked: frozenset[str] = frozenset()
+
+    @classmethod
+    def of(cls, body: str | None) -> KeptPrText:
+        # GitHub's web editor saves CRLF line ends.
+        old = (body or "").replace("\r\n", "\n")
+        if not old.strip():
+            return cls()
+        if (
+            old.count(PR_BODY_BEGIN) == 1
+            and old.count(PR_BODY_END) == 1
+            and old.index(PR_BODY_BEGIN) < old.index(PR_BODY_END)
+        ):
+            before, rest = old.split(PR_BODY_BEGIN, 1)
+            span, after = rest.split(PR_BODY_END, 1)
+            return cls(before, after, _ticked_items(span))
+        previous = old.replace(PR_BODY_BEGIN, "").replace(PR_BODY_END, "").strip("\n")
+        return cls(
+            "", f"\n\n{PREVIOUS_DESCRIPTION}\n\n{previous}\n", _ticked_items(old)
+        )
+
+    @property
+    def room(self) -> int:
+        """The room left for the generated part (the checklist's cut)."""
+        markers = len(PR_BODY_BEGIN) + len(PR_BODY_END) + 2
+        left = PR_BODY_MAX_CHARS - len(self.before) - len(self.after) - markers
+        return max(left, _MIN_GENERATED_CHARS)
+
+    def body(self, generated: str) -> str:
+        """The new PR body: the kept text around ``generated`` (marked, the
+        kept ticks applied). The whole body stays within
+        :data:`PR_BODY_MAX_CHARS`: when the kept text leaves too little
+        room, its end is cut (and says so)."""
+        span = f"{PR_BODY_BEGIN}\n{_with_ticks(generated, self.ticked)}\n{PR_BODY_END}"
+        before, after = self.before, self.after
+        limit = PR_BODY_MAX_CHARS - len(span)
+        if len(before) + len(after) > limit:
+            room = max(0, limit - len(_KEPT_TEXT_CUT))
+            before = _cut_at_paragraph(before, room)
+            after = _cut_at_paragraph(after, room - len(before)) + _KEPT_TEXT_CUT
+        return f"{before}{span}{after}"
+
+
+_FENCE_CLOSE = "\n```"
+
+
+def _cut_at_paragraph(text: str, limit: int) -> str:
+    """``text`` within ``limit`` characters, whole when it fits: cut at the
+    last blank line in its second half, else at the limit, and a code block
+    left open closed."""
+    if len(text) <= limit:
+        return text
+    head = text[: max(0, limit - len(_FENCE_CLOSE))]
+    cut = head.rfind("\n\n")
+    head = head[:cut] if cut >= len(head) // 2 else head
+    # A blank line inside a code block is a cut point too: close the block so
+    # what follows is not rendered as code.
+    return head + _FENCE_CLOSE if head.count("```") % 2 else head
+
+
+def s3_post_folder(s3_prefix: str, draft_id: str | None = None) -> str:
+    """The S3 folder of a run's post and its saved request:
+    ``<prefix>/posts``, or for a run that opens no PR (``draft_id`` set)
+    its own ``<prefix>/posts/drafts/<draft_id>``, so an evaluation rerun
+    never replaces the copy of a published post (which ``publish s3://…``
+    would then propose again)."""
+    parts = [s3_prefix.strip("/"), S3Paths.POSTS.value]
+    if draft_id:
+        parts += [S3Paths.DRAFTS.value, draft_id]
+    return "/".join(part for part in parts if part)
+
+
+def s3_rejected_folder(s3_prefix: str) -> str:
+    """The S3 folder of the rejected posts and their requests."""
+    return "/".join(p for p in (s3_prefix.strip("/"), S3Paths.REJECTED.value) if p)
+
+
+def s3_images_folder(s3_prefix: str, post_folder: str, slug: str) -> str:
+    """Where the localized images of a post in the S3 folder ``post_folder``
+    are: the blog's flat ``<prefix>/assets/images`` for a post in the posts
+    folder (the copy of what the blog gets), else the post's own
+    ``<post_folder>/blog-images/<slug>`` (a draft or a rejected post)."""
+    if post_folder.strip("/") == s3_post_folder(s3_prefix):
+        return "/".join(p for p in (s3_prefix.strip("/"), BLOG_IMAGES_DIR) if p)
+    return f"{post_folder.strip('/')}/{OWN_IMAGES_DIRNAME}/{slug}"
+
+
+# A post file's name without ``.md``: the publish date, then a lowercase
+# ASCII slug. Older slugs kept single dots ("gemini-2.5--pushing-…"), so a
+# dot between two slug characters is allowed; nothing else (no "/", "..").
+POST_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9](?:[a-z0-9-]|\.(?=[a-z0-9]))*$")
+
+
+def _shown(items: Sequence[str]) -> list[str]:
+    """``items`` as a checklist shows them: each cut to
+    :data:`CHECKLIST_ITEM_MAX_CHARS`, then each once."""
+    return list(dict.fromkeys(clip(i, CHECKLIST_ITEM_MAX_CHARS) for i in items))
 
 
 def is_post_file(path: str) -> bool:
@@ -237,8 +458,28 @@ class SavedPublishRequest(BaseModel):
     kind: ArtifactKind = "review"
     review_notes: list[str] = Field(default_factory=list)
     blocking: list[str] = Field(default_factory=list)
+    noted_rules: list[tuple[str, str]] = Field(default_factory=list)
     published_path: str | None = None
     post_name: str | None = None
+
+    @field_validator("post_name")
+    @classmethod
+    def _post_name(cls, value: str | None) -> str | None:
+        if value is not None and not POST_NAME.match(value):
+            raise ValueError(f"not a post file name (YYYY-MM-DD-<slug>): {value!r}")
+        return value
+
+    @field_validator("published_path")
+    @classmethod
+    def _published_path(cls, value: str | None) -> str | None:
+        if value is not None and not (
+            is_post_file(value) and POST_NAME.match(Path(value).stem)
+        ):
+            raise ValueError(
+                f"not a post in {LocalPaths.POSTS_DIR.value}/ "
+                f"(YYYY-MM-DD-<slug>.md): {value!r}"
+            )
+        return value
 
     @classmethod
     def of(cls, request: PublishRequest) -> SavedPublishRequest:
@@ -254,6 +495,7 @@ class SavedPublishRequest(BaseModel):
             kind=request.kind,
             review_notes=list(request.review_notes),
             blocking=list(request.blocking),
+            noted_rules=list(request.noted_rules),
             published_path=request.published_path,
             post_name=request.post_name,
         )
@@ -271,6 +513,7 @@ class SavedPublishRequest(BaseModel):
             kind=self.kind,
             review_notes=list(self.review_notes),
             blocking=list(self.blocking),
+            noted_rules=list(self.noted_rules),
             published_path=self.published_path,
             post_name=self.post_name,
         )
