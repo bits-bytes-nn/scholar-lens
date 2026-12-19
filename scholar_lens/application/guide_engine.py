@@ -522,6 +522,6 @@ class EvidenceGuideEngine(PostEngine[GuideOutline, GuideSection, EvidenceGuide])
             outline=outline,
             ledger=ledger,
             cited=cited,
-            notes=self.notes,
+            notes=self.final_notes(body),
             blocking=self.blocking,
         )

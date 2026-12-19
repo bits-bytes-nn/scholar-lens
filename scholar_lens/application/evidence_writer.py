@@ -65,11 +65,23 @@ from scholar_lens.domain.evidence_draft import (
 )
 from scholar_lens.domain.markdown.lint import drop_empty_headings
 from scholar_lens.domain.markdown.math import unglue_fences
+from scholar_lens.domain.orphans import Orphan, deletion_orphans, present
 from scholar_lens.domain.post_spec import Limits
 from scholar_lens.domain.prompts.rules import FIX_ANSWER, for_language
+from scholar_lens.domain.quoted_notes import (
+    COUNT,
+    QuotedNote,
+    quoted_note,
+    settle_notes,
+)
 from scholar_lens.domain.text import clip, public_error
 from scholar_lens.domain.usage_context import usage_stage
-from scholar_lens.domain.verifiers import Problem, VerifierSet, messages
+from scholar_lens.domain.verifiers import (
+    Problem,
+    VerifierSet,
+    message_items,
+    messages,
+)
 
 from ..domain.prompt_safety import fenced
 
@@ -603,6 +615,9 @@ class EvidenceWriter:
         self.max_fix_rounds = max_fix_rounds
         self.limits = limits or Limits()
         self.notes: list[str] = []
+        # Notes that quote the post, by their text: their items settle
+        # against the final post (:meth:`final_notes`).
+        self._quoted: dict[str, QuotedNote] = {}
         # Problems the post may not be published with as is (a check that
         # did not run, a claim check that objects to most of a section).
         self._blocking: list[str] = []
@@ -672,6 +687,11 @@ class EvidenceWriter:
                 for s, p, c, e, r in list(self._unanswered)[unanswered:]
             ],
             unchecked=self._unchecked_log[unchecked:],
+            quoted=[
+                self._quoted[n]
+                for n in dict.fromkeys(self.notes[notes:])
+                if n in self._quoted
+            ],
         )
 
     def replay_state(self, state: WriterState) -> None:
@@ -681,6 +701,8 @@ class EvidenceWriter:
         same context then send nothing, as in an uninterrupted run), its
         unanswered claim units and its sections' unchecked blocks."""
         self.notes.extend(state.notes)
+        for quoted in state.quoted:
+            self._quoted[quoted.render()] = quoted
         for problem in state.blocking:
             self._block(problem)
         for s, p, c, e, r, v in state.verdicts:
@@ -689,6 +711,23 @@ class EvidenceWriter:
             self._unanswered[(s, p, tuple(c), e, r)] = None
         for section, problem in state.unchecked:
             self._set_unchecked(section, problem)
+
+    def _note_quoting(
+        self, head: str, items: Iterable[tuple[str, str]], draft: str
+    ) -> None:
+        """A PR note of ``items`` ((as shown, the passage of ``draft`` each
+        quotes)) after ``head``: it settles against the final post
+        (:meth:`final_notes`)."""
+        note = quoted_note(head, items, draft)
+        text = note.render()
+        self._quoted[text] = note
+        self.notes.append(text)
+
+    def final_notes(self, post: str) -> list[str]:
+        """The run's notes as the final ``post`` leaves them: an item that
+        quotes a passage the post no longer has is gone, and so is a note
+        with no item left (:func:`~scholar_lens.domain.quoted_notes.settle_notes`)."""
+        return settle_notes(self.notes, self._quoted, post)
 
     # ---- read -------------------------------------------------------------------
 
@@ -1108,6 +1147,9 @@ class EvidenceWriter:
             draft = revision.text
             unaddressed = []
         if unaddressed:
+            # Not settled against the final post: nothing checks a review
+            # problem again, and a later fix may reword its sentence and
+            # leave the problem.
             self.notes.append(
                 f"Section '{_named(draft, title)}': review problems no fix addressed: "
                 + " | ".join(i[:200] for i in unaddressed[:5])
@@ -1156,9 +1198,10 @@ class EvidenceWriter:
     ) -> None:
         """A PR note of the problems the section's verifier set still finds."""
         if leftover := verifiers.run(draft):
-            self.notes.append(
-                f"Section '{_named(draft, title)}' still has: "
-                + " | ".join(messages(leftover)[:5])
+            self._note_quoting(
+                f"Section '{_named(draft, title)}' still has: ",
+                message_items(leftover),
+                draft,
             )
 
     async def _settle(
@@ -1223,7 +1266,10 @@ class EvidenceWriter:
                 claims = await found(draft)
             elif revision.rejected:
                 logger.info("Narrowing of %r rejected: %s", title, revision.rejected)
-        settled = self._drop_unsupported(draft, claims, title=title, checks=checks)
+        orphans: list[Orphan] = []
+        settled = self._drop_unsupported(
+            draft, claims, title=title, checks=checks, orphans=orphans
+        )
         if settled != draft:
             # A deletion gives the unit after it a new context sentence, so a
             # new verdict key: it is judged again (once; docs/engine.md 4.2),
@@ -1232,8 +1278,19 @@ class EvidenceWriter:
             again = [(s, v) for s, v in await found(settled) if s in fresh]
             if again:
                 settled = self._drop_unsupported(
-                    settled, again, title=title, checks=checks
+                    settled, again, title=title, checks=checks, orphans=orphans
                 )
+        if orphans:
+            settled = await self._mend(
+                settled,
+                orphans,
+                title=title,
+                checks=checks,
+                evidence=evidence,
+                rest=rest,
+                later=later,
+                found=found,
+            )
         if settled != start and checks.verifiers.added(
             [p for p in checks.verifiers.run(start) if p.kind == TOO_SHORT_PROBLEM],
             [p for p in checks.verifiers.run(settled) if p.kind == TOO_SHORT_PROBLEM],
@@ -1245,6 +1302,61 @@ class EvidenceWriter:
         self._block_unchecked(settled, title=title, checks=checks)
         return settled
 
+    async def _mend(
+        self,
+        draft: str,
+        orphans: Sequence[Orphan],
+        *,
+        title: str,
+        checks: SectionChecks,
+        evidence: Sequence[Evidence],
+        rest: str,
+        later: str,
+        found: Callable[[str], Awaitable[list[tuple[str, str]]]],
+    ) -> str:
+        """``draft`` with what its deletions orphaned mended once (an edit
+        transaction that runs the section's verifier set): the sentences
+        the mend changed are checked again and those still unsupported are
+        deleted, without a second mend. A passage the mend could not touch
+        (no fix was taken) goes on the PR checklist; one the writer left as
+        it was, when its other edits were taken, is the writer's judgement
+        that it stands."""
+        live = [o for o in orphans if present(o.text, draft)]
+        if not live:
+            return draft
+        logger.info(
+            "Mending %d passage(s) of %r a deletion orphaned: %s",
+            len(live),
+            title,
+            ", ".join(o.kind for o in live),
+        )
+        revision = await self._fix(
+            draft,
+            evidence,
+            [o.message for o in live],
+            verifiers=checks.verifiers,
+            rest=rest,
+            later=later,
+            tolerated=(TOO_SHORT_PROBLEM,),
+        )
+        if revision.taken and revision.text.strip() != draft.strip():
+            mended = revision.text
+            fresh = set(rejudged_units(draft, mended))
+            again = [(s, v) for s, v in await found(mended) if s in fresh]
+            if again:
+                mended = self._drop_unsupported(
+                    mended, again, title=title, checks=checks
+                )
+            return mended
+        # Not settled against the final post: an orphan is found on a
+        # deletion only, and a later fix may reword it and leave the gap.
+        self.notes.append(
+            f"Section '{_named(draft, title)}': deleting unsupported sentences left "
+            f"{len(live)} passage(s) that may depend on the removed text; mend them "
+            "by hand: " + " | ".join(f"{o.kind}: {clip(o.text, 200)}" for o in live[:5])
+        )
+        return draft
+
     def _drop_unsupported(
         self,
         draft: str,
@@ -1252,6 +1364,7 @@ class EvidenceWriter:
         *,
         title: str,
         checks: SectionChecks,
+        orphans: list[Orphan] | None = None,
     ) -> str:
         """``draft`` without the sentences the claim check still objects to,
         their neighbours mended: contradicting ones and ones about the
@@ -1260,7 +1373,9 @@ class EvidenceWriter:
         judgement section), which the PR checklist lists instead. Code is
         never a claim unit. When the deletions would exceed
         ``limits.max_drop_share`` of the section's claim units, the check
-        misread the section: nothing is deleted and the post is blocked."""
+        misread the section: nothing is deleted and the post is blocked.
+        ``orphans`` gets what the deletions left depending on removed text
+        (:func:`~scholar_lens.domain.orphans.deletion_orphans`)."""
         doubtful = [(s, v) for s, v in claims if not _removable(v)]
         shown = [
             (s, v)
@@ -1296,18 +1411,20 @@ class EvidenceWriter:
                     )
                 )
             if kept := [(s, v) for s, v in deleted if s in left]:
-                self.notes.append(
-                    f"Section '{_named(draft, title)}': fix by hand, {len(kept)} sentence(s) "
-                    "their evidence does not support could not be removed: "
-                    + " | ".join(
-                        f"{clip(s, 200)} ({clip(v, 120)})" for s, v in kept[:5]
-                    )
+                self._note_quoting(
+                    f"Section '{_named(draft, title)}': fix by hand, {COUNT} sentence(s) "
+                    "their evidence does not support could not be removed: ",
+                    [(f"{clip(s, 200)} ({clip(v, 120)})", s) for s, v in kept],
+                    draft,
                 )
+            if orphans is not None and removed:
+                orphans += deletion_orphans(before, [s for s, _ in removed])
         if shown:
-            self.notes.append(
-                f"Section '{_named(draft, title)}': check {len(shown)} sentence(s) "
-                "the evidence may not support: "
-                + " | ".join(f"{clip(s, 200)} ({v})" for s, v in shown[:5])
+            self._note_quoting(
+                f"Section '{_named(draft, title)}': check {COUNT} sentence(s) "
+                "the evidence may not support: ",
+                [(f"{clip(s, 200)} ({v})", s) for s, v in shown],
+                draft,
             )
         return draft
 

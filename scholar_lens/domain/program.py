@@ -230,6 +230,39 @@ def placeholder_lines(tree: ast.Module) -> list[int]:
     return lines
 
 
+# The problem kind of a section's Python block that does not parse.
+SYNTAX_PROBLEM = "code_syntax"
+
+
+def syntax_problems(markdown: str) -> list[Problem]:
+    """A problem for each Python block of ``markdown`` that does not parse
+    (``ast.parse``), in any section: a block a reader cannot even paste,
+    whether or not the section is run (:func:`_code_findings` reads the
+    runnable sections only). A REPL or notebook block and a block marked
+    as an excerpt (:data:`EXCERPT_MARKER`) are left out; ``...``
+    placeholders parse. Each problem quotes the block's first line and
+    leaves out the parser's reason, so a fix that leaves a fault in a
+    rewritten or partly repaired block adds none."""
+    out = []
+    for block in python_blocks(markdown):
+        if _session_code(block) is not None or is_excerpt(block):
+            continue
+        try:
+            ast.parse(block)
+        except (SyntaxError, ValueError):
+            first = next(ln.strip() for ln in block.split("\n") if ln.strip())
+            out.append(
+                Problem(
+                    SYNTAX_PROBLEM,
+                    "a python block does not parse; make it valid "
+                    "Python, or mark a signature or fragment as an excerpt (its "
+                    f"first line `{EXCERPT_MARKER}`): {first[:120]}",
+                    first[:120],
+                )
+            )
+    return out
+
+
 @dataclass(frozen=True)
 class _CodeFinding:
     """One problem of the code check: its section, its message, the part of

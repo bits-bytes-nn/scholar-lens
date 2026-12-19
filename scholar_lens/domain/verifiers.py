@@ -72,6 +72,12 @@ def messages(problems: Iterable[Problem]) -> list[str]:
     """The messages the writer is shown: the problems of one kind and
     passage that differ only in their item are one message listing the
     items (in the first one's place); the rest as they are."""
+    return [text for text, _ in message_items(problems)]
+
+
+def message_items(problems: Iterable[Problem]) -> list[tuple[str, str]]:
+    """:func:`messages`, each with the passage its problems quote ("" when
+    none): what a PR note that names the passage carries."""
     groups: dict[tuple[str, str, str], list[Problem]] = {}
     order: list[tuple[str, str, str] | Problem] = []
     for p in problems:
@@ -86,10 +92,10 @@ def messages(problems: Iterable[Problem]) -> list[str]:
     out = []
     for entry in order:
         if isinstance(entry, Problem):
-            out.append(entry.text)
+            out.append((entry.text, entry.where))
         else:
             listed = ", ".join(p.item for p in groups[entry])
-            out.append(entry[2].replace("\0", f"[{listed}]", 1))
+            out.append((entry[2].replace("\0", f"[{listed}]", 1), entry[1]))
     return out
 
 

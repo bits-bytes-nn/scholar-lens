@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from scholar_lens.application.ports import CheckpointStore, TextStore
 from scholar_lens.domain.constants import CHECKPOINT_AREA
+from scholar_lens.domain.quoted_notes import QuotedNote
 
 logger = logging.getLogger(__name__)
 
@@ -77,8 +78,12 @@ class WriterState(BaseModel):
     """What one stage added to the writer's shared state, in order: PR
     notes, blocking problems, claim-check verdicts (each the five parts of
     its :class:`~.evidence_writer.VerdictCache` key, then the verdict), the
-    keys of claim units a check gave no verdict for, and the changes of the
-    sections' unchecked blocks (section id, problem; "" lifts it)."""
+    keys of claim units a check gave no verdict for, the changes of the
+    sections' unchecked blocks (section id, problem; "" lifts it), and the
+    items of the stage's notes that quote the post (a note settles at the
+    end of the run when the final post no longer has what it quotes,
+    :mod:`~scholar_lens.domain.quoted_notes`; a checkpoint saved without
+    them loads with none, and its notes stay as they are)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -89,6 +94,7 @@ class WriterState(BaseModel):
     )
     unanswered: list[tuple[str, str, list[str], str, str]] = Field(default_factory=list)
     unchecked: list[tuple[str, str]] = Field(default_factory=list)
+    quoted: list[QuotedNote] = Field(default_factory=list)
 
 
 class Checkpoint(BaseModel):
