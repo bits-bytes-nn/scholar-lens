@@ -2,6 +2,7 @@
 
 Notable changes, newest first. Undated entries predate November 2026. Design decisions are recorded in [docs/adr/](./docs/adr/) and measurement results in [eval/RESULTS.md](./eval/RESULTS.md).
 
+- 2026-12-20: a section's "still has" note that a later check run notes again unchanged is one note; eval/RESULTS.md section 22 compares a guide rerun after the review rounds (112 → 91 checklist items, $37.4).
 - 2026-12-20: "Secret scan" is a required check on main; the fold timing test measures CPU time (it failed on a loaded machine).
 - 2026-12-20: whole-repository review, round 2.
   - Guides: the guide prompt says what the names check requires of an excerpt in a usage or operations section (only names earlier blocks define or it imports). A checklist problem counts as reported only when a note shows it: within the note's five items and its 300-character cut (8 "Figure N" hits in one section had left 5 reported nowhere). An exact pin glued to its package name (`sglang==0.5`, `pkg~=1.2`, `pkg@0.6`) states no number; a range or comparison (`torch>=2.1`, `accuracy >= 0.95`, `p<=0.05`, `~= 3.5x`) does (inline code is not checked). A note whose whole checklist item is left out for the PR body's size limit still counts as reported (the result's `warnings` keep it); a code block the size cut leaves open is closed.
