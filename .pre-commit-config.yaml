@@ -1,0 +1,54 @@
+# The fast, deterministic part of the CI gate, before the commit instead of
+# after the push. Install once with `pre-commit install` (pre-commit is not a
+# project dependency: `pipx install pre-commit`). CI stays the source of
+# truth: mypy and the test suite are not hooks (scripts/check.sh runs them).
+repos:
+  # Through `poetry run`, i.e. the versions poetry.lock pins: the same
+  # binaries as CI.
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff check (poetry.lock version)
+        entry: poetry run ruff check --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: black
+        name: black (poetry.lock version)
+        entry: poetry run black --quiet
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: lint-imports
+        name: import contracts (lint-imports)
+        entry: poetry run lint-imports
+        language: system
+        types: [python]
+        pass_filenames: false
+        require_serial: true
+      - id: poetry-lock
+        name: poetry.lock matches pyproject.toml
+        entry: poetry check --lock
+        language: system
+        files: ^(pyproject\.toml|poetry\.lock)$
+        pass_filenames: false
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml
+        exclude: ^cdk\.out/
+      - id: check-json
+        exclude: ^cdk\.out/
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=2048]
+      - id: detect-private-key
+
+  # config.yaml and .env are gitignored and hold real addresses, ARNs and
+  # keys; a mis-added file is a leak. .gitleaksignore lists the known
+  # fixtures.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks

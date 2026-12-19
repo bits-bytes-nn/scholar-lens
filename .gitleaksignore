@@ -1,0 +1,17 @@
+# Findings gitleaks reports in the history that are not secrets, one
+# fingerprint (commit:file:rule:line) each: invented keys and tokens in test
+# fixtures, an evaluation judge's wording and a variable name.
+03a588a1eeb9a47380a3277db2aac2cb951a5a17:eval/runs/guide-evidence-v17/judge-guide-vllm-1.json:generic-api-key:260
+03a588a1eeb9a47380a3277db2aac2cb951a5a17:eval/runs/guide-evidence-v17/judge-guide-vllm-2.json:generic-api-key:254
+03a588a1eeb9a47380a3277db2aac2cb951a5a17:eval/runs/guide-evidence-v17/judge-guide-vllm-3.json:generic-api-key:248
+1f31eab4647a665b62dbad4e7140eee585fd9fe3:tests/unit/test_public_error.py:aws-access-token:45
+6818cda3184b33a433a236a2fdeb43b6d9d57e0d:tests/test_slack_bot.py:slack-app-token:68
+6818cda3184b33a433a236a2fdeb43b6d9d57e0d:tests/test_slack_bot.py:slack-app-token:76
+6818cda3184b33a433a236a2fdeb43b6d9d57e0d:tests/test_slack_bot.py:slack-app-token:80
+6818cda3184b33a433a236a2fdeb43b6d9d57e0d:tests/test_slack_bot.py:slack-app-token:85
+754880cc22b950899f4017c9e2d245717a560a41:scripts/deploy_infra.py:generic-api-key:523
+85ee5e78ab1d065063a0266f43be58a197333f59:scripts/deploy_infra.py:generic-api-key:470
+d424ae7796e8c6ae977f0cd27c57d27e4d1881d4:tests/unit/test_public_error.py:aws-access-token:59
+d424ae7796e8c6ae977f0cd27c57d27e4d1881d4:tests/unit/test_public_error.py:generic-api-key:65
+d424ae7796e8c6ae977f0cd27c57d27e4d1881d4:tests/unit/test_public_error.py:generic-api-key:69
+d582746ad74ae03ebd8743bf5f87e3f6bbaa0e00:tests/test_put_secrets.py:generic-api-key:27
