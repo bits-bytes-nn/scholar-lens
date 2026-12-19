@@ -42,6 +42,7 @@ from scholar_lens.application.post_engine import (
 from scholar_lens.domain.evidence import EvidenceLedger, SourceDocument
 from scholar_lens.domain.evidence_draft import free_numbers
 from scholar_lens.domain.prompts import survey_evidence as prompts
+from scholar_lens.domain.prompts.rules import KOREAN
 from scholar_lens.domain.specs.survey import REFERENCE_KINDS, SURVEY_SPEC
 from scholar_lens.domain.survey.evidence_post import (
     EvidenceOutline,
@@ -104,7 +105,7 @@ class EngineSettings:
 
     @property
     def korean(self) -> bool:
-        return self.language == "Korean"
+        return self.language == KOREAN
 
 
 @dataclass

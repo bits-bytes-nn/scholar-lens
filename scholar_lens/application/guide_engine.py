@@ -62,6 +62,7 @@ from scholar_lens.domain.guide.evidence_guide import (
 )
 from scholar_lens.domain.guide.sdk_index import SdkIndex, definitions_for
 from scholar_lens.domain.prompts import guide_evidence as prompts
+from scholar_lens.domain.prompts.rules import KOREAN
 from scholar_lens.domain.specs.guide import GUIDE_SPEC, TLDR_TITLE
 from scholar_lens.domain.verifiers import Problem, item_problems
 
@@ -120,7 +121,7 @@ class GuideSettings:
 
     @property
     def korean(self) -> bool:
-        return self.language == "Korean"
+        return self.language == KOREAN
 
 
 @dataclass

@@ -50,7 +50,9 @@ def test_unanalysed_figures_are_noted() -> None:
     assert _unanalysed_figure_notes(SimpleNamespace(figures=figures[1:])) == []  # type: ignore[arg-type]
 
 
-def test_unsourced_citations_reach_the_review_notes() -> None:
+def test_unsourced_citations_are_logged_not_noted(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     from scholar_lens.sections_engine.citation_summarizer import CitationSummarizer
     from scholar_lens.sections_engine.writers import _citation_notes
 
@@ -61,11 +63,14 @@ def test_unsourced_citations_reach_the_review_notes() -> None:
         llm_factory=FakeLLMFactory(),  # type: ignore[arg-type]
     )
     summarizer._source_cache = {"found": object(), "a": None, "b": None}  # type: ignore[dict-item]
-    notes = _citation_notes(summarizer)
-    assert len(notes) == 1 and notes[0].startswith("2 cited reference(s)")
-    assert "'a'" in notes[0] and "'found'" not in notes[0]
-    summarizer._source_cache = {"found": object()}  # type: ignore[dict-item]
-    assert _citation_notes(summarizer) == []
+    # Nothing to act on: the run's log names them, the PR does not.
+    with caplog.at_level("INFO", logger="scholar_lens.sections_engine.writers"):
+        assert _citation_notes(summarizer) == []
+    assert "2 cited reference(s) had no abstract" in caplog.text
+    assert "'a'" in caplog.text and "'found'" not in caplog.text
+    summarizer.failed = ["x"]
+    (note,) = _citation_notes(summarizer)
+    assert note.startswith("1 cited reference(s) failed to summarize")
 
 
 def test_code_note_only_when_a_given_repository_yielded_nothing() -> None:

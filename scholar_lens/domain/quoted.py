@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import re
 
-from scholar_lens.domain.markdown.math import fence_roles
+from scholar_lens.domain.markdown.math import fence_roles, inline_math_spans
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +116,12 @@ def reported_claims(lines: list[str]) -> list[str]:
     return kept
 
 
+def is_wrong(problem: str) -> bool:
+    """Whether a claim-check line says its sentence is wrong (the paper
+    contradicts it), not merely unsupported."""
+    return bool(_WRONG.search(problem))
+
+
 def fix_kept(
     before: list[str],
     after: list[str],
@@ -132,7 +138,7 @@ def fix_kept(
     which quote the new text."""
 
     def wrong(problems: list[str]) -> int:
-        return sum(bool(_WRONG.search(p)) for p in problems)
+        return sum(is_wrong(p) for p in problems)
 
     if wrong(after) > wrong(before):
         return False  # the fix made a claim the paper contradicts
@@ -161,17 +167,27 @@ def kept_problems(
     still in ``new`` word for word and the recheck did not report again (a
     second reading misses some it saw the first time)."""
     text = squash("\n".join(new.values()))
-    reported = [" ".join(disputed(p)).rstrip(".!?。 ") for p in after]
     kept = list(after)
     for problem in before:
         fragments = disputed(problem)
-        sentence = " ".join(fragments).rstrip(".!?。 ")
-        again = any(
-            sentence and r and (sentence in r or r in sentence) for r in reported
-        )
+        again = same_sentence_as_any(problem, after)
         if fragments and all(f in text for f in fragments) and not again:
             kept.append(problem)
     return kept
+
+
+def _disputed_sentence(problem: str) -> str:
+    return " ".join(disputed(problem)).rstrip(".!?。 ")
+
+
+def same_sentence_as_any(problem: str, others: list[str]) -> bool:
+    """Whether ``problem`` disputes the sentence one of ``others`` does (one
+    copied sentence holds the other's words)."""
+    sentence = _disputed_sentence(problem)
+    return bool(sentence) and any(
+        (other := _disputed_sentence(o)) and (sentence in other or other in sentence)
+        for o in others
+    )
 
 
 _SENTENCE_END = re.compile(r"(?<=[.!?。])\s+")
@@ -190,12 +206,23 @@ def locate_disputed(text: str, problem: str) -> tuple[str, str] | None:
     sentences of one prose line whose words hold every fragment the line
     copies. None when no prose line holds them all (headings, table rows,
     code and display math are not rewritten), or the run would split
-    emphasis; the sentence is then left as it is."""
+    emphasis, inline code or inline math (a price's ``$`` is prose, not a
+    math mark); the sentence is then left as it is."""
+    found = disputed_at(text, problem)
+    if found is None:
+        return None
+    row, _, sentence = found
+    return sentence, text.split("\n")[row]
+
+
+def disputed_at(text: str, problem: str) -> tuple[int, int, str] | None:
+    """Where :func:`locate_disputed`'s sentence is: ``(line index, offset in
+    that line, the sentence)``."""
     fragments = disputed(problem)
     if not fragments:
         return None
     lines = text.split("\n")
-    for line, role in zip(lines, fence_roles(lines), strict=True):
+    for row, (line, role) in enumerate(zip(lines, fence_roles(lines), strict=True)):
         stripped = line.strip()
         if (
             role != "prose"
@@ -206,14 +233,25 @@ def locate_disputed(text: str, problem: str) -> tuple[str, str] | None:
         prose = stripped[_LINE_PREFIX.match(stripped).end() :]  # type: ignore[union-attr]
         sentences = _SENTENCE_END.split(prose)
         for size in range(1, len(sentences) + 1):
-            for start in range(len(sentences) - size + 1):
-                span = " ".join(sentences[start : start + size])
+            for first in range(len(sentences) - size + 1):
+                span = " ".join(sentences[first : first + size])
                 if all(f in squash(span) for f in fragments) and span in line:
-                    # A span that splits emphasis, inline math or code is not
-                    # a sentence to replace on its own.
-                    balanced = all(
-                        span.count(mark) % 2 == 0 for mark in ("**", "$", "`")
-                    )
-                    return (span, line) if balanced else None
+                    start = line.index(span)
+                    if _splits_markup(line, start, start + len(span)):
+                        logger.info(
+                            "Disputed sentence splits emphasis, code or math; "
+                            "left as it is: %r",
+                            span[:120],
+                        )
+                        return None
+                    return row, start, span
         return None
     return None
+
+
+def _splits_markup(line: str, start: int, end: int) -> bool:
+    """Whether ``line[start:end]`` splits emphasis, inline code or inline
+    math: such a span is not a sentence to replace on its own."""
+    if any(line[start:end].count(mark) % 2 for mark in ("**", "`")):
+        return True
+    return any(a < start < b or a < end < b for a, b in inline_math_spans(line))

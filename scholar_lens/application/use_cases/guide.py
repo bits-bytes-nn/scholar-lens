@@ -67,6 +67,7 @@ from scholar_lens.domain.markdown.lint import (
 )
 from scholar_lens.domain.post_format import build_post_meta, cut_title, format_guide
 from scholar_lens.domain.post_names import slugify, title_slug
+from scholar_lens.domain.prompts.rules import KOREAN
 from scholar_lens.domain.publishing import PublishRequest, build_pr_body
 from scholar_lens.domain.research import PageContent, ResearchCorpus, page_key
 from scholar_lens.domain.sources import (
@@ -180,7 +181,7 @@ async def run_guide(
     document = guide_document(
         format_guide(github, guide, meta=meta),
         guide,
-        korean=context.config.output_language == "Korean",
+        korean=context.config.output_language == KOREAN,
     )
     publish_request = _build_publish_request(
         guide, work_dir, document, branch_id=branch_id

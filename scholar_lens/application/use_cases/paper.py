@@ -40,6 +40,7 @@ from scholar_lens.domain.post_format import (
     paper_post_meta,
 )
 from scholar_lens.domain.post_names import title_slug
+from scholar_lens.domain.prompts.rules import KOREAN
 from scholar_lens.domain.publishing import PublishRequest, build_pr_body
 from scholar_lens.domain.tags import controlled_tag_notes, unsupported_tags
 from scholar_lens.domain.validation import (
@@ -148,7 +149,7 @@ async def run_paper(
             document,
             _figure_captions(paper),
             paper.title,
-            korean=context.config.output_language == "Korean",
+            korean=context.config.output_language == KOREAN,
         )
         publish_request = _build_publish_request(
             paper,

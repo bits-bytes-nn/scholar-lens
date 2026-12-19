@@ -49,6 +49,7 @@ from scholar_lens.domain.markdown.lint import drop_unknown_images, fill_image_al
 from scholar_lens.domain.markdown.math import has_math, normalize_math
 from scholar_lens.domain.post_format import build_post_meta, render_front_matter
 from scholar_lens.domain.post_names import title_slug
+from scholar_lens.domain.prompts.rules import KOREAN
 from scholar_lens.domain.publishing import PublishRequest, build_pr_body
 from scholar_lens.domain.survey.plan import (
     PlanPaper,
@@ -300,7 +301,7 @@ def survey_body(survey: Survey, language: str) -> tuple[str, list[str]]:
     owners = {url: papers[paper_id] for url, (paper_id, _) in owned.items()}
     captions = {url: caption for url, (_, caption) in owned.items()}
     body = drop_unknown_images(body, set(owners))
-    body = fill_image_alts(body, captions, survey.title, korean=language == "Korean")
+    body = fill_image_alts(body, captions, survey.title, korean=language == KOREAN)
     body = credit_figures(body, owners, language)
     notes = []
     if unknown:

@@ -255,3 +255,49 @@ def test_the_locator_leaves_line_markup_out_or_skips_the_line(
 
     found = locate_disputed(line, "- GEPA는 9.2배 짧았습니다. || wrong: 7.5배")
     assert (found[0] if found else None) == expected
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "API 비용은 $86였고 GEPA는 9.2배 짧았습니다.",
+        "API 비용은 $86와 $120였고 GEPA는 9.2배 짧았습니다.",
+    ],
+)
+def test_a_price_does_not_stop_the_locator(line: str) -> None:
+    # A price's `$` is prose: an odd count, or two prices around the
+    # sentence, is no split inline math.
+    from scholar_lens.domain.quoted import locate_disputed
+
+    problem = f"- {line} || wrong: 7.5배"
+    assert locate_disputed(line, problem) == (line, line)
+    second = f"앞 문장입니다. {line}"
+    assert locate_disputed(second, problem) == (line, second)
+
+
+def test_a_sentence_between_two_prices_is_located() -> None:
+    from scholar_lens.domain.quoted import locate_disputed
+
+    line = "비용은 $86입니다. GEPA는 9.2배 짧았습니다. 다른 비용은 $120입니다."
+    found = locate_disputed(line, "- GEPA는 9.2배 짧았습니다. || wrong: 7.5배")
+    assert found == ("GEPA는 9.2배 짧았습니다.", line)
+
+
+def test_an_unlocated_split_sentence_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from scholar_lens.domain.quoted import locate_disputed
+
+    with caplog.at_level("INFO", logger="scholar_lens.domain.quoted"):
+        found = locate_disputed(
+            "성능이 $x. y$ GEPA는 9.2배 짧았습니다.",
+            "- GEPA는 9.2배 짧았습니다. || wrong: 7.5배",
+        )
+    assert found is None and "splits emphasis, code or math" in caplog.text
+
+
+def test_wrong_is_told_from_unsupported() -> None:
+    from scholar_lens.domain.quoted import is_wrong
+
+    assert is_wrong("- A는 B입니다. || wrong: C")
+    assert not is_wrong("- A는 B입니다. || unsupported: 근거 없음")
