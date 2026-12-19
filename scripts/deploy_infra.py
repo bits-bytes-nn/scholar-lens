@@ -6,6 +6,7 @@ the CloudFormation template; secrets are written to SSM separately by
 """
 
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -32,6 +33,9 @@ from aws_cdk import (
 )
 from aws_cdk import (
     aws_budgets as budgets,
+)
+from aws_cdk import (
+    aws_ce as ce,
 )
 from aws_cdk import (
     aws_cloudwatch as cloudwatch,
@@ -169,11 +173,13 @@ class PaperReviewStack(Stack):
         self._create_budget()
 
     def _create_budget(self) -> None:
-        """A monthly cost budget over everything tagged with the project
-        (``ProjectName``, a cost allocation tag): Bedrock calls of local runs
-        too, which send no metric to the hourly alarm. Alerts e-mail the
-        configured address at 80% and 100% of actual spend and at a forecast
-        over 100%. Without an amount or an address there is no budget."""
+        """A monthly cost budget and a cost anomaly monitor over everything
+        tagged with the project (``ProjectName``, a cost allocation tag):
+        Bedrock calls of local runs too, which send no metric to the hourly
+        alarm. The budget e-mails the configured address at 80% and 100% of
+        actual spend and at a forecast over 100%; the monitor e-mails a daily
+        digest of anomalies worth a day of the budget or more. Without an
+        amount or an address there is neither."""
         if not (self.monthly_budget_usd and self.email_address):
             return
         subscriber = budgets.CfnBudget.SubscriberProperty(
@@ -207,6 +213,36 @@ class PaperReviewStack(Stack):
                     ("FORECASTED", 100),
                 )
             ],
+        )
+        monitor = ce.CfnAnomalyMonitor(
+            self,
+            "CostAnomalyMonitor",
+            monitor_name=self._get_resource_name("cost-anomaly"),
+            monitor_type="CUSTOM",
+            monitor_specification=json.dumps(
+                {"Tags": {"Key": "ProjectName", "Values": [self.project_name]}}
+            ),
+        )
+        ce.CfnAnomalySubscription(
+            self,
+            "CostAnomalySubscription",
+            subscription_name=self._get_resource_name("cost-anomaly"),
+            frequency="DAILY",
+            monitor_arn_list=[monitor.attr_monitor_arn],
+            subscribers=[
+                ce.CfnAnomalySubscription.SubscriberProperty(
+                    type="EMAIL", address=self.email_address
+                )
+            ],
+            threshold_expression=json.dumps(
+                {
+                    "Dimensions": {
+                        "Key": "ANOMALY_TOTAL_IMPACT_ABSOLUTE",
+                        "MatchOptions": ["GREATER_THAN_OR_EQUAL"],
+                        "Values": [str(round(self.monthly_budget_usd / 30, 2))],
+                    }
+                }
+            ),
         )
 
     def _get_resource_name(self, suffix: str) -> str:

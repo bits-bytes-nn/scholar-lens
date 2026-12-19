@@ -16,7 +16,7 @@ resources:
   vpc_id:
   subnet_ids:
   email_address:                   # SNS notifications (success and failure)
-  monthly_budget_usd:              # AWS Budget on the ProjectName tag (local runs too), alerts to email_address; empty: none
+  monthly_budget_usd:              # AWS Budget and cost anomaly monitor on the ProjectName tag (local runs too), alerts to email_address; empty: none
   github:
     enabled: false
     repo_name:                     # owner/owner.github.io

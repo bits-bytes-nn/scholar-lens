@@ -131,8 +131,9 @@ class Resources(_Section):
     vpc_id: str | None = Field(default=None)
     subnet_ids: list[str] | None = Field(default=None)
     email_address: EmailStr | None = Field(default=None)
-    # Monthly cost budget (USD) over everything tagged with the project, local
-    # runs' Bedrock calls included; alerts go to email_address. None: none.
+    # Monthly cost budget (USD) and a cost anomaly monitor over everything
+    # tagged with the project, local runs' Bedrock calls included; alerts go
+    # to email_address. None: neither.
     monthly_budget_usd: float | None = Field(default=None, gt=0)
     github: Github = Field(default_factory=Github)
 

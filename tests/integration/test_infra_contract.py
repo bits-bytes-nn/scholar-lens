@@ -691,6 +691,45 @@ def test_a_monthly_budget_covers_the_project_tag() -> None:
     assert budgets(email_address="a@example.com") == []  # no amount
 
 
+def test_a_cost_anomaly_monitor_watches_the_project_tag() -> None:
+    import json
+
+    import aws_cdk as core
+    from aws_cdk.assertions import Template
+
+    from scripts.deploy_infra import PaperReviewStack
+
+    def template(**kw: object) -> Template:
+        app = core.App()
+        return Template.from_stack(
+            PaperReviewStack(
+                app,
+                "S",
+                project_name="lens",
+                s3_bucket_name="b",
+                s3_prefix="p",
+                cost_alarm_usd=120,
+                env=core.Environment(account="123456789012", region="ap-northeast-2"),
+                **kw,  # type: ignore[arg-type]
+            )
+        )
+
+    t = template(monthly_budget_usd=300, email_address="a@example.com")
+    (monitor,) = t.find_resources("AWS::CE::AnomalyMonitor").values()
+    assert json.loads(monitor["Properties"]["MonitorSpecification"]) == {
+        "Tags": {"Key": "ProjectName", "Values": ["lens"]}
+    }
+    (sub,) = t.find_resources("AWS::CE::AnomalySubscription").values()
+    threshold = json.loads(sub["Properties"]["ThresholdExpression"])
+    assert threshold["Dimensions"]["Values"] == ["10.0"]  # a day of the budget
+    assert sub["Properties"]["Subscribers"] == [
+        {"Type": "EMAIL", "Address": "a@example.com"}
+    ]
+    assert not template(monthly_budget_usd=300).find_resources(
+        "AWS::CE::AnomalyMonitor"
+    )
+
+
 def test_the_stack_tags_the_gpt_models_the_config_uses() -> None:
     from scholar_lens.configs import Config
     from scripts.deploy_infra import configured_system_profiles
