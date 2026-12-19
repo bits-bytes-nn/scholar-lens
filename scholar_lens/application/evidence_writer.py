@@ -1122,17 +1122,13 @@ class EvidenceWriter:
             self.checked[id(section)] = checks
         # The review runs once; its problems stand until a fix made for them
         # is taken (the claims and code are checked again below).
-        unaddressed: list[tuple[str, str]] = []
+        unaddressed: list[str] = []
         for round_ in range(self.max_fix_rounds + 1):
             code = verifiers.run(draft)
             claims = await self.check_claims(draft, ledger, own, earlier)
             review = await self.review(draft, review_context) if round_ == 0 else []
             unaddressed += review
-            issues = (
-                messages(code)
-                + [f"{v}: {s}" for s, v in claims]
-                + [problem for problem, _ in review]
-            )
+            issues = messages(code) + [f"{v}: {s}" for s, v in claims] + review
             if not issues or round_ == self.max_fix_rounds:
                 break
             revision = await self._fix(
@@ -1151,10 +1147,12 @@ class EvidenceWriter:
             draft = revision.text
             unaddressed = []
         if unaddressed:
-            self._note_quoting(
-                f"Section '{_named(draft, title)}': review problems no fix addressed: ",
-                [(problem[:200], quote) for problem, quote in unaddressed],
-                draft,
+            # Not settled against the final post: nothing checks a review
+            # problem again, and a later fix may reword its sentence and
+            # leave the problem.
+            self.notes.append(
+                f"Section '{_named(draft, title)}': review problems no fix addressed: "
+                + " | ".join(i[:200] for i in unaddressed[:5])
             )
         draft = await self._settle(
             draft,
@@ -1350,12 +1348,12 @@ class EvidenceWriter:
                     mended, again, title=title, checks=checks
                 )
             return mended
-        self._note_quoting(
+        # Not settled against the final post: an orphan is found on a
+        # deletion only, and a later fix may reword it and leave the gap.
+        self.notes.append(
             f"Section '{_named(draft, title)}': deleting unsupported sentences left "
-            f"{COUNT} passage(s) that may depend on the removed text; mend them by "
-            "hand: ",
-            [(f"{o.kind}: {clip(o.text, 200)}", o.text) for o in live],
-            draft,
+            f"{len(live)} passage(s) that may depend on the removed text; mend them "
+            "by hand: " + " | ".join(f"{o.kind}: {clip(o.text, 200)}" for o in live[:5])
         )
         return draft
 
@@ -1949,11 +1947,10 @@ class EvidenceWriter:
                 )
             return None
 
-    async def review(self, draft: str, context: str) -> list[tuple[str, str]]:
-        """The section review's located reader problems, each with the
-        sentence it quotes. A review that gives no valid answer blocks the
-        post, as a failed claim check does: the section would go out
-        unreviewed."""
+    async def review(self, draft: str, context: str) -> list[str]:
+        """The section review's located reader problems. A review that gives
+        no valid answer blocks the post, as a failed claim check does: the
+        section would go out unreviewed."""
         with usage_stage("review"):
             review = await self._evaluated(
                 f"the review of '{section_heading(draft) or 'a section'}'",
@@ -1967,6 +1964,5 @@ class EvidenceWriter:
         if review is None:
             return []
         return [
-            (f"{i.category}: {i.fix} — in: {i.sentence[:200]}", i.sentence)
-            for i in review.issues
+            f"{i.category}: {i.fix} — in: {i.sentence[:200]}" for i in review.issues
         ]

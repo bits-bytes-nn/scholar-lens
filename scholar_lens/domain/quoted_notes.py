@@ -1,10 +1,11 @@
 """PR notes that name passages of the post (docs/design.md, 4.5).
 
 A note made while a section is written ("check these sentences", "the
-review problem in this sentence no fix addressed", "the section still has
-this slip") names a passage of the post as it stood then. A later fix may
-rewrite or delete the passage, and the note would stay on the checklist
-for a problem the post no longer has. Such a note carries its items with
+section still has this slip") names a passage of the post as it stood then.
+A later fix may rewrite or delete the passage, and the note would stay on
+the checklist for a problem the post no longer has. Only notes whose items
+code checks again quote (a review problem or an orphan, found once, does
+not: a reworded sentence may keep it). Such a note carries its items with
 the passage each quotes (:class:`QuotedNote`), and the run's final notes
 keep only the items whose passage the final post still has
 (:func:`settle_notes`): a note with none left goes, the others are shown

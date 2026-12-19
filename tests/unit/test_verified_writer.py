@@ -1009,9 +1009,9 @@ def test_a_mend_that_is_not_taken_names_the_orphan_on_the_checklist() -> None:
     assert _PREMISE not in out and _CONCLUSION in out
     (note,) = [n for n in writer.notes if "may depend on the removed text" in n]
     assert "continues" in note and "33.3" in note
-    # The note quotes the passage: it settles once the final post lost it.
-    assert writer.final_notes(out) == writer.notes
-    assert note not in writer.final_notes(out.replace(_CONCLUSION, ""))
+    # Nothing finds the orphan again: a later fix that rewords or drops
+    # it does not settle the note.
+    assert note in writer.final_notes(out.replace(_CONCLUSION, ""))
 
 
 def test_a_mended_sentence_still_unsupported_is_deleted_without_a_second_mend() -> None:
@@ -1028,27 +1028,37 @@ def test_a_mended_sentence_still_unsupported_is_deleted_without_a_second_mend() 
 # ---- notes that quote the post ----------------------------------------------------
 
 
-def test_a_review_note_settles_when_a_later_fix_removes_its_sentence() -> None:
+def test_a_review_note_stays_when_a_later_fix_rewords_its_sentence() -> None:
+    # Nothing checks a review problem again: a reworded sentence may keep it.
     sentences = _sentences(5)
     writer = _writer(_Reviewed(sentences[0], []))
     md = _verify(writer, _section(sentences), verifiers=VerifierSet((_subheadings,)))
     (note,) = [n for n in writer.notes if "review problems no fix addressed" in n]
-    assert writer.final_notes(md) == writer.notes
-    # A whole-post fix rewrote the sentence the review named.
     final = md.replace(sentences[0], "고친 문장은 캐시를 씁니다 [[E1]].")
-    assert note not in writer.final_notes(final)
+    assert note in writer.final_notes(final)
+
+
+def _slip_on(target: str) -> Callable[[str], list[Problem]]:
+    def flagged(markdown: str) -> list[Problem]:
+        return (
+            [Problem("slip", f"a slip: {target}", target)] if target in markdown else []
+        ) + [Problem("short", "too short")]
+
+    return flagged
 
 
 def test_quoted_notes_settle_the_same_after_a_checkpoint_replay() -> None:
     sentences = _sentences(5)
-    whole = _writer(_Reviewed(sentences[0], []))
+    whole = _writer(Model())
     mark = whole.state_mark()
-    md = _verify(whole, _section(sentences), verifiers=VerifierSet((_subheadings,)))
+    md = _verify(
+        whole, _section(sentences), verifiers=VerifierSet((_slip_on(sentences[2]),))
+    )
     state = WriterState.model_validate(whole.state_since(mark).model_dump(mode="json"))
     assert state.quoted
     resumed = _writer(Model())
     resumed.replay_state(state)
-    final = md.replace(sentences[0], "")
+    final = md.replace(sentences[2], "")
     assert resumed.final_notes(final) == whole.final_notes(final)
     assert resumed.final_notes(md) == whole.notes
 
@@ -1056,14 +1066,10 @@ def test_quoted_notes_settle_the_same_after_a_checkpoint_replay() -> None:
 def test_still_has_notes_carry_the_passage_each_problem_quotes() -> None:
     sentences = _sentences(5)
     target = sentences[2]
-
-    def flagged(markdown: str) -> list[Problem]:
-        return (
-            [Problem("slip", f"a slip: {target}", target)] if target in markdown else []
-        ) + [Problem("short", "too short")]
-
     writer = _writer(Model())
-    md = _verify(writer, _section(sentences), verifiers=VerifierSet((flagged,)))
+    md = _verify(
+        writer, _section(sentences), verifiers=VerifierSet((_slip_on(target),))
+    )
     (note,) = [n for n in writer.notes if "still has" in n]
     assert "a slip" in note and "too short" in note
     (settled,) = [

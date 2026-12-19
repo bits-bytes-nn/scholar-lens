@@ -240,21 +240,21 @@ def syntax_problems(markdown: str) -> list[Problem]:
     whether or not the section is run (:func:`_code_findings` reads the
     runnable sections only). A REPL or notebook block and a block marked
     as an excerpt (:data:`EXCERPT_MARKER`) are left out; ``...``
-    placeholders parse. Each problem quotes the block's first line, so a
-    fix that leaves the same fault in a rewritten block adds none."""
+    placeholders parse. Each problem quotes the block's first line and
+    leaves out the parser's reason, so a fix that leaves a fault in a
+    rewritten or partly repaired block adds none."""
     out = []
     for block in python_blocks(markdown):
         if _session_code(block) is not None or is_excerpt(block):
             continue
         try:
             ast.parse(block)
-        except (SyntaxError, ValueError) as e:
-            reason = e.msg if isinstance(e, SyntaxError) else str(e)
+        except (SyntaxError, ValueError):
             first = next(ln.strip() for ln in block.split("\n") if ln.strip())
             out.append(
                 Problem(
                     SYNTAX_PROBLEM,
-                    f"a python block does not parse ({reason}); make it valid "
+                    "a python block does not parse; make it valid "
                     "Python, or mark a signature or fragment as an excerpt (its "
                     f"first line `{EXCERPT_MARKER}`): {first[:120]}",
                     first[:120],
