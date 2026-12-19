@@ -100,8 +100,12 @@ class LocalPaths(str, Enum):
 
 
 class S3Paths(AutoNamedEnum):
+    # Under POSTS: a --no-pr run's post, request and images, one folder per
+    # run (see domain/publishing.py::s3_post_folder).
+    DRAFTS = auto()
     GUIDES = auto()
     POSTS = auto()
+    REJECTED = auto()
     RESULTS = auto()
     SURVEYS = auto()
     TRANSLATION_GUIDELINE = auto()

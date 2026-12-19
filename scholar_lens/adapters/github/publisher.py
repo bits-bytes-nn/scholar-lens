@@ -31,7 +31,9 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
 
 import httpx
-from github import Auth, Github, GithubRetry
+import requests
+import urllib3.exceptions
+from github import Auth, Github, GithubException, GithubRetry
 
 from scholar_lens.adapters.aws.storage import S3Handler, S3OperationError
 from scholar_lens.adapters.conventions_file import load_local_conventions
@@ -52,7 +54,7 @@ from scholar_lens.adapters.http.rate_limit import (
 )
 from scholar_lens.adapters.http.url_guard import UnsafeUrlError, assert_url_is_public
 from scholar_lens.adapters.retry import is_transient_error
-from scholar_lens.domain.constants import AppConstants, EnvVars, LocalPaths, S3Paths
+from scholar_lens.domain.constants import AppConstants, EnvVars, LocalPaths
 from scholar_lens.domain.conventions import BlogPost, PostConventions
 from scholar_lens.domain.ids import ARXIV_ID_BODY, is_arxiv_host
 from scholar_lens.domain.markdown.front_matter import split_front_matter_text
@@ -67,7 +69,6 @@ from scholar_lens.domain.post_names import post_slug, same_post
 from scholar_lens.domain.prompt_safety import strip_defanging
 from scholar_lens.domain.publishing import (
     BLOG_IMAGES_DIR,
-    REJECTED_IMAGES_DIRNAME,
     REJECTED_SUFFIX,
     VIOLATIONS_OPENING,
     PublishError,
@@ -75,6 +76,9 @@ from scholar_lens.domain.publishing import (
     SavedPublishRequest,
     is_post_file,
     request_name,
+    s3_images_folder,
+    s3_post_folder,
+    s3_rejected_folder,
 )
 from scholar_lens.domain.validation import PostValidationError, validate_post
 
@@ -117,6 +121,14 @@ _GITHUB_MAX_RETRIES = 3
 # A primary rate limit is waited out only this long (PyGithub's default waits
 # until the reset, up to an hour per retry).
 _GITHUB_MAX_RATE_LIMIT_WAIT_SECONDS = 120
+# The GitHub API's own failures (an error response, the network, retries
+# used up): reported as a PublishError. Anything else is a bug and keeps its
+# traceback.
+_GITHUB_ERRORS: tuple[type[Exception], ...] = (
+    GithubException,
+    requests.RequestException,
+    urllib3.exceptions.HTTPError,
+)
 
 
 class _CappedGithubRetry(GithubRetry):
@@ -631,7 +643,7 @@ class Publisher:
         failed copy must not hide why the post was rejected."""
         if not (error.rejected_path and self.s3_handler):
             return
-        key = f"{self.s3_prefix}/rejected".lstrip("/")
+        key = s3_rejected_folder(self.s3_prefix)
         path = Path(error.rejected_path)
         try:
             await self.s3_handler.upload_file_async(path, key)
@@ -642,7 +654,7 @@ class Publisher:
                 await asyncio.to_thread(
                     self.s3_handler.upload_directory,
                     staged,
-                    f"{key}/{REJECTED_IMAGES_DIRNAME}/{request.slug}",
+                    s3_images_folder(self.s3_prefix, key, request.slug),
                 )
         except Exception as upload_error:  # noqa: BLE001
             logger.warning("Could not copy the rejected post: %s", upload_error)
@@ -664,11 +676,13 @@ class Publisher:
     async def _upload_to_s3(
         self, request: PublishRequest, markdown_path: Path
     ) -> str | None:
+        """Upload the post, its request and its images: to ``posts/`` and
+        the blog's ``assets/images/``, or for a draft (``request.draft_id``,
+        a run that opens no PR) all to its own draft folder."""
         if not self.s3_handler:
             return None
-        prefix = self.s3_prefix or ""
-        posts_key = f"{prefix}/{S3Paths.POSTS.value}".lstrip("/")
-        images_key = f"{prefix}/{BLOG_IMAGES_DIR}".lstrip("/")
+        posts_key = s3_post_folder(self.s3_prefix, request.draft_id)
+        images_key = s3_images_folder(self.s3_prefix, posts_key, request.slug)
         await self.s3_handler.upload_file_async(markdown_path, posts_key)
         await self._copy_request(posts_key, markdown_path)
 
@@ -681,12 +695,15 @@ class Publisher:
 
     async def create_pull_request(
         self, request: PublishRequest, markdown_path: Path
-    ) -> str:
+    ) -> str | None:
         """Commit the post (+ images) to ``<branch_prefix>/<branch_id>`` and
-        return the URL of its open PR, creating or updating the PR as needed.
+        return the URL of its open PR, creating or updating the PR as needed;
+        None when the base branch already has this exact post (nothing to
+        propose).
 
         Re-running the same artifact updates the same branch and PR. Raises
-        :class:`PublishError` on any failure; the token never appears in it.
+        :class:`PublishError` when GitHub refuses or cannot be reached; the
+        token never appears in it.
         """
         # PyGithub is blocking HTTP; keep it off the event loop.
         return await asyncio.to_thread(
@@ -697,8 +714,9 @@ class Publisher:
         )
 
     def _with_repo[T](self, action: Callable[[Repository], T]) -> T:
-        """``action`` on the blog repository; any failure is a
-        :class:`PublishError` without the token in it."""
+        """``action`` on the blog repository; a GitHub API or network
+        failure is a :class:`PublishError` without the token in it. Any
+        other exception (a bug) propagates as it is, with its traceback."""
         repo_name = self.github_config.repo_name
         if not repo_name:
             raise PublishError("resources.github.repo_name is not configured.")
@@ -719,9 +737,7 @@ class Publisher:
         )
         try:
             return action(client.get_repo(repo_name))
-        except PublishError:
-            raise
-        except Exception as e:
+        except _GITHUB_ERRORS as e:
             raise PublishError(str(self._redact_token(e, token))) from None
         finally:
             client.close()

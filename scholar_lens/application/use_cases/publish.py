@@ -22,12 +22,10 @@ from scholar_lens.application.run import PipelineOutcome, RunContext, publish_ar
 from scholar_lens.domain.jobs import ArtifactKind
 from scholar_lens.domain.publishing import (
     BLOG_IMAGE_REF,
-    BLOG_IMAGES_DIR,
-    REJECTED_IMAGES_DIRNAME,
-    REJECTED_SUFFIX,
     PublishRequest,
     SavedPublishRequest,
     request_name,
+    s3_images_folder,
     without_violations,
 )
 
@@ -132,23 +130,20 @@ def _from_s3(context: RunContext, uri: str) -> PublishRequest:
     work_dir = context.papers_dir / Path(saved.work_dir).name
     files.make_dir(str(work_dir))
     request = saved.request(without_violations(markdown), work_dir)
-    request.review_notes += _fetch_images(files, bucket, key, scope, request)
+    request.review_notes += _fetch_images(files, bucket, key, prefix, request)
     return request
 
 
 def _fetch_images(
-    files: Files, bucket: str, key: str, scope: str, request: PublishRequest
+    files: Files, bucket: str, key: str, s3_prefix: str, request: PublishRequest
 ) -> list[str]:
     """The post's localized images, copied from S3 into its staging folder
     (where the publisher keeps the images the post shows): a rejected post's
-    from ``rejected/blog-images/<slug>/``, a saved post's from the uploaded
-    blog images. Returns a review note naming any that are not there."""
-    folder = key.rpartition("/")[0]
-    source = (
-        f"{folder}/{REJECTED_IMAGES_DIRNAME}/{request.slug}"
-        if key.endswith(REJECTED_SUFFIX)
-        else f"{scope}{BLOG_IMAGES_DIR}"
-    ).lstrip("/")
+    from ``rejected/blog-images/<slug>/``, a draft's (a ``--no-pr`` run's)
+    from its folder's ``blog-images/<slug>/``, a saved post's from the
+    uploaded blog images (:func:`s3_images_folder`). Returns a review note
+    naming any that are not there."""
+    source = s3_images_folder(s3_prefix, key.rpartition("/")[0], request.slug)
     names = sorted(
         {
             name

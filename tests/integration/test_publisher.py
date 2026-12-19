@@ -14,6 +14,8 @@ from typing import Any
 import boto3
 import httpx
 import pytest
+import requests
+import urllib3.exceptions
 from github import GithubException, InputGitAuthor
 from moto import mock_aws
 from PIL import Image
@@ -30,7 +32,12 @@ from scholar_lens.configs import Github
 from scholar_lens.domain.conventions import BlogPost
 from scholar_lens.domain.post_names import slugify
 from scholar_lens.domain.publishing import (
+    PR_BODY_BEGIN,
+    PR_BODY_END,
+    PR_BODY_MAX_CHARS,
+    PREVIOUS_DESCRIPTION,
     VIOLATIONS_OPENING,
+    KeptPrText,
     PublishError,
     PublishRequest,
     build_pr_body,
@@ -801,7 +808,9 @@ class TestBlogBranchSync:
         assert files["assets/images/my-guide-1.png"] == PNG  # flat blog layout
         assert files["assets/images/my-guide-2.jpg"] == JPEG
         assert files["README.md"] == b"blog"  # base content kept
-        assert repo.pulls[0].body.endswith("- [ ] Check the tags")
+        body = repo.pulls[0].body
+        assert body.startswith(f"{PR_BODY_BEGIN}\nbody")
+        assert body.endswith(f"- [ ] Check the tags\n{PR_BODY_END}")
         identity = repo.commits[repo.refs[_BRANCH]][2]
         assert identity["author"]._identity == {
             "name": "Bot",
@@ -1433,12 +1442,11 @@ class TestBlogBranchSync:
                 _request(tmp_path), _post(tmp_path, "2026-10-11-my-guide")
             )
 
-    def test_already_published_unchanged_raises(self, tmp_path: Path) -> None:
+    def test_already_published_unchanged_is_no_pr(self, tmp_path: Path) -> None:
         md = _post(tmp_path, "2026-10-11-my-guide")
         repo = FakeRepo({"_posts/2026-10-11-my-guide.md": b"# Post\n"})
-        with pytest.raises(PublishError, match="already contains this post"):
-            BlogBranchSync(repo, _CONFIG).sync(_request(tmp_path), md)
-        assert repo.pulls == []
+        assert BlogBranchSync(repo, _CONFIG).sync(_request(tmp_path), md) is None
+        assert repo.pulls == [] and _BRANCH not in repo.refs
 
     def test_without_email_github_picks_the_identity(self, tmp_path: Path) -> None:
         repo = FakeRepo({})
@@ -1448,6 +1456,109 @@ class TestBlogBranchSync:
         )
         branch = f"heads/{config.branch_prefix}/my-guide"
         assert repo.commits[repo.refs[branch]][2] == {}
+
+
+class TestPullRequestBody:
+    """A rerun replaces only the generated part of the PR body: a person's
+    text around it and their ticks stay."""
+
+    def _rerun(self, tmp_path: Path, edited_body: str, **request: Any) -> str:
+        repo = FakeRepo({"README.md": b"blog"})
+        sync = BlogBranchSync(repo, _CONFIG)
+        md = _post(tmp_path, "2026-10-11-my-guide")
+        first = _request(tmp_path)
+        first.validation_warnings = ["Check the tags", "Check the cover"]
+        sync.sync(first, md)
+        repo.pulls[0].body = edited_body
+        md.write_text("# Post v2\n", encoding="utf-8")
+        second = _request(tmp_path, **request)
+        second.validation_warnings = ["Check the tags", "Check the title"]
+        sync.sync(second, md)
+        return repo.pulls[0].body
+
+    def test_hand_section_and_ticks_survive_a_rerun(self, tmp_path: Path) -> None:
+        repo = FakeRepo({"README.md": b"blog"})
+        BlogBranchSync(repo, _CONFIG).sync(
+            _request(tmp_path), _post(tmp_path, "2026-10-11-my-guide")
+        )
+        generated = repo.pulls[0].body
+        edited = (
+            "Owner's intro.\n\n"
+            + generated.replace("- [ ] Check", "- [x] Check")
+            + "\n\n### Hand fixes\n- fixed the caption of Figure 2\n"
+        )
+        body = self._rerun(tmp_path, edited, pr_body="new body")
+
+        assert body.startswith(f"Owner's intro.\n\n{PR_BODY_BEGIN}\nnew body")
+        assert body.endswith("### Hand fixes\n- fixed the caption of Figure 2\n")
+        assert body.count(PR_BODY_BEGIN) == 1 and body.count(PR_BODY_END) == 1
+
+    def test_ticks_carry_over_only_to_unchanged_items(self, tmp_path: Path) -> None:
+        repo = FakeRepo({"README.md": b"blog"})
+        sync = BlogBranchSync(repo, _CONFIG)
+        md = _post(tmp_path, "2026-10-11-my-guide")
+        first = _request(tmp_path)
+        first.validation_warnings = ["Check the tags", "Check the cover"]
+        sync.sync(first, md)
+        # GitHub's web editor saves CRLF line ends.
+        repo.pulls[0].body = (
+            repo.pulls[0].body.replace("- [ ] Check", "- [x] Check")
+        ).replace("\n", "\r\n")
+        md.write_text("# Post v2\n", encoding="utf-8")
+        second = _request(tmp_path)
+        second.validation_warnings = ["Check the tags", "Check the title"]
+        sync.sync(second, md)
+
+        body = repo.pulls[0].body
+        assert "- [x] Check the tags" in body
+        assert "- [ ] Check the title" in body  # new: not ticked
+        assert "Check the cover" not in body  # gone with the generated part
+
+    def test_a_body_without_markers_is_kept_below(self, tmp_path: Path) -> None:
+        legacy = (
+            "This PR adds an AI-generated technical guide: **My Guide**\n\n"
+            "### Review checklist\n- [x] Check the tags\n- [ ] Check the cover"
+            "\n\n### Hand fixes\n- fixed a typo\n"
+        )
+        body = self._rerun(tmp_path, legacy)
+
+        new_part, _, kept = body.partition(PR_BODY_END)
+        assert new_part.startswith(PR_BODY_BEGIN)
+        assert "- [x] Check the tags" in new_part  # the tick carried over
+        assert kept.startswith(f"\n\n{PREVIOUS_DESCRIPTION}\n\n")
+        assert legacy.strip("\n") in kept  # nothing of the old body is lost
+        # The next rerun finds one marked part and keeps the old text as is.
+        assert KeptPrText.of(body).after == kept
+
+    def test_the_whole_body_stays_under_the_limit(self, tmp_path: Path) -> None:
+        huge_hand_text = "\n\n### Hand fixes\n" + "z" * PR_BODY_MAX_CHARS
+        repo = FakeRepo({"README.md": b"blog"})
+        BlogBranchSync(repo, _CONFIG).sync(
+            _request(tmp_path), _post(tmp_path, "2026-10-11-my-guide")
+        )
+        edited = repo.pulls[0].body + huge_hand_text
+        body = self._rerun(tmp_path, edited, blocking=["keep me"])
+
+        assert len(body) <= PR_BODY_MAX_CHARS
+        assert "- [ ] keep me" in body  # the generated part is whole
+        assert body.count(PR_BODY_END) == 1
+        assert "### Hand fixes\nzzz" in body and "was cut" in body
+
+    def test_a_retried_create_keeps_the_body_it_finds(self, tmp_path: Path) -> None:
+        repo = FakeRepo({"README.md": b"blog"})
+        original = repo.create_pull
+
+        def opened_then_failed(**kwargs: Any) -> FakePull:
+            pull = original(**kwargs)
+            pull.body += "\n\nhand note"
+            raise GithubException(422, {"message": "A pull request already exists"})
+
+        repo.create_pull = opened_then_failed  # type: ignore[method-assign]
+        BlogBranchSync(repo, _CONFIG).sync(
+            _request(tmp_path), _post(tmp_path, "2026-10-11-my-guide")
+        )
+        body = repo.pulls[0].body
+        assert body.count(PR_BODY_BEGIN) == 1 and body.endswith("\n\nhand note")
 
 
 class TestCreatePullRequest:
@@ -1487,6 +1598,44 @@ class TestCreatePullRequest:
             await pub.create_pull_request(_request(tmp_path), tmp_path / "x.md")
         assert "ghp_SECRET" not in str(info.value)
         assert "lacks scope" in str(info.value)
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            requests.ConnectionError("connection to ghp_SECRET reset"),
+            urllib3.exceptions.MaxRetryError(None, "/repos", "ghp_SECRET"),  # type: ignore[arg-type]
+        ],
+    )
+    async def test_network_failure_is_a_publish_error_without_token(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+    ) -> None:
+        monkeypatch.setenv("GITHUB_TOKEN", "ghp_SECRET")
+
+        class DownGithub(FakeGithub):
+            def get_repo(self, name: str) -> Any:
+                raise error
+
+        monkeypatch.setattr("scholar_lens.adapters.github.publisher.Github", DownGithub)
+        pub = Publisher(Github(repo_name="owner/blog"), root_dir=tmp_path)
+        with pytest.raises(PublishError) as info:
+            await pub.create_pull_request(_request(tmp_path), tmp_path / "x.md")
+        assert "ghp_SECRET" not in str(info.value)
+
+    async def test_a_bug_is_not_a_publish_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("GITHUB_TOKEN", "ghp_x")
+
+        class BuggyGithub(FakeGithub):
+            def get_repo(self, name: str) -> Any:
+                raise KeyError("sha")
+
+        monkeypatch.setattr(
+            "scholar_lens.adapters.github.publisher.Github", BuggyGithub
+        )
+        pub = Publisher(Github(repo_name="owner/blog"), root_dir=tmp_path)
+        with pytest.raises(KeyError):
+            await pub.create_pull_request(_request(tmp_path), tmp_path / "x.md")
 
     async def test_end_to_end_with_fake_client(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

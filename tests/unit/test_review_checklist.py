@@ -2,7 +2,17 @@
 
 from __future__ import annotations
 
-from scholar_lens.domain.publishing import PR_BODY_MAX_CHARS, with_review_checklist
+from scholar_lens.domain.publishing import (
+    PR_BODY_BEGIN,
+    PR_BODY_END,
+    PR_BODY_MAX_CHARS,
+    PREVIOUS_DESCRIPTION,
+    KeptPrText,
+    s3_images_folder,
+    s3_post_folder,
+    s3_rejected_folder,
+    with_review_checklist,
+)
 
 
 def test_each_item_is_listed_once() -> None:
@@ -50,3 +60,33 @@ def test_the_publishers_notes_lead_and_survive_a_cut(tmp_path) -> None:  # type:
     body = request.pr_body_with_checklist(["Replaces the published post `p`."])
     assert body.index("Replaces the published post") < body.index("warning 0:")
     assert "more item(s) not shown" in body
+
+
+def test_broken_markers_keep_the_old_body_once() -> None:
+    old = f"{PR_BODY_BEGIN}\nold\n{PR_BODY_BEGIN}\nmine"
+    body = KeptPrText.of(old).body("new")
+    assert body.startswith(f"{PR_BODY_BEGIN}\nnew\n{PR_BODY_END}")
+    assert body.count(PR_BODY_BEGIN) == 1 and body.count(PR_BODY_END) == 1
+    assert body.endswith(f"{PREVIOUS_DESCRIPTION}\n\nold\n\nmine\n")
+    assert KeptPrText.of(None).body("new") == f"{PR_BODY_BEGIN}\nnew\n{PR_BODY_END}"
+
+
+def test_a_tick_carries_over_only_when_the_whole_item_is_unchanged() -> None:
+    kept = KeptPrText.of(
+        "<!-- scholar-lens:begin -->\n- [x] two\n  lines\n- [X] other\n"
+        "<!-- scholar-lens:end -->"
+    )
+    body = kept.body("- [ ] two\n  lines\n- [ ] two\n  changed\n- [ ] other")
+    assert "- [x] two\n  lines\n- [ ] two\n  changed\n- [x] other" in body
+
+
+def test_s3_folders_have_one_layout() -> None:
+    assert s3_post_folder("p/") == "p/posts"
+    assert s3_post_folder("", "d1") == "posts/drafts/d1"
+    assert s3_images_folder("p", "p/posts", "s") == "p/assets/images"
+    assert s3_images_folder("p", "p/posts/drafts/d1", "s") == (
+        "p/posts/drafts/d1/blog-images/s"
+    )
+    assert s3_images_folder("", s3_rejected_folder(""), "s") == (
+        "rejected/blog-images/s"
+    )

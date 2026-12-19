@@ -7,8 +7,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -261,9 +263,14 @@ async def publish_artifact(
     The outcome's warnings are the post's checklist (review notes, rule slips,
     validator warnings), so ``--no-pr`` runs report them too.
 
+    A run that opens no PR (``create_pr`` False) saves its S3 copy as a
+    draft (:func:`new_draft_id`), never over a published post's copy.
+
     A PR failure is kept on the outcome (``pr_error``) next to the saved
-    artifact's paths; the run is reported as failed.
+    artifact's paths; the run is reported as failed. A base branch that
+    already has this exact post is no failure: no PR, and a warning says so.
     """
+    request.draft_id = None if create_pr else new_draft_id()
     if request.link_sources is not None:
         request.markdown, notes = verify_post_links(
             request.markdown, request.link_sources
@@ -306,7 +313,19 @@ async def publish_artifact(
         except PublishError as e:
             logger.error("Blog PR failed: %s", e)
             outcome.pr_error = str(e)
+        else:
+            if outcome.pr_url is None:
+                outcome.warnings.append(
+                    "No blog PR: the blog's base branch already has this post "
+                    "unchanged."
+                )
     return outcome
+
+
+def new_draft_id() -> str:
+    """A run's own draft folder name (UTC time, then random digits): a
+    ``--no-pr`` run's S3 copy never replaces another's."""
+    return f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
 
 
 async def load_translation_guideline(
