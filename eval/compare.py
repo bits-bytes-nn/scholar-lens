@@ -23,14 +23,16 @@ from typing import Any
 
 import yaml
 
+from scholar_lens.domain.model_registry import MODEL_VENDORS, PROFILE_PREFIXES
+
 SESSIONS = 3
 # The decision is a majority over the confirm items: fewer than this cannot
 # outvote one noisy item.
 MIN_CONFIRM_ITEMS = 3
 _PICKS = {"X", "Y", "tie"}
 # Cross-region prefixes and vendors a model id may carry ("us.anthropic.…").
-_GEO_PREFIXES = {"us", "eu", "apac", "jp", "au", "global"}
-_VENDORS = ("anthropic.", "openai.")
+_GEO_PREFIXES = PROFILE_PREFIXES
+_VENDORS = tuple(f"{v}." for v in MODEL_VENDORS)
 
 
 def _model(model_id: str) -> str:

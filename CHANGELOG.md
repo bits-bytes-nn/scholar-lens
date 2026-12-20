@@ -2,6 +2,11 @@
 
 Notable changes, newest first. Undated entries predate November 2026. Design decisions are recorded in [docs/adr/](./docs/adr/) and measurement results in [eval/RESULTS.md](./eval/RESULTS.md).
 
+- 2026-12-20: whole-repository review 2, round 1 — engines and runtime.
+  - Reviews: a section check whose answer lacks a verdict tag (`quality_score`, `missing_items`, `must_fix`) is asked once more, then the section stays below the bar as unchecked (a missing `must_fix` read as "none"); two reviewer tests that used the wrong score key now test what they name.
+  - Bedrock: a model with the 1M-context beta gets it unless a caller turns it off (inputs are sized for 1M; the citation summarizer and section checker called without it and would be refused above 200k).
+  - Guides and surveys: a resumed run rebuilds the claim check's earlier-evidence split for loaded sections (it lost one cache prefix); an evidence-check verdict id written "[E3]" counts; the reading token limits are documented as per call.
+  - One list of inference-profile prefixes and vendors (`domain/model_registry.py`) for the registry, profile names and `eval.compare` (the eval copy lacked `ca` and `us-gov`); docs/engine.md 4.9 lists the checkpoint stages.
 - 2026-12-20: one `Retry-After` parser (`adapters/http/rate_limit.py::parse_retry_after`) for arXiv, the metadata APIs and the PDF parser, which reads an HTTP-date too (each read only seconds, so a date fell back to the default wait); an `@name` quoted in a PR checklist item is put in inline code so GitHub notifies no one.
 - 2026-12-20: a section's "still has" note that a later check run notes again unchanged is one note; eval/RESULTS.md section 22 compares a guide rerun after the review rounds (112 → 91 checklist items, $37.4).
 - 2026-12-20: "Secret scan" is a required check on main; the fold timing test measures CPU time (it failed on a loaded machine).

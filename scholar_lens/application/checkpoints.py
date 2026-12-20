@@ -37,7 +37,6 @@ logger = logging.getLogger(__name__)
 # Bump when what a stage saves, or how the engine replays it, changes
 # meaning (a prompt change needs no bump: the prompts are hashed).
 CHECKPOINT_VERSION = 2
-# The store's area the checkpoints live in.
 
 
 def _jsonable(value: object) -> Any:

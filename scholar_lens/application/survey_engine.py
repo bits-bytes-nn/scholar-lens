@@ -93,6 +93,7 @@ class EngineSettings:
     max_fix_rounds: int = SURVEY_SPEC.limits.fix_rounds
     read_turns_core: int = 30
     read_turns_supporting: int = 12
+    # Per reading call (the follow-up read gets the same again).
     read_tokens_per_paper: int = 600_000
     concurrency: int = 4
     outline_repairs: int = SURVEY_SPEC.limits.outline_repairs

@@ -1038,7 +1038,8 @@ class EvidenceWriter:
                 )
             if check is None:
                 return None
-            return {v.id: v for v in check.verdicts}
+            # The prompt shows ids as "[E3]": an answer may keep the brackets.
+            return {v.id.strip("[] ").upper(): v for v in check.verdicts}
 
         result = await complete_answers(list(by_id), ask, asks=self.limits.answer_asks)
         if result.ran and result.missing:

@@ -13,6 +13,7 @@ import re
 from typing import get_args
 
 from scholar_lens.domain.jobs import ArtifactKind
+from scholar_lens.domain.model_registry import MODEL_VENDORS, PROFILE_PREFIXES
 
 # The JobRequest kinds; each gets its own profiles.
 ARTIFACT_KINDS: tuple[str, ...] = get_args(ArtifactKind)
@@ -20,9 +21,7 @@ ARTIFACT_KINDS: tuple[str, ...] = get_args(ArtifactKind)
 _NAME_UNSAFE = re.compile(r"[^0-9A-Za-z_-]+")
 # What a system profile id carries before the model: its cross-region prefix
 # and the model's vendor.
-_NAME_PREFIXES = frozenset(
-    {"global", "us", "eu", "apac", "jp", "au", "ca", "us-gov", "anthropic", "openai"}
-)
+_NAME_PREFIXES = PROFILE_PREFIXES | set(MODEL_VENDORS)
 
 
 def application_profile_name(

@@ -279,9 +279,10 @@ FAMILY_EQUIVALENTS: dict[str, dict[LanguageModelId, LanguageModelId]] = {
 # priced as its model.
 _PROFILE_SOURCES: dict[str, str] = {}
 # Prefixes of Bedrock's cross-region inference profile ids.
-_PROFILE_PREFIXES = frozenset(
-    {"global", "us", "eu", "apac", "jp", "au", "ca", "us-gov"}
-)
+# Cross-region inference-profile prefixes ("global.", "us.") and the vendor
+# parts of a Bedrock model id: one list for every id normalizer.
+PROFILE_PREFIXES = frozenset({"global", "us", "eu", "apac", "jp", "au", "ca", "us-gov"})
+MODEL_VENDORS = ("anthropic", "openai")
 
 
 def register_profile_source(profile_arn: str, system_profile_id: str) -> None:
@@ -302,10 +303,10 @@ def model_info_for_invoked_id(invoked_id: str) -> LanguageModelInfo | None:
         # "us.anthropic.claude-…", "claude-…" as LangChain may report it).
         value = value.rsplit("/", 1)[-1]  # an ARN's resource part
         head, _, rest = value.partition(".")
-        if rest and head in _PROFILE_PREFIXES:
+        if rest and head in PROFILE_PREFIXES:
             value = rest
-        for vendor in ("anthropic.", "openai."):
-            value = value.removeprefix(vendor)
+        for vendor in MODEL_VENDORS:
+            value = value.removeprefix(f"{vendor}.")
         return value
 
     target = bare(_PROFILE_SOURCES.get(invoked_id, invoked_id))

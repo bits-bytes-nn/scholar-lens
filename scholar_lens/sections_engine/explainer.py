@@ -159,6 +159,10 @@ def _ensure_nltk_data() -> None:
         )
 
 
+# The section check's tags that carry a verdict.
+_CHECK_TAGS = ("quality_score", "missing_items", "must_fix")
+
+
 @dataclass
 class SectionCheck:
     score: int
@@ -640,26 +644,40 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
         difficulty: str,
         unsupported: list[str],
     ) -> SectionCheck:
-        result = await self._call(
-            self.checker,
-            {
-                "section_brief": base["section_brief"],
-                "source_text": base["source_text"],
-                "owned_elsewhere": base["owned_elsewhere"],
-                "already_in_article": base["already_in_article"],
-                "glossary": base["glossary"],
-                "length_report": (
-                    f"Draft: about {approx_words(draft)} English-word equivalents. "
-                    f"Target: about {target_words} for a {difficulty} section."
-                ),
-                "citation_summaries": base["citation_summaries"],
-                "code": base["code"],
-                "draft": draft,
-                "unsupported_items": "\n".join(f"- {i}" for i in unsupported)
-                or "- none",
-                "language": self.language,
-            },
-        )
+        payload = {
+            "section_brief": base["section_brief"],
+            "source_text": base["source_text"],
+            "owned_elsewhere": base["owned_elsewhere"],
+            "already_in_article": base["already_in_article"],
+            "glossary": base["glossary"],
+            "length_report": (
+                f"Draft: about {approx_words(draft)} English-word equivalents. "
+                f"Target: about {target_words} for a {difficulty} section."
+            ),
+            "citation_summaries": base["citation_summaries"],
+            "code": base["code"],
+            "draft": draft,
+            "unsupported_items": "\n".join(f"- {i}" for i in unsupported) or "- none",
+            "language": self.language,
+        }
+        # An answer without one of these tags gives no verdict on it (a
+        # missing must_fix is not "none"): asked once more, then the section
+        # stays below the bar, unchecked.
+        result: dict[str, str] = {}
+        for _ in range(2):
+            result = await self._call(self.checker, payload)
+            lacking = [t for t in _CHECK_TAGS if t not in result]
+            if not lacking:
+                break
+            logger.warning("The section check answered without %s.", ", ".join(lacking))
+        else:
+            return SectionCheck(
+                score=parse_quality_score(result.get("quality_score")),
+                must_fix=[
+                    "The section check gave no complete answer, even when asked "
+                    f"again (no {', '.join(lacking)}): the section is unchecked."
+                ],
+            )
         return SectionCheck(
             score=parse_quality_score(result.get("quality_score")),
             missing=parse_lines(result.get("missing_items")),

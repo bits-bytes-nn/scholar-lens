@@ -63,6 +63,27 @@ class FakeChain:
         return item(payload) if callable(item) else item
 
 
+class CheckerChain(FakeChain):
+    """A section checker that answers every verdict tag (the prompt asks for
+    each, "none" when there is nothing): a test's answer gives what it
+    names, the rest is "none"."""
+
+    async def ainvoke(self, payload: dict[str, Any]) -> Any:
+        answer = await super().ainvoke(payload)
+        return {"missing_items": "none", "must_fix": "none", **answer}
+
+
+class RawChain(FakeChain):
+    """A checker answer as given, missing tags and all."""
+
+
+def _checker(checker: FakeChain | None) -> FakeChain:
+    chain = CheckerChain(_pass) if checker is None else checker
+    if type(chain) is FakeChain:
+        chain.__class__ = CheckerChain
+    return chain
+
+
 def _plan(**overrides: Any) -> str:
     plan = {
         "glossary": {"low-rank adaptation": "저랭크 적응"},
@@ -181,7 +202,7 @@ def _reviewer(
     )
     r.planner = planner or FakeChain(_plan())  # type: ignore[assignment]
     r.writer = writer or FakeChain(_writer)  # type: ignore[assignment]
-    r.checker = checker or FakeChain(_pass)  # type: ignore[assignment]
+    r.checker = _checker(checker)  # type: ignore[assignment]
     r.editor = editor or FakeChain(_no_edits)  # type: ignore[assignment]
     r.finalizer = finalizer or FakeChain(_final)  # type: ignore[assignment]
     r.final_checker = final_checker or FakeChain({"problems": "- none"})  # type: ignore[assignment]
@@ -930,7 +951,7 @@ def test_description_numbers_come_from_the_tldr_only() -> None:
 async def test_open_must_fix_items_reach_the_editor() -> None:
     def check(_: dict[str, Any]) -> dict[str, str]:
         return {
-            "score": "85",
+            "quality_score": "85",
             "missing_items": "none",
             "must_fix": "- '틀린 문장' 고칩니다",
         }
@@ -945,7 +966,11 @@ async def test_open_missing_items_reach_the_editor_as_conditional_additions() ->
     # Regression: missing items were listed under "the quoted text is from the
     # article", though they quote nothing and may not belong in the review.
     def check(_: dict[str, Any]) -> dict[str, str]:
-        return {"score": "85", "missing_items": "- 순위 4 실험", "must_fix": "none"}
+        return {
+            "quality_score": "85",
+            "missing_items": "- 순위 4 실험",
+            "must_fix": "none",
+        }
 
     reviewer = _reviewer(checker=FakeChain(check), max_synthesis_attempts=2)
     await reviewer.run()
@@ -2054,3 +2079,25 @@ async def test_an_unlocated_sentence_is_logged(
         )
     assert body == TWO_IN_ONE and len(left) == 1
     assert "claim sentence not located" in caplog.text
+
+
+async def test_a_check_without_its_verdict_tags_is_asked_again_then_unchecked() -> None:
+    """An answer with no must_fix tag is no "none": asked once more, the
+    section then stays below the bar, named unchecked."""
+    checker = RawChain({"quality_score": "88", "missing_items": "none"})
+    reviewer = _reviewer(checker=checker, max_synthesis_attempts=1)
+    await reviewer.run()
+    assert len(checker.calls) == 2 * 3  # each of 3 sections asked twice
+    assert any("the section is unchecked" in n for n in reviewer.notes)
+
+
+async def test_a_check_that_answers_on_the_second_ask_counts() -> None:
+    answers = iter(
+        [{"quality_score": "88"}]
+        + [{"quality_score": "88", "missing_items": "none", "must_fix": "none"}] * 9
+    )
+    checker = RawChain(lambda _: next(answers))
+    reviewer = _reviewer(checker=checker, max_synthesis_attempts=1)
+    await reviewer.run()
+    assert len(checker.calls) == 4
+    assert not any("the section is unchecked" in n for n in reviewer.notes)
