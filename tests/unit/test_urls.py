@@ -80,3 +80,18 @@ def test_url_host_of_a_malformed_url_is_empty() -> None:
     assert url_host("https://Docs.X.dev/a") == "docs.x.dev"
     assert url_host("http://[your-host]/a") == ""
     assert url_host("/relative") == ""
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("https://example.com:443/x", "https://example.com/x"),
+        ("http://example.com:80/x", "http://example.com/x"),
+        ("https://user@example.com/x", "https://example.com/x"),
+    ],
+)
+def test_default_ports_and_user_info_are_no_part_of_the_key(a: str, b: str) -> None:
+    from scholar_lens.domain.urls import normalize_url
+
+    assert normalize_url(a) == normalize_url(b)
+    assert normalize_url("https://example.com:8443/x") != normalize_url(b)

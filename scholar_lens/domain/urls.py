@@ -36,10 +36,14 @@ def canonical_query(query: str) -> str:
     return "&".join(sorted(parts))
 
 
+_DEFAULT_PORTS = {"http": ":80", "https": ":443"}
+
+
 def normalize_url(url: str) -> str:
-    """Dedup key of a URL: the scheme and host lower-cased, the path as
-    written (without a trailing slash), then :func:`canonical_query`; the
-    fragment is left out. A URL that cannot be parsed is its own key.
+    """Dedup key of a URL: the scheme and host lower-cased (no user info,
+    no default port), the path as written (without a trailing slash), then
+    :func:`canonical_query`; the fragment is left out. A URL that cannot be
+    parsed is its own key.
 
     Args:
         url: The URL.
@@ -50,7 +54,10 @@ def normalize_url(url: str) -> str:
     parsed = split_url(url)
     if parsed is None:
         return url
-    base = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{parsed.path}"
+    scheme = parsed.scheme.lower()
+    host = parsed.netloc.rpartition("@")[2].lower()
+    host = host.removesuffix(_DEFAULT_PORTS.get(scheme, "\0"))
+    base = f"{scheme}://{host}{parsed.path}"
     query = canonical_query(parsed.query)
     return base.rstrip("/") + (f"?{query}" if query else "")
 

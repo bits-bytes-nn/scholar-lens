@@ -25,7 +25,7 @@ import re
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection
-from urllib.parse import urlparse
+from urllib.parse import ParseResult, urlparse
 
 import httpx
 from bs4 import BeautifulSoup, Tag, UnicodeDammit
@@ -597,7 +597,10 @@ class WebResearcher:
         def fetch(url: str, *, seed: bool) -> PageContent | None:
             nonlocal seeds
             key = page_key(url)
-            if key in visited:
+            if key in visited and (key in read or not seed):
+                # A seed an earlier page reached (read as a sub-page, or one
+                # whose redirect landed here) is that page; a seed visited
+                # but never kept (its fetch failed) is fetched as a seed.
                 return read.get(key) if seed else None
             seeds += seed
             page = self._fetch_page(url, failures=failures if seed else None)
@@ -609,6 +612,7 @@ class WebResearcher:
                 if not seed and landed in visited and landed != key:
                     return None  # a redirect to a page already kept
                 visited.add(landed)
+                read[landed] = page
             read[key] = page
             corpus.pages.append(page)
             return page
@@ -1248,10 +1252,10 @@ class WebResearcher:
     ) -> list[str]:
         base = urlparse(base_url)
         found: list[tuple[int, int, int, int, str]] = []
-        seen = {normalize_url(base_url)}
+        seen = {_page_path(base)}
         for order, (url, label) in enumerate(indexed):
             parsed = urlparse(url)
-            norm = normalize_url(url)
+            norm = _page_path(parsed)
             if (
                 parsed.netloc != base.netloc
                 or not (parsed.path.rstrip("/") + "/").startswith(scope)
@@ -1268,21 +1272,28 @@ class WebResearcher:
     def _links_under(self, page: PageContent, base_url: str, scope: str) -> list[str]:
         base = urlparse(base_url)
         selected: list[str] = []
-        seen: set[str] = set()
+        seen = {_page_path(base)}
         for link in page.links:
             parsed = urlparse(link)
             if parsed.netloc != base.netloc:
                 continue
             if not (parsed.path.rstrip("/") + "/").startswith(scope):
                 continue
-            norm = normalize_url(link)
-            if norm == normalize_url(base_url) or norm in seen:
+            norm = _page_path(parsed)
+            if norm in seen:
                 continue
             seen.add(norm)
             selected.append(link)
             if len(selected) >= self.max_subpages:
                 break
         return selected
+
+
+def _page_path(parsed: ParseResult) -> str:
+    """A docs sub-page candidate as its host and path: links that differ
+    only in their query ("?lang=ko", "?tabs=python": the same page in
+    another language or tab) are one candidate, and the page itself none."""
+    return parsed.netloc.lower() + (parsed.path.rstrip("/") or "/")
 
 
 # Page metadata that dates a page: Open Graph article and common meta names.

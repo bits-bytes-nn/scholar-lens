@@ -1863,3 +1863,62 @@ def test_an_arxiv_llms_txt_waits_for_the_arxiv_limiter() -> None:
     )
     assert researcher._llms_index("https://arxiv.org/html/2401.00001") == []
     assert acquired == ["acquire"]
+
+
+def _page(*links: str) -> str:
+    anchors = "".join(f'<a href="{link}">link</a>' for link in links)
+    return (
+        "<html><head><title>Guide</title></head><body><main>"
+        + "<p>This page explains how the tool works in some detail.</p>" * 5
+        + anchors
+        + "</main></body></html>"
+    )
+
+
+class TestSeedsAndSubpages:
+    def test_a_query_variant_of_the_page_is_no_subpage(self) -> None:
+        base = "https://docs.x.io/guide/"
+        install = "https://docs.x.io/guide/install"
+        researcher = _researcher(
+            {
+                base: (200, "text/html", _page("?lang=ko", "?tabs=python", "install")),
+                f"{base}?lang=ko": (200, "text/html", _page()),
+                f"{base}?tabs=python": (200, "text/html", _page()),
+                install: (200, "text/html", _page()),
+            },
+            max_subpages=2,
+        )
+        urls = [
+            p.url for p in researcher.research([base], discover_subpages=True).pages
+        ]
+        assert urls == [base, install]
+
+    def test_a_seed_an_earlier_redirect_reached_is_still_crawled(self) -> None:
+        first, latest = "https://docs.x.io/a/", "https://docs.x.io/a/latest"
+        second = "https://docs.x.io/a/en/latest/"
+        pages = {
+            first: _page("latest"),
+            second: _page("install", "api"),
+            f"{second}install": _page(),
+            f"{second}api": _page(),
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url == latest:
+                return httpx.Response(301, headers={"Location": second})
+            if url in pages:
+                return httpx.Response(
+                    200, headers={"Content-Type": "text/html"}, text=pages[url]
+                )
+            return httpx.Response(404, text="not found")
+
+        researcher = WebResearcher(
+            client=httpx.Client(
+                transport=httpx.MockTransport(handler), follow_redirects=True
+            )
+        )
+        corpus = researcher.research([first, second])
+        assert any(p.final_url == second for p in corpus.pages)  # the redirect ran
+        urls = {p.url for p in corpus.pages}
+        assert {f"{second}install", f"{second}api"} <= urls

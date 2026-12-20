@@ -118,6 +118,9 @@ async def prepare_paper_data(
     are built only for the generator that reads them.
     """
     callbacks = [tracker]
+    # First: a paper that does not exist fails before any download, and the
+    # PDF download reuses this lookup (no second arXiv API call).
+    metadata = source.fetch_metadata()
     figures, content, is_pdf_parsed = await _parse_paper_content(
         context, source, parse_pdf, callbacks
     )
@@ -127,7 +130,6 @@ async def prepare_paper_data(
     )
 
     paper_dir.mkdir(parents=True, exist_ok=True)
-    metadata = source.fetch_metadata()
     paper_cfg = context.config.paper
     content_extractor = await ContentExtractor.create(
         LanguageModelId(paper_cfg.citation_extraction_model_id),

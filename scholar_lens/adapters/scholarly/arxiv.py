@@ -148,6 +148,18 @@ def _transient_arxiv_error(exc: BaseException) -> bool:
     return cause is not None and is_transient_error(cause)
 
 
+def _retry_arxiv(state: tenacity.RetryCallState) -> bool:
+    """Whether a failed arXiv call is asked again: a transient error up to
+    the attempt limit, an empty answer once (it is mostly an id that does
+    not exist; under load arXiv answers a known one on the next ask)."""
+    error = state.outcome.exception() if state.outcome else None
+    if error is None:
+        return False
+    if isinstance(error, _EmptyAnswerError):
+        return state.attempt_number < 2
+    return _transient_arxiv_error(error)
+
+
 class ArxivHandler:
     DEFAULT_PAGE_SIZE: int = 100
 
@@ -344,7 +356,7 @@ class ArxivHandler:
             stop=tenacity.stop_after_attempt(self._max_attempts),
             # Retry transient API errors but NOT a genuine "not found"
             # (ArxivNotFoundError subclasses ArxivPaperError, so exclude it).
-            retry=tenacity.retry_if_exception(_transient_arxiv_error),
+            retry=_retry_arxiv,
             before_sleep=lambda s: logger.warning(
                 "arXiv fetch for %s failed (attempt %d); retrying...",
                 label,

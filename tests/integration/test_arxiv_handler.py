@@ -309,7 +309,9 @@ class TestFetchSinglePaper:
         assert handler.client.results.call_count == 2
 
     def test_an_id_still_unanswered_after_the_retries_is_not_found(self) -> None:
-        handler = _handler_with(MagicMock(), max_attempts=2, sleep=lambda _s: None)
+        # An empty answer is asked again once, whatever the attempt limit (a
+        # mistyped id should not wait through every backoff).
+        handler = _handler_with(MagicMock(), max_attempts=4, sleep=lambda _s: None)
         handler.client.results = MagicMock(side_effect=lambda _s: iter([]))
         with pytest.raises(arxiv_handler.ArxivNotFoundError, match="2106.09685"):
             handler.fetch_metadata("2106.09685")
