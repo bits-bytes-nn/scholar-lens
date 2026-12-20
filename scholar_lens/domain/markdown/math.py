@@ -28,6 +28,8 @@ from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from scholar_lens.domain.markdown.tables import TABLE_DELIMITER
+
 # Markdown syntax shared by every module (one definition each).
 # Hangul as the blog lint's \p{Hangul}: syllables, compatibility and
 # conjoining jamo (NFD text), circled and halfwidth forms.
@@ -211,6 +213,33 @@ def unglue_fences(markdown: str) -> str:
             changed = True
             break
     return "\n".join(lines)
+
+
+_INFO_WORD = re.compile(r"[\w+#-]*")
+
+
+def fenced_blocks(markdown: str) -> list[tuple[str, str]]:
+    """Each fenced code block as :func:`fence_roles` pairs the fences (at
+    any indentation, in a quote too; an unclosed one runs to the end): its
+    info word ("python" of "```python title=x") and its body, the quote
+    marks of a quoted block left out."""
+    lines = markdown.split("\n")
+    blocks: list[tuple[str, str]] = []
+    info, quoted = "", False
+    body: list[str] | None = None
+    for line, role in zip(lines, fence_roles(lines), strict=True):
+        if role == "open":
+            rest = _FENCE_LINE.match(line).group(2)  # type: ignore[union-attr]
+            info = _INFO_WORD.match(rest.strip()).group(0)  # type: ignore[union-attr]
+            body, quoted = [], bool(QUOTE_PREFIX.match(line))
+        elif role == "code" and body is not None:
+            body.append(QUOTE_PREFIX.sub("", line) if quoted else line)
+        elif role == "close" and body is not None:
+            blocks.append((info, "\n".join(body)))
+            body = None
+    if body is not None:
+        blocks.append((info, "\n".join(body)))
+    return blocks
 
 
 def open_fence_line(lines: list[str]) -> int | None:
@@ -540,11 +569,6 @@ def _as_vert(m: re.Match[str]) -> str:
     return "\\Vert" + (" " + m.group("next") if m.group("next") else "")
 
 
-_DELIMITER_ROW = re.compile(
-    r"^[ \t]*(?:>[ \t]?)*[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)+\|?[ \t]*$"
-)
-
-
 def _on_table_row(markdown: str, start: int) -> bool:
     """Whether ``start`` is on a table row: one that starts with ``|``, or a
     pipe-less row of a table whose delimiter row (``--- | ---``) is in the
@@ -561,7 +585,7 @@ def _on_table_row(markdown: str, start: int) -> bool:
     block_end = markdown.find("\n\n", start)
     block_end = len(markdown) if block_end == -1 else block_end
     return any(
-        _DELIMITER_ROW.match(line)
+        TABLE_DELIMITER.match(QUOTE_PREFIX.sub("", line))
         for line in markdown[block_start:block_end].split("\n")
     )
 

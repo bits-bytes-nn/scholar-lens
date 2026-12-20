@@ -8,7 +8,6 @@ import re
 from collections import Counter
 
 from scholar_lens.domain.markdown.lint import (
-    TABLE_DELIMITER,
     TABLE_ROW,
     sentence_headings,
 )
@@ -19,6 +18,7 @@ from scholar_lens.domain.markdown.math import (
     segments,
     without_fences,
 )
+from scholar_lens.domain.markdown.tables import TABLE_DELIMITER
 from scholar_lens.domain.survey.post import citation_keys
 
 _QUOTE_PREFIX = re.compile(r"^[ \t]*(?:>[ \t]?)+")

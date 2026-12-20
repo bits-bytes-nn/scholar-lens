@@ -15,9 +15,11 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from scholar_lens.domain.evidence import Evidence, EvidenceLedger, near_duplicate
 from scholar_lens.domain.markdown.lint import drop_empty_headings, writing_hits
 from scholar_lens.domain.markdown.math import DISPLAY_MATH, fence_roles
+from scholar_lens.domain.markdown.tables import TABLE_DELIMITER
 from scholar_lens.domain.post_spec import Limits
 from scholar_lens.domain.prompt_safety import ZERO_WIDTH_SPACE, strip_defanging
 from scholar_lens.domain.quality_gate import publish_blockers
+from scholar_lens.domain.text import split_sentences
 from scholar_lens.domain.validation import unsourced_numbers
 from scholar_lens.domain.verifiers import Problem, item_problems
 
@@ -43,9 +45,11 @@ _EXAMPLE_MARK = re.compile(r"\[\[[^\]]*\bEX\b[^\]]*\]\]", re.IGNORECASE)
 _ID = re.compile(r"E\d+", re.IGNORECASE)
 
 
+# A code span of any backtick run (``"``echo `$$` ``"``), whose "$$" is no
+# math mark.
+_CODE_RUN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 # A display-math line: ``$$…$$`` alone on its line, or a ``$$`` that opens or
 # closes a multi-line display (a list or quote prefix allowed).
-_INLINE_CODE = re.compile(r"(`+)(?:(?!\1).)+?\1")
 _MATH_PREFIX = re.compile(r"^[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d+[.)])[ \t]+)?")
 _ONE_LINE_MATH = re.compile(r"^\$\$(?:(?!\$\$).)+\$\$$")
 
@@ -61,7 +65,7 @@ def block_lines(markdown: str) -> list[str]:
             roles.append("code")
             continue
         bare = line[_MATH_PREFIX.match(line).end() :].strip()  # type: ignore[union-attr]
-        marks = _INLINE_CODE.sub("", bare).count("$$")
+        marks = _CODE_RUN.sub("", bare).count("$$")
         if in_math:
             # Any "$$" closes the display ("$$." and "$$ 여기서 …" too).
             roles.append("math")
@@ -102,9 +106,6 @@ _IMAGE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)[^)]*\)")
 _TABLE_LINE = re.compile(r"^\s*\|.*\|\s*$", re.M)
 
 
-_SENTENCE_END = re.compile(r"(?<=[.!?。])\s+|\n+")
-
-
 _CITATION_KEY = re.compile(r"\[@[^\]]+\]")
 
 
@@ -123,7 +124,7 @@ def prose_sentences(markdown: str) -> list[str]:
         if not line or line.startswith("#"):
             continue
         line = re.sub(r"^(?:>\s*)+|^(?:[-*+]|\d+[.)])\s+", "", line)
-        out += [s.strip() for s in _SENTENCE_END.split(line) if s.strip()]
+        out += [s.strip() for s in split_sentences(line) if s.strip()]
     return out
 
 
@@ -139,7 +140,7 @@ def table_rows(markdown: str) -> list[str]:
     rows = []
     for block in re.split(r"\n(?!\s*\|)", without_code(markdown)):
         lines = [ln.strip() for ln in block.split("\n") if _TABLE_LINE.match(ln)]
-        if len(lines) >= 3 and re.match(r"^\|?\s*:?-{3,}", lines[1]):
+        if len(lines) >= 3 and TABLE_DELIMITER.match(lines[1]):
             rows += lines[2:]
     return rows
 
@@ -737,8 +738,6 @@ def drop_sentences(markdown: str, sentences: Iterable[str]) -> str:
 
 
 _HEADINGS = re.compile(r"^#{2,4} .+$", re.M)
-# A table's delimiter row ("| --- | :-: |", "|:-|-:|").
-_DELIMITER_ROW = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
 
 
 def _squeezed(text: str) -> str:
@@ -777,7 +776,7 @@ def assets(markdown: str) -> dict[str, list[str]]:
         for i in range(len(rows) - 1)
         if _TABLE_LINE.match(rows[i])
         and "|" in rows[i + 1]
-        and _DELIMITER_ROW.match(rows[i + 1])
+        and TABLE_DELIMITER.match(rows[i + 1])
     ]
     return {
         "code block": blocks,
@@ -926,7 +925,7 @@ def balance_math(markdown: str) -> tuple[str, bool]:
     for i, (line, role) in enumerate(zip(lines, block_lines(markdown), strict=True)):
         if role == "code":
             continue
-        code = [(m.start(), m.end()) for m in _INLINE_CODE.finditer(line)]
+        code = [(m.start(), m.end()) for m in _CODE_RUN.finditer(line)]
         marks += [
             (i, m.start())
             for m in re.finditer(r"\$\$", line)

@@ -16,6 +16,7 @@ import logging
 import re
 
 from scholar_lens.domain.markdown.math import fence_roles, inline_math_spans
+from scholar_lens.domain.text import split_sentences
 
 logger = logging.getLogger(__name__)
 
@@ -190,7 +191,6 @@ def same_sentence_as_any(problem: str, others: list[str]) -> bool:
     )
 
 
-_SENTENCE_END = re.compile(r"(?<=[.!?。])\s+")
 # What a line carries before its prose: a list marker or a quote, then a bold
 # lead-in label ("**결과.** "). A rewrite replaces only what follows it.
 _LINE_PREFIX = re.compile(
@@ -231,7 +231,7 @@ def disputed_at(text: str, problem: str) -> tuple[int, int, str] | None:
         ):
             continue
         prose = stripped[_LINE_PREFIX.match(stripped).end() :]  # type: ignore[union-attr]
-        sentences = _SENTENCE_END.split(prose)
+        sentences = split_sentences(prose)
         for size in range(1, len(sentences) + 1):
             for first in range(len(sentences) - size + 1):
                 span = " ".join(sentences[first : first + size])

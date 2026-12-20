@@ -443,6 +443,8 @@ class TestUnsourcedNumbers:
             ("15.2% 개선(55.4%에서 63.8%)", []),
             # Names are not numbers; a list keeps its items.
             ("Qwen3와 H800, 7B,13B", []),
+            # An exponent is part of its number.
+            ("학습률 3e-4", ["3e-4"]),
         ],
     )
     def test_numbers_match_the_source(self, text: str, missing: list[str]) -> None:
@@ -464,6 +466,8 @@ class TestUnsourcedNumbers:
             ("12만 8천", "128K context", []),
             ("12만 8천", "12 layers and 8 heads", ["12만 8천"]),
             ("1억 2000만 사용", "120M parameters", []),
+            ("학습률 3e-4", "learning rate 0.0003", []),
+            ("학습률 3e-4", "learning rate 3 and 4 epochs", ["3e-4"]),
         ],
     )
     def test_man_is_sourced_as_either_reading(

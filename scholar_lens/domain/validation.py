@@ -35,7 +35,6 @@ from scholar_lens.domain.markdown.lint import (
     BLOG_HTML_ELEMENTS,
     BLOG_NEEDS_ATTRIBUTES,
     ENVELOPE_TAG,
-    TABLE_DELIMITER,
     insecure_links,
     style_hits,
 )
@@ -57,6 +56,7 @@ from scholar_lens.domain.markdown.math import (
     image_sources,
     indented_code_lines,
 )
+from scholar_lens.domain.markdown.tables import TABLE_DELIMITER
 from scholar_lens.domain.post_names import post_slug, same_post
 from scholar_lens.domain.tags import tag_problem
 
@@ -139,7 +139,6 @@ def _blog_lines(body: str) -> Lines:
 _LINT_TAG = re.compile(r"(?<!\\)<(/?)([a-zA-Z][\w-]*)(\s[^<>]*)?/?>")
 _LINT_RAW = re.compile(r"(\{%-?\s*(?:end)?raw\s*-?%\})")
 _LINT_FENCE_INFO = re.compile(r"\A(`{3,}|~{3,})\s*\S+\s+\S")
-_LINT_TABLE_RULE = re.compile(r"\A\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\Z")
 _DESCRIPTION_MARKUP = re.compile(r"\$\$|\*\S[^*]*\*|`|\]\(|<[a-zA-Z/]|\{[{%]")
 # A description's length: the blog's <meta name="description"> keeps 160
 # characters (post_description.rb META_LIMIT); the hand-written ones on the
@@ -291,7 +290,7 @@ def _check_blog_markup(front: dict[str, Any], body: str, offset: int, add: Add) 
         starts_table = (
             line.lstrip().startswith("|")
             and i + 1 < len(lines)
-            and _LINT_TABLE_RULE.match(lines[i + 1].strip())
+            and TABLE_DELIMITER.match(lines[i + 1].strip())
             and (i == 0 or not lines[i - 1].lstrip().startswith("|"))
         )
         if starts_table:
@@ -1202,7 +1201,7 @@ def _check_tables(lines: Lines, offset: int, add: Add) -> None:
         nxt = lines[index + 1][1] if index + 1 < len(lines) else ""
         # The blog lint's separator row (lint-posts.rb): one dash a
         # cell is enough, as kramdown reads it ("|--|" under a header).
-        if line.lstrip().startswith("|") and _LINT_TABLE_RULE.match(nxt.strip()):
+        if line.lstrip().startswith("|") and TABLE_DELIMITER.match(nxt.strip()):
             header = _split_cells(line)
             width = len(header)
             block = [(i, line)]
@@ -1343,9 +1342,11 @@ def unsourced_table_numbers(markdown: str, source_text: str) -> list[str]:
 # closed set (천 10^3, 만 10^4, 백만 10^6, 천만 10^7, 억 10^8, 조 10^12), and so
 # are the English ones a paper writes (K, M, B, T and the words). A letter
 # right before the number makes it part of a name ("H800", "Qwen3"); a
-# letter right after a unit letter makes it a word ("4MB").
+# letter right after a unit letter makes it a word ("4MB"). An exponent is
+# part of the value ("3e-4" is 0.0003, as in :data:`_NUMBER`).
 _SCALED_NUMBER = re.compile(
-    r"(?<![A-Za-z0-9.])(?P<value>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+    r"(?<![A-Za-z0-9.])"
+    r"(?P<value>(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:[eE][-+]?\d+)?)"
     r"(?:(?P<letter>[KkMBT])(?![A-Za-z])"
     r"|\s?(?P<word>thousand|million|billion|trillion)\b"
     r"|(?P<korean>천만|백만|천|만|억|조))?"
@@ -1415,7 +1416,8 @@ def unsourced_numbers(text: str, source: str) -> list[str]:
     source, so 70억 matches 7B or 7 billion and 7억 does not (a combined
     Korean number is one quantity: 12만 8천 matches 128K); a bare number
     matches the same digits anywhere in the source ("87.3" in "87.3%"). A
-    lone 만 is also the particle "only", so 5만 matches 5 or 50,000.
+    lone 만 is also the particle "only", so 5만 matches 5 or 50,000. An
+    exponent is part of its number: 3e-4 matches 0.0003.
     """
     known = _numbers(source)
     values = {n.value for n in known}

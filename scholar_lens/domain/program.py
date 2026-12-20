@@ -13,6 +13,7 @@ import textwrap
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from scholar_lens.domain.markdown.math import fenced_blocks
 from scholar_lens.domain.verifiers import Problem
 
 _PYTHON_INFO = ("python", "py", "python3")
@@ -44,10 +45,6 @@ def _free_globals(table: symtable.SymbolTable) -> set[str]:
     return names
 
 
-# A fenced block at any indentation (a list item's code too).
-_ANY_FENCE = re.compile(
-    r"^([ \t]*)(`{3,}|~{3,})[ \t]*([\w+#-]*)[^\n]*\n(.*?)^\1\2[ \t]*$", re.M | re.S
-)
 _PROMPT = re.compile(r"^(?:>>> |\.\.\. )")
 # Module-level definitions of a block that does not parse (best effort).
 _DEFINED_LINE = re.compile(
@@ -58,11 +55,12 @@ _DEFINED_LINE = re.compile(
 
 
 def python_blocks(markdown: str) -> list[str]:
-    """The draft's Python code blocks (at any indentation), dedented."""
+    """The draft's Python code blocks (at any indentation, in a quote too,
+    fences paired as :func:`fence_roles` pairs them), dedented."""
     return [
-        textwrap.dedent(m.group(4))
-        for m in _ANY_FENCE.finditer(markdown)
-        if m.group(3).lower() in _PYTHON_INFO
+        textwrap.dedent(body)
+        for info, body in fenced_blocks(markdown)
+        if info.lower() in _PYTHON_INFO
     ]
 
 

@@ -895,3 +895,43 @@ def test_the_prose_patterns_are_the_conventions() -> None:
     prose = yaml.safe_load(BUNDLED.read_text(encoding="utf-8"))["prose"]
     assert TRANSLATIONESE.pattern == prose["translationese"]
     assert SENTENCE_COLON.pattern == prose["sentence_colon"]
+
+
+@pytest.mark.usefixtures("_capture_app_logs")
+class TestSingleDollarWarning:
+    @pytest.mark.parametrize(
+        ("text", "warned"),
+        [
+            ("복잡도는 $O(n)$ 입니다.", True),
+            ("함수 $f(x)$ 를 봅니다.", True),
+            ("행렬 $Q, K, V$ 를 곱합니다.", True),
+            ("가격은 $5 이고 큰 쪽은 $1.2M 입니다.", False),
+            ("시간당 $5 per hour, or $8 at peak.", False),
+        ],
+    )
+    def test_a_letter_led_span_warns_and_a_price_does_not(
+        self, caplog, text: str, warned: bool
+    ) -> None:
+        with caplog.at_level(logging.WARNING, logger="scholar_lens"):
+            lint_markdown(text)
+        hits = [r for r in caplog.records if "single-$ math" in r.message]
+        assert bool(hits) is warned
+
+
+@pytest.mark.parametrize(
+    ("line", "delimiter"),
+    [
+        ("| --- | :-: |", True),
+        ("|:--|--:|", True),
+        ("--- | ---", True),
+        ("|-|", True),
+        ("> | --- |", False),  # a quoted row: callers strip the quote first
+        ("---", False),  # a thematic break
+        ("| a | b |", False),
+        ("- item", False),
+    ],
+)
+def test_one_table_delimiter_rule(line: str, delimiter: bool) -> None:
+    from scholar_lens.domain.markdown.tables import TABLE_DELIMITER
+
+    assert bool(TABLE_DELIMITER.match(line)) is delimiter

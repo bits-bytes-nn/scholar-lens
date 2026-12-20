@@ -6,16 +6,27 @@ import re
 from typing import Any
 
 _ABBREVIATIONS = re.compile(r"\b(?:e\.g|i\.e|et al|vs|cf|etc)\.$", re.IGNORECASE)
+_SENTENCE_GAP = re.compile(r"(?<=[.!?。])\s+")
+
+
+def split_sentences(text: str) -> list[str]:
+    """``text`` split at each sentence end (``.!?。`` before whitespace, the
+    whitespace dropped), not after an abbreviation such as "vs.", "e.g." or
+    "et al.": the one sentence rule of the prose checks. Pieces are as
+    written; ``[text]`` when it has no sentence end."""
+    pieces, start = [], 0
+    for gap in _SENTENCE_GAP.finditer(text):
+        if not _ABBREVIATIONS.search(text[: gap.start()]):
+            pieces.append(text[start : gap.start()])
+            start = gap.end()
+    pieces.append(text[start:])
+    return pieces
 
 
 def first_sentence(text: str) -> str:
-    """``text`` up to its first sentence end (``.!?。`` before whitespace),
-    not counting abbreviations such as "e.g." or "et al."; all of ``text``
-    when it has none."""
-    for match in re.finditer(r"[.!?。](?=\s)", text):
-        if not _ABBREVIATIONS.search(text[: match.end()]):
-            return text[: match.end()]
-    return text
+    """``text`` up to its first sentence end (:func:`split_sentences`); all
+    of ``text`` when it has none."""
+    return split_sentences(text)[0]
 
 
 # The yes/no and missing-value answers the prompts ask for.

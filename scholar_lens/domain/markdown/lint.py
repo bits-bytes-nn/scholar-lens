@@ -74,6 +74,7 @@ from scholar_lens.domain.markdown.math import (
     segments,
     unglue_fences,
 )
+from scholar_lens.domain.markdown.tables import TABLE_DELIMITER
 from scholar_lens.domain.quoted_notes import normalized
 
 # Macros of non-standard packages that writers commonly emit; base MathJax
@@ -211,9 +212,6 @@ def _classify_regions(markdown: str) -> list[tuple[int, int, str]]:
 
 
 TABLE_ROW = re.compile(r"^[ \t]*\|")
-TABLE_DELIMITER = re.compile(
-    r"^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)*\|?[ \t]*$"
-)
 
 
 def _separate_tables(markdown: str) -> str:
@@ -576,13 +574,22 @@ def _warn_fragile_math(markdown: str, regions: list[tuple[int, int, str]]) -> No
         )
 
 
+# A single-$ span that starts with a letter and holds no Hangul is a formula
+# ("$O(n)$", "$Q, K, V$"); a price starts with a digit.
+_LETTER_LED = re.compile(r"[A-Za-z]")
+
+
 def _warn_single_dollar(markdown: str, regions: list[tuple[int, int, str]]) -> None:
     code = [(s, e) for s, e, k in regions if k in ("fence", "icode", "display")]
     for m in SINGLE_DOLLAR.finditer(markdown):
         if any(s <= m.start() < e for s, e in code):
             continue
-        if not LATEX_LIKE.search(m.group(0)):
-            continue  # most likely a currency amount
+        body = m.group(0)[1:-1]
+        if not (
+            LATEX_LIKE.search(body)
+            or (_LETTER_LED.match(body) and not HANGUL.search(body))
+        ):
+            continue  # most likely a currency amount ("$5", "$1.2M")
         logger.warning(
             "Markdown lint: single-$ math %r will NOT render on the blog (use "
             "$$ ... $$); left as-is in case it is a currency amount.",
@@ -955,10 +962,13 @@ def fill_image_alts(
 
 # An English word used as a Korean verb or adjective: its stem followed by a
 # 하다/되다 form ("prefill하면서", "swap-in되어", "attention하도록"); the
-# particle 한테 ("Claude Code한테") is not one.
+# particle 한테 ("Claude Code한테") is not one, nor the numeral 한 ("one")
+# before a counter and at most a particle ("Python한 줄로", "API한 번에").
 _ENGLISH_STEM_ENDING = re.compile(
     r"(?<![A-Za-z0-9_./-])([A-Za-z][A-Za-z-]*)"
-    r"(?!한테)([하한할함합해했되된될됨됩됐돼][가-힣]*)"
+    r"(?!한테|한\s+(?:줄|개|번|가지|쌍|명|단계|차례)"
+    r"(?:으로|에서|[로을를이은는의에씩만도과와])?(?![가-힣]))"
+    r"([하한할함합해했되된될됨됩됐돼][가-힣]*)"
 )
 # "장" and "섹션" also name chapters and config-file sections ("다음 섹션을
 # 추가", "다음 섹션에 키를 추가"), so "섹션" counts only with 에서/은/는 and
