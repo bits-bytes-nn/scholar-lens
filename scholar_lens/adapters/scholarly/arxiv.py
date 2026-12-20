@@ -69,6 +69,11 @@ class ArxivNotFoundError(ArxivPaperError):
     pass
 
 
+class _EmptyAnswerError(ArxivPaperError):
+    """arXiv answered an id lookup with no entries: under load its API
+    returns an empty feed for ids it knows, so this is retried."""
+
+
 class ArxivMetadata(BaseModel):
     arxiv_id: str = Field(min_length=1)
     title: str = Field(min_length=1)
@@ -128,13 +133,16 @@ class ArxivMetadata(BaseModel):
 
 def _transient_arxiv_error(exc: BaseException) -> bool:
     """Whether a wrapped arXiv failure may succeed when retried: a 429 or
-    5xx, an empty page (arXiv's API returns one under load), or a transient
-    transport error. A 4xx, a malformed record or a "not found" is final."""
+    5xx, an empty page or an id lookup answered with no entries (arXiv's
+    API returns them under load), or a transient transport error. A 4xx or
+    a malformed record is final."""
+    if isinstance(exc, _EmptyAnswerError):
+        return True
     if not isinstance(exc, ArxivPaperError) or isinstance(exc, ArxivNotFoundError):
         return False
     cause = exc.__cause__
     if isinstance(cause, arxiv.HTTPError):
-        return cause.status == 429 or cause.status >= 500
+        return is_retryable_status(cause.status)
     if isinstance(cause, arxiv.UnexpectedEmptyPageError):
         return True
     return cause is not None and is_transient_error(cause)
@@ -182,17 +190,27 @@ class ArxivHandler:
         return client
 
     def download_paper(
-        self, arxiv_id: str, papers_dir: Path, *, folder: str | None = None
+        self,
+        arxiv_id: str,
+        papers_dir: Path,
+        *,
+        folder: str | None = None,
+        metadata: ArxivMetadata | None = None,
     ) -> Path:
         """Download the PDF into ``papers_dir/<folder>`` (default: the resolved,
-        versioned id)."""
+        versioned id). ``metadata`` (from :meth:`fetch_metadata`) with a PDF
+        link saves the lookup of the paper."""
         try:
-            paper = self._fetch_single_paper(arxiv_id)
-            safe_id = folder or re.sub(r"[./]", "_", paper.get_short_id())
+            if metadata is not None and metadata.pdf_url is not None:
+                pdf_url, short_id = str(metadata.pdf_url), metadata.arxiv_id
+            else:
+                paper = self._fetch_single_paper(arxiv_id)
+                pdf_url, short_id = str(paper.pdf_url), paper.get_short_id()
+            safe_id = folder or re.sub(r"[./]", "_", short_id)
             paper_dir = papers_dir / safe_id
             paper_dir.mkdir(parents=True, exist_ok=True)
             pdf_path = paper_dir / f"{safe_id}.pdf"
-            self._download(str(paper.pdf_url), pdf_path)
+            self._download(pdf_url, pdf_path)
             logger.info("Successfully downloaded PDF to: '%s'", pdf_path)
             return pdf_path
         except ArxivNotFoundError:
@@ -260,24 +278,24 @@ class ArxivHandler:
                 return
 
     def fetch_metadata(self, arxiv_id: str) -> ArxivMetadata:
+        paper = self._fetch_single_paper(arxiv_id)
         try:
-            paper = self._fetch_single_paper(arxiv_id)
             metadata = self._paper_to_metadata(paper)
-            logger.info("Successfully fetched metadata for arXiv ID: '%s'", arxiv_id)
-            return metadata
-        except (ArxivNotFoundError, ArxivPaperError):
-            raise
         except Exception as e:
             logger.error(
                 "Failed to process metadata for arXiv ID: '%s': %s", arxiv_id, str(e)
             )
             raise ArxivPaperError(f"Could not process metadata for '{arxiv_id}'") from e
+        logger.info("Successfully fetched metadata for arXiv ID: '%s'", arxiv_id)
+        return metadata
 
     def fetch_metadata_batch(self, arxiv_ids: list[str]) -> dict[str, ArxivMetadata]:
         """Metadata of the papers in ``arxiv_ids``, keyed by the id without
         its version, one API request per page of ids. An id arXiv does not
         know is absent from the result; a request that still fails after the
-        retries raises ``ArxivPaperError``."""
+        retries raises ``ArxivPaperError``, and so does one arXiv still
+        answers with no entries at all (an empty feed is its answer under
+        load, not "none of these exist")."""
         unique = list(dict.fromkeys(re.sub(r"v\d+$", "", i) for i in arxiv_ids))
         found: dict[str, ArxivMetadata] = {}
         for start in range(0, len(unique), self.page_size):
@@ -296,13 +314,25 @@ class ArxivHandler:
     def _results_once(self, search: arxiv.Search, label: str) -> list[arxiv.Result]:
         self._limiter.acquire()
         try:
-            return list(self.client.results(search))
+            results = list(self.client.results(search))
         except Exception as e:
             self._limiter.penalize(arxiv_retry_after_seconds(e))
             raise ArxivPaperError(f"arXiv {label} failed: {e}") from e
+        if not results and search.id_list:
+            raise _EmptyAnswerError(f"arXiv answered the {label} with no entries.")
+        return results
 
     def _fetch_single_paper(self, arxiv_id: str) -> arxiv.Result:
-        return self._retrying(f"'{arxiv_id}'")(self._fetch_single_paper_once, arxiv_id)
+        """The paper's record; an id arXiv still answers with no entries
+        after the retries is :class:`ArxivNotFoundError`."""
+        try:
+            return self._retrying(f"'{arxiv_id}'")(
+                self._fetch_single_paper_once, arxiv_id
+            )
+        except _EmptyAnswerError as e:
+            raise ArxivNotFoundError(
+                f"Paper not found for arXiv ID: '{arxiv_id}'"
+            ) from e
 
     def _retrying(self, label: str) -> tenacity.Retrying:
         # Retry transient API errors (HTTP 429 etc.) with jittered backoff, but
@@ -330,8 +360,9 @@ class ArxivHandler:
             search = arxiv.Search(id_list=[arxiv_id])
             return next(self.client.results(search))
         except StopIteration as e:
-            raise ArxivNotFoundError(
-                f"Paper not found for arXiv ID: '{arxiv_id}'"
+            # Retried: arXiv's API answers a known id with no entries under load.
+            raise _EmptyAnswerError(
+                f"arXiv answered '{arxiv_id}' with no entries."
             ) from e
         except Exception as e:
             self._limiter.penalize(arxiv_retry_after_seconds(e))

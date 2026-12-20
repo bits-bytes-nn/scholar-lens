@@ -18,7 +18,6 @@ import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, get_args
-from urllib.parse import urlparse
 
 from scholar_lens.application.guide_engine import EvidenceGuideEngine, GuideSettings
 from scholar_lens.application.ports import (
@@ -73,13 +72,10 @@ from scholar_lens.domain.post_names import slugify, title_slug
 from scholar_lens.domain.prompts.rules import KOREAN
 from scholar_lens.domain.publishing import PublishRequest, build_pr_body
 from scholar_lens.domain.research import PageContent, ResearchCorpus, page_key
-from scholar_lens.domain.sources import (
-    ReleaseUnavailable,
-    engine_authority,
-    normalize_url,
-)
+from scholar_lens.domain.sources import ReleaseUnavailable, engine_authority
 from scholar_lens.domain.tags import controlled_tag_notes
 from scholar_lens.domain.text import public_error
+from scholar_lens.domain.urls import normalize_url
 from scholar_lens.domain.verifiers import Problem
 
 logger = logging.getLogger(__name__)
@@ -634,15 +630,10 @@ def guide_branch_id(urls: list[str]) -> str:
     """A guide's branch is keyed by its source URLs (documentation and
     reference material), not the model-chosen title, so rerunning the same
     request reuses the branch and pull request."""
-    key = "\n".join(sorted({_source_key(url) for url in urls}))
+    # normalize_url keeps the query, which can select the page
+    # (``view?id=intro``); the fragment never does.
+    key = "\n".join(sorted({normalize_url(url) for url in urls}))
     return f"guide-{hashlib.sha256(key.encode()).hexdigest()[:12]}"
-
-
-def _source_key(url: str) -> str:
-    """:func:`normalize_url` plus the query, which can select the page
-    (``view?id=intro``); the fragment never does."""
-    query = urlparse(url).query
-    return normalize_url(url) + (f"?{query}" if query else "")
 
 
 def _build_publish_request(

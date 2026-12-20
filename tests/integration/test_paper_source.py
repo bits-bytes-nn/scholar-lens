@@ -140,7 +140,9 @@ class TestResolvePaperSource:
     def test_pdf_url_without_scheme(self) -> None:
         src = resolve_paper_source("openreview.net/pdf?id=nZeVKeeFYf9")
         assert isinstance(src, PdfUrlSource)
-        assert str(src.pdf_url).startswith("https://openreview.net/pdf")
+        assert str(src.fetch_metadata().pdf_url).startswith(
+            "https://openreview.net/pdf"
+        )
 
     def test_generic_url_to_pdf_url_source(self) -> None:
         src = resolve_paper_source(PDF_URL)
@@ -362,11 +364,33 @@ class TestPdfUrlSourceDownload:
         assert src.download_pdf(tmp_papers_dir).read_bytes().startswith(b"%PDF-")
 
     @responses.activate
-    def test_redirect_with_empty_location_rejected(self, tmp_papers_dir) -> None:
-        responses.add(responses.GET, PDF_URL, status=302, headers={"Location": ""})
+    @pytest.mark.parametrize(
+        ("headers", "reason"),
+        [
+            (
+                {"Location": ""},
+                "answered HTTP 302 without a redirect target it can follow.",
+            ),
+            ({}, "answered HTTP 302 without a redirect target it can follow."),
+            (
+                {"Location": "http://[your-host]/a.pdf"},
+                "answered with a redirect target it cannot parse: ",
+            ),
+        ],
+        ids=["empty", "missing", "malformed"],
+    )
+    def test_redirect_without_a_target_is_rejected(
+        self, tmp_papers_dir, headers: dict[str, str], reason: str
+    ) -> None:
+        # Regression: a 3xx with an empty Location was read as the PDF (it
+        # failed only as NotAPdfError, on the empty body).
+        responses.add(responses.GET, PDF_URL, status=302, headers=headers)
         src = PdfUrlSource(PDF_URL, session=requests.Session())
-        with pytest.raises(PaperSourceError):
+        with pytest.raises(PaperSourceError) as caught:
             src.download_pdf(tmp_papers_dir)
+        assert type(caught.value) is PaperSourceError
+        assert str(caught.value).startswith(f"'{PDF_URL}' {reason}")
+        assert not (tmp_papers_dir / src.source_id / f"{src.source_id}.pdf").exists()
 
 
 class TestNormalizeArxivId:

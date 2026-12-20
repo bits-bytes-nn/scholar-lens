@@ -33,6 +33,7 @@ from botocore.exceptions import (
     TokenRetrievalError,
 )
 
+from scholar_lens.adapters.http.rate_limit import is_retryable_status
 from scholar_lens.domain.usage import TokenBudgetExceeded
 
 if TYPE_CHECKING:
@@ -108,10 +109,6 @@ _TRANSIENT_HTTP_ERRORS = (
 _MAX_CAUSE_DEPTH = 6
 
 
-def _is_transient_status(status: int) -> bool:
-    return status == 429 or status >= 500
-
-
 def boto_retries(total_attempts: int) -> "_RetryDict":
     """botocore's ``retries`` setting for ``total_attempts`` requests in all
     (the first included). Its ``max_attempts`` key counts retries, not
@@ -135,15 +132,15 @@ def _classify(exc: BaseException) -> bool | None:
         return False
     if isinstance(exc, ClientError):
         status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
-        return aws_error_code(exc) in _RETRYABLE_AWS_CODES or _is_transient_status(
+        return aws_error_code(exc) in _RETRYABLE_AWS_CODES or is_retryable_status(
             status
         )
     if isinstance(exc, _TRANSIENT_BOTO_ERRORS):
         return True
     if isinstance(exc, httpx.HTTPStatusError):
-        return _is_transient_status(exc.response.status_code)
+        return is_retryable_status(exc.response.status_code)
     if isinstance(exc, requests.HTTPError) and exc.response is not None:
-        return _is_transient_status(exc.response.status_code)
+        return is_retryable_status(exc.response.status_code)
     if isinstance(exc, _TRANSIENT_HTTP_ERRORS):
         return True
     return None

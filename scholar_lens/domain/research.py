@@ -14,8 +14,8 @@ from scholar_lens.domain.ids import arxiv_id_from_url, arxiv_paper_key
 from scholar_lens.domain.markdown.lint import close_open_fence
 from scholar_lens.domain.markdown.math import segments
 from scholar_lens.domain.prompt_safety import neutralize_prompt_tags
-from scholar_lens.domain.sources import normalize_url
 from scholar_lens.domain.text import parse_lines
+from scholar_lens.domain.urls import normalize_url
 
 # How a source is labelled in a prompt. Official pages decide commands, flags
 # and defaults; reference material (chosen by the user) and third-party pages

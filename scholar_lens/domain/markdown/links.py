@@ -8,11 +8,12 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote, unquote
 
 from scholar_lens.domain.ids import ARXIV_KEY_PREFIX, paper_link_key
 from scholar_lens.domain.markdown.math import in_spans, segments
 from scholar_lens.domain.text import is_placeholder
+from scholar_lens.domain.urls import normalize_url, url_host
 
 # Characters of an untrusted title that kramdown or Liquid would read as
 # markup inside "[text](url)": brackets end the link, a | turns the list item
@@ -191,18 +192,16 @@ def markdown_links(markdown: str) -> list[MarkdownLink]:
 def link_key(url: str) -> str | None:
     """What two links to the same target share: a paper's key
     (:func:`paper_link_key`, so every arXiv or DOI form of one paper
-    matches), else host (without ``www.``), path (without a trailing
-    slash) and query, the scheme and fragment ignored. None for a target
-    without a host."""
+    matches), else the page's :func:`normalize_url` key (the query sorted,
+    tracking parameters left out) without its scheme and ``www.``. None for
+    a target without a host or one that cannot be parsed."""
     url = url.strip()
     if key := paper_link_key(url):
         return key
-    parsed = urlsplit(unquote(url))
-    if not parsed.hostname:
+    plain = unquote(url)
+    if not url_host(plain):
         return None
-    host = parsed.hostname.lower().removeprefix("www.")
-    query = f"?{parsed.query}" if parsed.query else ""
-    return f"{host}{parsed.path.rstrip('/')}{query}"
+    return normalize_url(plain).split("://", 1)[1].removeprefix("www.")
 
 
 # What may follow a URL a text states (not more of the URL), and what may

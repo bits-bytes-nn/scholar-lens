@@ -29,6 +29,7 @@ from typing import Literal, Protocol, cast
 from urllib.parse import urlparse
 
 from scholar_lens.domain.evidence import Authority, SourceAuthority, authority_rank
+from scholar_lens.domain.urls import normalize_url
 
 VersionKind = Literal["release", "stable", "dev"]
 
@@ -146,12 +147,6 @@ THIRD_PARTY_AUTHORITIES = frozenset({"third_party", "forum"})
 # reference-quality pages. Official pages (any docs version) and the
 # demoted classes (forum, social, aggregator) are not among them.
 SECONDARY_AUTHORITIES = frozenset({"reference", "third_party"})
-
-
-def normalize_url(url: str) -> str:
-    """Dedup key: scheme and host are case-insensitive, the path is not."""
-    parsed = urlparse(url)
-    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{parsed.path}".rstrip("/")
 
 
 @dataclass(frozen=True)

@@ -6,7 +6,13 @@ links), extracts readable text and image references, and can augment the corpus
 with web-search results via a pluggable :class:`WebSearchProvider`.
 
 The search provider is an abstraction so deployments can choose their backend
-(Brave Search API by default, or none) without changing the agent.
+(the bootstrap chains them in ``tech_guide.web_search`` order: AgentCore Web
+Search, then Tavily, then Brave by default; or none) without changing the
+agent.
+
+A docs site that answers 429 or a 5xx is asked again (:meth:`WebResearcher._get_page`,
+after its Retry-After or a growing wait); arXiv is asked again through the
+shared arXiv limiter. A malformed link on a page is skipped, never fatal.
 """
 
 from __future__ import annotations
@@ -16,11 +22,10 @@ import logging
 import os
 import random
 import re
-import socket
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 import httpx
 from bs4 import BeautifulSoup, Tag, UnicodeDammit
@@ -43,12 +48,14 @@ from scholar_lens.adapters.http.rate_limit import (
     arxiv_retry_after_seconds,
     arxiv_retry_hold,
     is_retryable_status,
+    retry_after_seconds,
 )
 from scholar_lens.adapters.http.url_guard import (
     UnsafeUrlError,
     assert_url_is_public,
     is_temporary_dns_failure,
     is_url_public,
+    resolver_error,
 )
 from scholar_lens.domain.constants import EnvVars
 from scholar_lens.domain.ids import is_arxiv_host
@@ -70,9 +77,9 @@ from scholar_lens.domain.sources import (
     docs_version,
     is_official,
     iso_date,
-    normalize_url,
     search_rank,
 )
+from scholar_lens.domain.urls import join_url, normalize_url, url_host
 
 logger = logging.getLogger(__name__)
 
@@ -137,20 +144,9 @@ _AUTH_FAILED_STATUSES = frozenset({401, 403})
 _TAVILY_EXHAUSTED_STATUSES = _AUTH_FAILED_STATUSES | {432, 433}
 
 
-def _is_resolver_error(error: BaseException) -> bool:
-    """A DNS lookup failure (any ``socket.gaierror``) in the cause chain."""
-    seen: BaseException | None = error
-    while seen is not None:
-        if isinstance(seen, socket.gaierror):
-            return True
-        seen = seen.__cause__ or seen.__context__
-    return False
-
-
 def _is_transport_failure(error: BaseException) -> bool:
     if isinstance(error, httpx.HTTPStatusError):
-        status = error.response.status_code
-        return status == 429 or status >= 500
+        return is_retryable_status(error.response.status_code)
     return isinstance(error, httpx.TransportError) or is_temporary_dns_failure(error)
 
 
@@ -432,9 +428,11 @@ def absolute_markdown_links(markdown: str, base_url: str) -> str:
 
     def repl(m: re.Match[str]) -> str:
         target = m.group(2)
-        if target.startswith("#") or urlparse(target).scheme:
+        if target.startswith("#"):
             return m.group(0)
-        return m.group(1) + urljoin(base_url, target)
+        # An absolute target joins to itself; a malformed one stays as written.
+        absolute = join_url(base_url, target)
+        return m.group(1) + absolute if absolute else m.group(0)
 
     return _MARKDOWN_TARGET.sub(repl, markdown)
 
@@ -582,27 +580,47 @@ class WebResearcher:
         *,
         discover_subpages: bool = True,
     ) -> ResearchCorpus:
+        """The pages of ``urls``, each with up to ``max_subpages`` in-scope
+        sub-pages when ``discover_subpages``. A page is fetched and kept once
+        (:func:`page_key`, of the URL asked for and of where it landed): a
+        seed an earlier seed already read as a sub-page is not fetched again
+        (its own sub-pages are still discovered), and a sub-page whose
+        redirect lands on a page already kept is left out (a seed is kept:
+        the caller asked for it). Raises :class:`SourceFetchError` when
+        every seed fetched failed for a transport reason."""
         corpus = ResearchCorpus()
         visited: set[str] = set()
+        read: dict[str, PageContent] = {}  # page key -> the page kept
         failures: list[BaseException] = []
+        seeds = 0  # seeds fetched (not already visited)
+
+        def fetch(url: str, *, seed: bool) -> PageContent | None:
+            nonlocal seeds
+            key = page_key(url)
+            if key in visited:
+                return read.get(key) if seed else None
+            seeds += seed
+            page = self._fetch_page(url, failures=failures if seed else None)
+            visited.add(key)
+            if page is None:
+                return None
+            if page.final_url:
+                landed = page_key(page.final_url)
+                if not seed and landed in visited and landed != key:
+                    return None  # a redirect to a page already kept
+                visited.add(landed)
+            read[key] = page
+            corpus.pages.append(page)
+            return page
 
         for url in urls:
-            page = self._fetch_page(url, failures=failures)
-            if page is None:
-                continue
-            corpus.pages.append(page)
-            visited.add(normalize_url(url))
+            seed_page = fetch(url, seed=True)
+            if seed_page is not None and discover_subpages:
+                base_url = seed_page.final_url or seed_page.url
+                for sub_url in self._select_subpages(seed_page, base_url):
+                    fetch(sub_url, seed=False)
 
-            if discover_subpages:
-                for sub_url in self._select_subpages(page, page.final_url or url):
-                    if normalize_url(sub_url) in visited:
-                        continue
-                    sub_page = self._fetch_page(sub_url)
-                    if sub_page is not None:
-                        corpus.pages.append(sub_page)
-                        visited.add(normalize_url(sub_url))
-
-        if urls and not corpus.pages and len(failures) == len(urls):
+        if seeds and not corpus.pages and len(failures) == seeds:
             if all(_is_transport_failure(e) for e in failures):
                 raise SourceFetchError(
                     f"Could not reach any of the requested pages: {failures[0]}"
@@ -652,8 +670,14 @@ class WebResearcher:
         fills goes to the next result held back for it.
         ``exclude`` goes to the search backend.
         """
+        # A result without a readable host (a malformed URL) is no page.
         per_query = [
-            self.search_provider.search(query, exclude=exclude) for query in queries
+            [
+                r
+                for r in self.search_provider.search(query, exclude=exclude)
+                if url_host(r.url)
+            ]
+            for query in queries
         ]
         for results in per_query:
             corpus.search_results.extend(results)
@@ -747,11 +771,7 @@ class WebResearcher:
             corpus.pages.append(page)
             added += 1
 
-        candidates = [
-            r
-            for r in interleaved
-            if urlparse(r.url).hostname and page_key(r.url) not in visited
-        ]
+        candidates = [r for r in interleaved if page_key(r.url) not in visited]
         held: list[SearchResult] = []
         for index, result in enumerate(candidates):
             if added >= fetch_top:
@@ -922,7 +942,7 @@ class WebResearcher:
                     if failures is not None:
                         failures.append(e)
                     return None
-                if _is_resolver_error(e):
+                if resolver_error(e) is not None:
                     logger.warning(
                         "Skipping '%s': the host could not be resolved.", url
                     )
@@ -938,7 +958,7 @@ class WebResearcher:
                 logger.warning("Failed to resolve '%s' while fetching: %s", url, e)
                 if failures is not None:
                     failures.append(e)
-            elif _is_resolver_error(e):
+            elif resolver_error(e) is not None:
                 logger.warning(
                     "Skipping '%s': a host could not be resolved: %s", url, e
                 )
@@ -1063,11 +1083,9 @@ class WebResearcher:
                     or attempt == PAGE_RATE_LIMIT_RETRIES
                 ):
                     raise
-                hinted = "retry-after" in e.response.headers
+                hinted = retry_after_seconds(e)
                 wait = (
-                    arxiv_retry_after_seconds(e)
-                    if hinted
-                    else PAGE_RETRY_BASE_SECONDS * 3**attempt
+                    PAGE_RETRY_BASE_SECONDS * 3**attempt if hinted is None else hinted
                 ) or PAGE_RETRY_BASE_SECONDS
                 wait *= 1 + random.uniform(0, 0.25)
                 logger.info(
@@ -1076,11 +1094,14 @@ class WebResearcher:
                 self._sleep(wait)
         raise AssertionError("unreachable")
 
-    def _get_page_once(self, url: str) -> tuple[str, str] | None:
-        """Stream ``url``; return (decoded HTML, final URL), or None when the
-        resource is not HTML or exceeds :data:`MAX_PAGE_BYTES`. A request to
-        arXiv waits for the process-wide arXiv rate limiter, and an arXiv 429
-        holds every later arXiv request back."""
+    def _get_page_once(
+        self, url: str, *, html_only: bool = True
+    ) -> tuple[str, str] | None:
+        """Stream ``url``; return (decoded text, final URL), or None when the
+        resource is not HTML (with ``html_only``), exceeds
+        :data:`MAX_PAGE_BYTES` or takes over :data:`PAGE_DEADLINE_SECONDS`.
+        A request to arXiv waits for the process-wide arXiv rate limiter, and
+        an arXiv 429 holds every later arXiv request back."""
         on_arxiv = is_arxiv_host(url)
         if on_arxiv:
             self._arxiv_limiter.acquire()
@@ -1092,7 +1113,7 @@ class WebResearcher:
                     self._arxiv_limiter.penalize(arxiv_retry_after_seconds(e))
                 raise
             content_type = response.headers.get("Content-Type", "").lower()
-            if "html" not in content_type and "xml" not in content_type:
+            if html_only and "html" not in content_type and "xml" not in content_type:
                 logger.debug("Skipping non-HTML resource '%s' (%s)", url, content_type)
                 return None
             body = bytearray()
@@ -1142,9 +1163,10 @@ class WebResearcher:
             else:
                 src = img.get("src") or img.get("data-src")
             if isinstance(src, str) and src.strip():
-                absolute = urljoin(base_url, src.strip())
+                absolute = join_url(base_url, src.strip())
                 if (
-                    absolute.lower().startswith(("http://", "https://"))
+                    absolute
+                    and absolute.lower().startswith(("http://", "https://"))
                     and absolute not in images
                 ):
                     images[absolute] = _real_text(figure_caption(img))
@@ -1164,8 +1186,8 @@ class WebResearcher:
                 continue
             href = anchor.get("href")
             if isinstance(href, str) and href.strip():
-                absolute = urljoin(base_url, href.strip().split("#")[0])
-                if absolute.lower().startswith(("http://", "https://")):
+                absolute = join_url(base_url, href.strip().split("#")[0])
+                if absolute and absolute.lower().startswith(("http://", "https://")):
                     links.append(absolute)
         return links
 
@@ -1197,18 +1219,20 @@ class WebResearcher:
     def _llms_index(self, base_url: str) -> list[tuple[str, str]]:
         """(url, title and description) of each page the site's ``/llms.txt``
         lists, in its order; empty when the site has none or it cannot be
-        read. Fetched once per host."""
+        read. Fetched once per host, with a page's size cap, deadline and
+        arXiv pace (:meth:`_get_page_once`)."""
         host = urlparse(base_url).netloc
         if host in self._llms_cache:
             return self._llms_cache[host]
         entries: list[tuple[str, str]] = []
         index_url = f"{urlparse(base_url).scheme}://{host}/llms.txt"
         try:
-            response = self.client.get(index_url)
-            if response.status_code == 200 and response.text.lstrip().startswith("#"):
+            fetched = self._get_page_once(index_url, html_only=False)
+            text = fetched[0] if fetched else ""
+            if text.lstrip().startswith("#"):
                 entries = [
                     (_page_url(m.group(2)), f"{m.group(1)} {m.group(3) or ''}".strip())
-                    for m in _LLMS_LINK.finditer(response.text)
+                    for m in _LLMS_LINK.finditer(text)
                 ]
         except (httpx.HTTPError, UnsafeUrlError) as e:
             # The index is optional: an unreachable one, or one the SSRF guard
@@ -1332,9 +1356,11 @@ def _meta_refresh_target(html: str, base_url: str) -> str | None:
         match = _META_REFRESH_URL.match(str(meta.get("content", "")))
         if not match:
             continue
-        target = urljoin(base_url, match.group(1).strip())
-        if target.lower().startswith(("http://", "https://")) and (
-            normalize_url(target) != normalize_url(base_url)
+        target = join_url(base_url, match.group(1).strip())
+        if (
+            target
+            and target.lower().startswith(("http://", "https://"))
+            and (normalize_url(target) != normalize_url(base_url))
         ):
             return target
     return None

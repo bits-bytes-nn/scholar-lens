@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Undated entries predate November 2026. Design decisions are recorded in [docs/adr/](./docs/adr/) and measurement results in [eval/RESULTS.md](./eval/RESULTS.md).
 
+- 2026-12-20: whole-repository review 2, round 1 — data collection.
+  - Malformed URLs: a link, image, meta refresh or Markdown target `urllib` cannot parse (`http://[your-host]:8000/v1`) is skipped instead of ending the gather (`domain/urls.py::join_url`, also for arXiv figure sources and search results without a readable host); the URL guard rejects such a URL or an out-of-range port as `UnsafeUrlError` (`is_url_public` returns False).
+  - Page keys keep the query (sorted, `utm_*` and other tracking parameters left out): `openreview.net/forum?id=A` and `?id=B` are two pages for the guide's sources and the survey's references. `link_key` is the same key without scheme and `www.`, and the guide's branch id uses it.
+  - The crawl fetches a page once: a seed an earlier seed already read as a sub-page is skipped, and a sub-page redirecting to a page already kept is left out. `llms.txt` is read with a page's size cap, deadline and arXiv pace.
+  - Paper PDFs: a 3xx without a target to follow (no, empty or malformed `Location`) is `PaperSourceError` and only a 2xx is saved; an arXiv PDF download reuses the fetched metadata's link (one lookup). An arXiv id lookup answered with no entries is retried as transient (then not found, or a failed batch) instead of dropping the ids at once.
+  - Code: a virtualenv in a paper's repository is told by its `pyvenv.cfg`, so an `env/` package is indexed. One retryable-status rule (`is_retryable_status`) and one DNS cause-chain walker (`resolver_error`); a docs site's `Retry-After` is read by `retry_after_seconds` (no arXiv default); the arXiv HTML fetch waits for the limiter on the event loop. `PaperSource.pdf_url` (no production caller; the metadata carries the link) is removed.
 - 2026-12-20: whole-repository review 2, round 1 — engines and runtime.
   - Reviews: a section check whose answer lacks a verdict tag (`quality_score`, `missing_items`, `must_fix`) is asked once more, then the section stays below the bar as unchecked (a missing `must_fix` read as "none"); two reviewer tests that used the wrong score key now test what they name.
   - Bedrock: a model with the 1M-context beta gets it unless a caller turns it off (inputs are sized for 1M; the citation summarizer and section checker called without it and would be refused above 200k).

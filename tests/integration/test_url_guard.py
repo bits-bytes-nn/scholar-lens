@@ -334,3 +334,27 @@ def test_hosts_sharing_a_pinned_ip_never_share_a_connection_pool() -> None:
     request = requests.Request("GET", "https://93.184.216.34/a").prepare()
     _, pool_kwargs = adapter.build_connection_pool_key_attributes(request, True)
     assert pool_kwargs["server_hostname"] == "click.example.com"
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://example.com:99999/", "http://[your-host]:8000/v1", "http://[::1/"],
+    ids=["port-out-of-range", "bracketed-name", "unclosed-bracket"],
+)
+def test_a_malformed_url_is_unsafe_never_a_crash(url: str) -> None:
+    from scholar_lens.adapters.http.url_guard import (
+        UnsafeUrlError,
+        assert_url_scheme_and_literal,
+        is_url_public,
+        resolve_validated_ip,
+        upgrade_to_https,
+    )
+
+    # Regression: urlsplit's and .port's ValueError escaped the non-raising
+    # is_url_public and ended the gather.
+    assert is_url_public(url) is False
+    with pytest.raises(UnsafeUrlError, match="malformed"):
+        resolve_validated_ip(url)
+    with pytest.raises(UnsafeUrlError, match="malformed"):
+        assert_url_scheme_and_literal(url)
+    assert upgrade_to_https(url) == url  # left for the guard to reject

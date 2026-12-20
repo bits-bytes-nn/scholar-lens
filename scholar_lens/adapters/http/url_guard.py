@@ -10,7 +10,9 @@ the server fetch it on their behalf.
 :func:`assert_url_is_public` validates scheme/host and resolves the hostname,
 rejecting any address that is loopback, private, link-local, or otherwise not a
 normal public unicast address. It raises :class:`UnsafeUrlError` on rejection so
-callers can convert it into a domain-specific error.
+callers can convert it into a domain-specific error; a URL ``urllib`` cannot
+parse (a bracketed host that is not an IP, a port out of range) is rejected
+the same way.
 
 :func:`upgrade_to_https` rewrites an ``http://`` URL to ``https://`` (same host,
 path and query). The pinned transports apply it to every request and redirect
@@ -24,7 +26,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import socket
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +40,16 @@ class UnsafeUrlError(ValueError):
     """Raised when a URL is rejected by the SSRF guard."""
 
 
+def _split(url: str) -> tuple[SplitResult, int | None]:
+    """``url``'s parts and port; :class:`UnsafeUrlError` when ``urllib``
+    cannot read them (``http://[your-host]/``, ``https://x.com:99999/``)."""
+    try:
+        parts = urlsplit(url)
+        return parts, parts.port
+    except ValueError as e:
+        raise UnsafeUrlError(f"URL '{url}' is malformed: {e}") from e
+
+
 def upgrade_to_https(url: str) -> str:
     """Return ``url`` with an ``http`` scheme rewritten to ``https``.
 
@@ -49,13 +61,17 @@ def upgrade_to_https(url: str) -> str:
         url: The URL to upgrade.
 
     Returns:
-        The ``https`` form of an ``http`` URL, otherwise ``url`` itself.
+        The ``https`` form of an ``http`` URL, otherwise ``url`` itself (also
+        for a malformed URL, which the guard rejects).
     """
-    parts = urlsplit(url)
+    try:
+        parts, port = _split(url)
+    except UnsafeUrlError:
+        return url
     if parts.scheme.lower() != "http":
         return url
     netloc = parts.netloc
-    if parts.port == 80:
+    if port == 80:
         netloc = netloc.rsplit(":", 1)[0]
     return urlunsplit(("https", netloc, parts.path, parts.query, parts.fragment))
 
@@ -88,7 +104,7 @@ def assert_url_scheme_and_literal(url: str) -> None:
     time (no network I/O). Use :func:`assert_url_is_public` at fetch time for the
     full resolving check.
     """
-    parts = urlsplit(url)
+    parts, _ = _split(url)
     if parts.scheme.lower() not in _ALLOWED_SCHEMES:
         raise UnsafeUrlError(
             f"URL scheme '{parts.scheme}' is not allowed (only http/https)."
@@ -116,7 +132,8 @@ def assert_url_is_public(url: str) -> None:
 
 
 def is_url_public(url: str) -> bool:
-    """Non-raising form of :func:`assert_url_is_public`."""
+    """Non-raising form of :func:`assert_url_is_public`: False for a URL it
+    rejects, a malformed one included."""
     try:
         assert_url_is_public(url)
         return True
@@ -125,16 +142,23 @@ def is_url_public(url: str) -> bool:
         return False
 
 
+def resolver_error(error: BaseException) -> socket.gaierror | None:
+    """The DNS lookup failure (``socket.gaierror``) in ``error``'s cause
+    chain, or None."""
+    seen: BaseException | None = error
+    while seen is not None:
+        if isinstance(seen, socket.gaierror):
+            return seen
+        seen = seen.__cause__ or seen.__context__
+    return None
+
+
 def is_temporary_dns_failure(error: BaseException) -> bool:
     """A resolver hiccup (``EAI_AGAIN``) somewhere in the cause chain: the host
     may well exist, so the failure is an outage, not a bad URL (a host that
     does not exist, ``EAI_NONAME``, is not temporary)."""
-    seen: BaseException | None = error
-    while seen is not None:
-        if isinstance(seen, socket.gaierror) and seen.errno == socket.EAI_AGAIN:
-            return True
-        seen = seen.__cause__ or seen.__context__
-    return False
+    found = resolver_error(error)
+    return found is not None and found.errno == socket.EAI_AGAIN
 
 
 def resolve_validated_ip(url: str) -> str | None:
@@ -152,7 +176,7 @@ def resolve_validated_ip(url: str) -> str | None:
     :func:`assert_url_is_public`.
     """
     assert_url_scheme_and_literal(url)
-    parts = urlsplit(url)
+    parts, port = _split(url)
     host = parts.hostname or ""
     try:
         ipaddress.ip_address(host)
@@ -160,7 +184,7 @@ def resolve_validated_ip(url: str) -> str | None:
     except ValueError:
         pass
     try:
-        infos = socket.getaddrinfo(host, parts.port or None, proto=socket.IPPROTO_TCP)
+        infos = socket.getaddrinfo(host, port or None, proto=socket.IPPROTO_TCP)
     except socket.gaierror as e:
         raise UnsafeUrlError(f"Could not resolve host '{host}': {e}") from e
     addresses = [str(info[4][0]) for info in infos]

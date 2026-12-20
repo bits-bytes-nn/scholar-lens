@@ -43,6 +43,8 @@ def _pdf_parser() -> PDFParser:
 class _NoWaitLimiter:
     def acquire(self) -> None: ...
 
+    async def acquire_async(self) -> None: ...
+
     def penalize(self, seconds: float) -> None: ...
 
 
@@ -718,6 +720,26 @@ class TestArxivHtmlOnly:
             await parser._fetch_html("1412.6980")
         # ar5iv serves placeholder images for figures it lost: never asked.
         assert urls == ["https://arxiv.org/html/1412.6980"]
+
+    async def test_the_arxiv_pace_is_awaited_on_the_event_loop(self) -> None:
+        # The HTML fetch waits like FigureReader does: no worker thread held.
+        from scholar_lens.adapters.documents.parser import HTMLParser
+
+        class AsyncOnly(_NoWaitLimiter):
+            waits = 0
+
+            def acquire(self) -> None:
+                raise AssertionError("the blocking acquire holds a thread")
+
+            async def acquire_async(self) -> None:
+                AsyncOnly.waits += 1
+
+        client = httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda r: httpx.Response(200, text="ok"))
+        )
+        parser = HTMLParser(http_client=client, rate_limiter=AsyncOnly())  # type: ignore[arg-type]
+        assert await parser._fetch_html_from_url("https://arxiv.org/html/x") == "ok"
+        assert AsyncOnly.waits == 1
 
 
 def _parse_api(handler: object) -> PDFParser:

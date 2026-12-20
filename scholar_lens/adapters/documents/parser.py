@@ -9,7 +9,6 @@ import re
 from collections.abc import Coroutine, Sequence
 from pathlib import Path
 from typing import Any, Self
-from urllib.parse import urljoin
 
 import boto3
 import httpx
@@ -55,6 +54,7 @@ from scholar_lens.domain.constants import (
 )
 from scholar_lens.domain.ids import is_arxiv_host
 from scholar_lens.domain.paper.models import Content, Figure
+from scholar_lens.domain.urls import join_url
 from scholar_lens.domain.usage_context import staged
 
 logger = logging.getLogger(__name__)
@@ -448,7 +448,7 @@ class HTMLParser(BaseParser):
         and a 429 or 5xx is asked again :data:`ARXIV_RETRIES` times through
         the limiter before the caller falls back to the PDF."""
         for attempt in range(ARXIV_RETRIES + 1):
-            await asyncio.to_thread(self._limiter.acquire)
+            await self._limiter.acquire_async()
             try:
                 response = await self.async_client.get(url)
                 response.raise_for_status()
@@ -498,7 +498,9 @@ class HTMLRichParser(RichParser, HTMLParser):
         except ContentParseError as e:
             raise ParserError(f"Failed to parse HTML for arXiv ID: '{arxiv_id}'") from e
 
-    def _construct_figure_url(self, img_src: str) -> str:
+    def _construct_figure_url(self, img_src: str) -> str | None:
+        """``img_src`` resolved against the page URL; None for a source
+        ``urllib`` cannot parse (the figure is skipped)."""
         if not self.url:
             raise ParserError(
                 "Base URL for the paper is not set. Cannot construct absolute figure URL."
@@ -509,7 +511,7 @@ class HTMLRichParser(RichParser, HTMLParser):
         # relative srcs ('<id>v1/Media/x.png'), so appending yields a doubled id
         # segment that 404s, and a 404 here silently strips every figure from
         # the model's context (see attach_figure_context).
-        return urljoin(self.url, img_src)
+        return join_url(self.url, img_src)
 
     async def _extract_figures(self, soup: BeautifulSoup) -> list[Figure]:
         # Every image the text extraction turns into a marker: bitmaps and SVG
@@ -523,7 +525,7 @@ class HTMLRichParser(RichParser, HTMLParser):
             if not isinstance(src, str) or not src or src.lower().startswith("data:"):
                 continue
             url = self._construct_figure_url(src)
-            if url in seen_urls:
+            if url is None or url in seen_urls:
                 continue
             seen_urls.add(url)
             figure_tasks.append(

@@ -25,13 +25,13 @@ from scholar_lens.domain.usage_context import staged
 logger = logging.getLogger(__name__)
 
 # Directories never indexed: VCS metadata, virtualenvs and vendored packages
-# would drown the paper's own code.
+# would drown the paper's own code. Any other virtualenv is told by its
+# pyvenv.cfg, not its name: ``env/`` is often an RL paper's environment code.
 _SKIPPED_DIRS = frozenset(
     {
         ".git",
         ".venv",
         "venv",
-        "env",
         "site-packages",
         "node_modules",
         "__pycache__",
@@ -319,11 +319,15 @@ def own_package_names(root: Path) -> set[str]:
 
 
 def _is_vendored_library(directory: Path, root: Path, own: set[str]) -> bool:
-    """A nested directory that is itself a packaged copy of another project
-    (its own setup.py/pyproject.toml), or a known library vendored inline;
-    never the repository's own package."""
-    if directory == root or directory.parent == root / "src":
-        return False  # the root, or a package in the src layout
+    """A nested directory that is a virtualenv (its ``pyvenv.cfg``), itself
+    a packaged copy of another project (its own setup.py/pyproject.toml), or
+    a known library vendored inline; never the repository's own package."""
+    if directory == root:
+        return False
+    if (directory / "pyvenv.cfg").is_file():
+        return True
+    if directory.parent == root / "src":
+        return False  # a package in the src layout
     if any((directory / name).is_file() for name in _PROJECT_FILES):
         return True
     name = directory.name.lower()
