@@ -725,6 +725,7 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
         best_lacking: list[str] = []  # must-cover items the kept draft's source lacked
         draft_to_revise, feedback = "", ""
         previous_check: SectionCheck | None = None
+        unchecked_seen = False
         for attempt in range(1, self.max_synthesis_attempts + 1):
             draft, missing_source = await self._write(
                 base, section.title, draft_to_revise=draft_to_revise, feedback=feedback
@@ -749,9 +750,10 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             # must keep: a sentence-shaped one is the plan's slip (noted when
             # the review is assembled), not this draft's to fix.
             own = f"sentence heading '{section.title.strip()[:60]}'"
-            check.must_fix += [
+            rule_slips = [
                 issue for issue in writing_issues(draft) if not issue.startswith(own)
             ] + check.blockers
+            check.must_fix += rule_slips
             logger.info(
                 "Section %d '%s' attempt %d: score %d, %d missing, %d must-fix.",
                 index + 1,
@@ -769,19 +771,27 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 best_draft, best_check, best_lacking = draft, check, missing_source
                 break
             if check.unchecked:
-                # No verdict to revise by: keep this draft (or a better one
-                # already kept) and say so once.
+                # No verdict on this draft: keep it if it ranks above the
+                # kept one. A checked draft kept is revised by its own
+                # verdict; this one only by its rule slips (the loop's own,
+                # deterministic checks); with neither, stop.
+                unchecked_seen = True
                 if best_check is None or check.better_than(
                     best_check, self.min_quality_score
                 ):
                     best_draft, best_check, best_lacking = draft, check, missing_source
-                if best_check.unchecked:
-                    self.notes.append(
-                        f"Section '{section.title}': the section check gave no "
-                        "complete answer, even when asked again: the section is "
-                        "unchecked."
+                if not best_check.unchecked:
+                    draft_to_revise, feedback = best_draft, _revision_feedback(
+                        best_check
                     )
-                break
+                    continue
+                if best_draft != draft or not rule_slips:
+                    break
+                draft_to_revise = draft
+                feedback = "Blocking defects (fix every one):\n" + "\n".join(
+                    f"- {m}" for m in rule_slips
+                )
+                continue
             worse = best_check is not None and not check.better_than(
                 best_check, self.min_quality_score
             )
@@ -805,6 +815,16 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 feedback += f"\n\n{note}" + (
                     f"\n{rejected}" if rejected and rejected != feedback else ""
                 )
+        if unchecked_seen and best_check is not None:
+            self.notes.append(
+                f"Section '{section.title}': the section check gave no complete "
+                "answer, even when asked again: "
+                + (
+                    "the section is unchecked."
+                    if best_check.unchecked
+                    else "an earlier, checked draft is kept."
+                )
+            )
         if best_check is not None and not best_check.passes(self.min_quality_score):
             # The editor reads the article, so a section is named by the
             # heading it shows there.

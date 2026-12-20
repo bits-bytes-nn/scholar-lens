@@ -1344,11 +1344,12 @@ def unsourced_table_numbers(markdown: str, source_text: str) -> list[str]:
 # right before the number makes it part of a name ("H800", "Qwen3"); a
 # letter right after a unit letter makes it a word ("4MB"). An exponent of up
 # to three digits is part of the value ("3e-4" is 0.0003, as in
-# :data:`_NUMBER`); "4e8812345" (an id) is not one.
+# :data:`_NUMBER`), also before a period or a Korean particle ("3e-4로");
+# "4e8812345" or "4e88a" (an id) is not one.
 _SCALED_NUMBER = re.compile(
     r"(?<![A-Za-z0-9.])"
     r"(?P<value>(?P<mantissa>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
-    r"(?:[eE][-+]?(?P<exponent>\d{1,3})(?![\w.]))?)"
+    r"(?:[eE](?P<sign>[-+]?)(?P<exponent>\d{1,3})(?![0-9A-Za-z_]|\.\d))?)"
     r"(?:(?P<letter>[KkMBT])(?![A-Za-z])"
     r"|\s?(?P<word>thousand|million|billion|trillion)\b"
     r"|(?P<korean>천만|백만|천|만|억|조))?"
@@ -1370,9 +1371,10 @@ class _Number:
     # ("5만 사용"): the number is sourced as either.
     either: bool = False
     start: int = 0  # where it starts in the text read
-    # An exponent number's mantissa and exponent ("3e-4": 3 and 4), for a
-    # source that writes it another way (:func:`_states_exponent`).
-    parts: tuple[Decimal, ...] = ()
+    # An exponent number's mantissa, whether its exponent is negative, and
+    # the exponent ("3e-4": "3", True, "4"), for a source that writes it
+    # another way (:func:`_states_exponent`).
+    parts: tuple[str, bool, str] | None = None
 
 
 # The next part of a combined Korean number ("12만 8천", "1억 2000만").
@@ -1408,11 +1410,12 @@ def _numbers(text: str) -> list[_Number]:
                 start=m.start(),
                 parts=(
                     (
-                        Decimal(m.group("mantissa").replace(",", "")).normalize(),
-                        Decimal(m.group("exponent")).normalize(),
+                        _plain(Decimal(m.group("mantissa").replace(",", ""))),
+                        m.group("sign") == "-",
+                        str(int(m.group("exponent"))),
                     )
                     if m.group("exponent")
-                    else ()
+                    else None
                 ),
             )
         )
@@ -1420,13 +1423,20 @@ def _numbers(text: str) -> list[_Number]:
     return found
 
 
-def _states_exponent(source: str, mantissa: Decimal, exponent: Decimal) -> bool:
-    """Whether ``source`` writes mantissa × 10^-exponent in another form:
-    "3e−4" (a Unicode minus), "3 \\times 10^{-4}", "3 × 10-4"."""
+def _plain(number: Decimal) -> str:
+    """``number`` without trailing zeros or an exponent ("10", not "1E+1")."""
+    return format(number.normalize(), "f")
+
+
+def _states_exponent(source: str, mantissa: str, negative: bool, exponent: str) -> bool:
+    """Whether ``source`` writes mantissa × 10^±exponent in another form:
+    "3e−4" (a Unicode minus), "3 \\times 10^{-4}", "3 × 10-4". The sign
+    must match: "3e4" is not "3e-4"."""
+    sign = r"[-−–]\s*" if negative else r"\+?\s*"
     form = (
-        rf"(?<![\d.]){re.escape(str(mantissa))}(?:\.0+)?\s*"
+        rf"(?<![\d.]){re.escape(mantissa)}(?:\.0+)?\s*"
         r"(?:[eE]|(?:\\times|\\cdot|[×x*·])\s*10\s*\^?\s*\{?)"
-        rf"\s*[-−–+]?\s*{re.escape(str(exponent))}(?!\d)"
+        rf"\s*{sign}0*{re.escape(exponent)}(?!\d)"
     )
     return re.search(form, source) is not None
 
@@ -1452,7 +1462,7 @@ def unsourced_numbers(text: str, source: str) -> list[str]:
         found = (
             (number.absolute in quantities if number.scaled else number.value in values)
             or (number.either and number.value in values)
-            or (bool(number.parts) and _states_exponent(source, *number.parts))
+            or (number.parts is not None and _states_exponent(source, *number.parts))
         )
         if not found and number.text not in missing:
             missing.append(number.text)

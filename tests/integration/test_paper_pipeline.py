@@ -419,3 +419,43 @@ def test_a_controlled_tag_the_paper_never_names_is_not_a_mis_tag() -> None:
     document = "---\ntags:\n- Agentic-AI\n- Direct-Preference-Optimization\n---\n"
     notes = _tag_notes(paper, document, {"Agentic-AI"})  # type: ignore[arg-type]
     assert len(notes) == 1 and "Direct-Preference-Optimization" in notes[0]
+
+
+@pytest.mark.parametrize(("fallback", "lookups"), [(True, 2), (False, 1)])
+async def test_a_pdf_title_is_read_after_the_download(  # type: ignore[no-untyped-def]
+    monkeypatch, tmp_path, fallback: bool, lookups: int
+) -> None:
+    """The metadata is looked up before the download (a missing paper fails
+    first); a PDF-URL source, whose title comes from the downloaded PDF, is
+    asked again after it. An arXiv source is looked up once."""
+    from scholar_lens.adapters.documents import paper_reader as paper_pipeline
+    from scholar_lens.domain.paper.models import Content
+
+    class Stop(Exception):
+        pass
+
+    calls: list[str] = []
+    source = SimpleNamespace(
+        title_is_fallback=fallback, fetch_metadata=lambda: calls.append("lookup")
+    )
+
+    async def parse(*_args: object) -> tuple[list, Content, bool]:
+        calls.append("download")
+        return [], Content(text="text"), True
+
+    def stop(*_args: object, **_kwargs: object) -> None:
+        raise Stop
+
+    monkeypatch.setattr(paper_pipeline, "_parse_paper_content", parse)
+    monkeypatch.setattr(paper_pipeline, "attach_figure_context", stop)
+    with pytest.raises(Stop):
+        await paper_pipeline.prepare_paper_data(
+            _context(),  # type: ignore[arg-type]
+            tmp_path,
+            source,  # type: ignore[arg-type]
+            [],
+            False,
+            None,
+            inputs=SimpleNamespace(citations=False, code_index=False),  # type: ignore[arg-type]
+        )
+    assert calls == ["lookup", "download", *["lookup"] * (lookups - 1)]

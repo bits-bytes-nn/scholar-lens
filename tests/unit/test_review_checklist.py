@@ -177,3 +177,27 @@ def test_a_double_backtick_span_stays_code() -> None:
 
     body = with_review_checklist("body", ["use `` a`b `` here @foo"])
     assert "- [ ] use `` a`b `` here `@foo`" in body
+
+
+@pytest.mark.parametrize(
+    ("item", "shown"),
+    [
+        ("see `foo\n@bar` here", "see `foo\n@bar` here"),
+        ("``a```b`` @x", "``a```b`` `@x`"),
+        ("`` a`b `` @x", "`` a`b `` `@x`"),
+    ],
+)
+def test_a_code_span_is_kept_whatever_it_holds(item: str, shown: str) -> None:
+    from scholar_lens.domain.publishing import _quiet_mentions
+
+    assert _quiet_mentions(item) == shown
+
+
+def test_unclosed_backtick_runs_take_linear_time() -> None:
+    import time
+
+    from scholar_lens.domain.publishing import _quiet_mentions
+
+    start = time.process_time()
+    _quiet_mentions("`a" + "``" * 40 + "b @x")
+    assert time.process_time() - start < 0.5

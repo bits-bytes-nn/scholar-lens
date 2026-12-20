@@ -474,6 +474,16 @@ class TestUnsourcedNumbers:
             ("학습률 2.5e-5", "learning rate 2.5 × 10-5", []),
             # An id shaped like an exponent is no number to overflow on.
             ("commit 4e8812345a를 고쳤다", "x", ["4"]),
+            # An exponent before a particle or at a sentence end.
+            ("학습률은 3e-4로 설정했다.", "learning rate of 0.0003", []),
+            ("lr 3e-4.", "learning rate of 0.0003", []),
+            ("commit 4e88a를", "x", ["4"]),
+            # Mantissas of 10 and up, and the sign must match.
+            ("eps 1e-10", r"$\epsilon = 1 \times 10^{-10}$", []),
+            ("scale 10e-3", r"$10 \times 10^{-3}$", []),
+            ("scale 3e4", r"$3 \times 10^{-4}$", ["3e4"]),
+            ("lr 1e-4", "1e4 steps", ["1e-4"]),
+            ("steps 1e4", "1 × 10^4 steps", []),
         ],
     )
     def test_man_is_sourced_as_either_reading(

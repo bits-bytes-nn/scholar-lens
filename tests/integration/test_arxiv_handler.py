@@ -292,6 +292,13 @@ class TestFetchMetadataBatch:
         assert list(handler.fetch_metadata_batch(["1706.03762"])) == ["1706.03762"]
         assert handler.client.results.call_count == 2 and len(waits) == 1
 
+    def test_an_empty_page_is_retried_up_to_the_attempt_limit(self) -> None:
+        handler = _handler_with(MagicMock(), max_attempts=4, sleep=lambda _s: None)
+        handler.client.results = MagicMock(side_effect=lambda _s: iter([]))
+        with pytest.raises(arxiv_handler.ArxivPaperError, match="no entries"):
+            handler.fetch_metadata_batch(["1706.03762"])
+        assert handler.client.results.call_count == 4
+
     def test_a_page_still_empty_after_the_retries_raises(self) -> None:
         handler = _handler_with(MagicMock(), max_attempts=2, sleep=lambda _s: None)
         handler.client.results = MagicMock(side_effect=lambda _s: iter([]))
@@ -316,6 +323,22 @@ class TestFetchSinglePaper:
         with pytest.raises(arxiv_handler.ArxivNotFoundError, match="2106.09685"):
             handler.fetch_metadata("2106.09685")
         assert handler.client.results.call_count == 2
+
+    def test_a_transient_error_does_not_use_up_the_empty_answer_retry(self) -> None:
+        import arxiv
+
+        handler = _handler_with(MagicMock(), max_attempts=4, sleep=lambda _s: None)
+        handler.client.results = MagicMock(
+            side_effect=[
+                arxiv.HTTPError("https://export.arxiv.org", 0, 429),
+                iter([]),
+                iter(
+                    [TestFetchMetadataBatch._paper("2106.09685v2", "LoRA", ["E. Hu"])]
+                ),
+            ]
+        )
+        assert handler.fetch_metadata("2106.09685").title == "LoRA"
+        assert handler.client.results.call_count == 3
 
     def test_a_download_after_the_metadata_looks_the_paper_up_once(
         self, monkeypatch, tmp_path

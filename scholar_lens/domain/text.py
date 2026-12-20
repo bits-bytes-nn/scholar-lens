@@ -6,10 +6,12 @@ import re
 from collections.abc import Iterator
 from typing import Any
 
-# Abbreviations that a sentence goes on after ("vs. 86.4", "e.g. LoRA"); "et
-# al." and "etc." end one when a capital or Hangul follows (see below).
-_ABBREVIATIONS = re.compile(r"(?<![\w.])(?:[eE]\.g|[iI]\.e|et al|[vV]s|cf|etc)\.$")
-_ENDS_ON = re.compile(r"(?<![\w.])(?:et al|etc)\.$")
+# Abbreviations that a sentence goes on after ("vs. 86.4", "e.g. LoRA", "Hu
+# et al. show"); "etc." ends one when a Latin capital follows ("… etc. The
+# next"): a Korean sentence never ends on it, and a capital after "et al." is
+# most often a name ("Hu et al. LoRA").
+_ABBREVIATIONS = re.compile(r"(?<![\w.])(?:[eE]\.g|[iI]\.e|et al|[vV]s|[cC]f|etc)\.$")
+_ENDS_ON = re.compile(r"(?<![\w.])etc\.$")
 _SENTENCE_GAP = re.compile(r"(?<=[.!?。])\s+")
 # Long enough for the longest abbreviation before a gap.
 _LOOKBACK = 8
@@ -34,9 +36,7 @@ def _sentence_ends(text: str) -> Iterator[re.Match[str]]:
         before = text[max(0, gap.start() - _LOOKBACK) : gap.start()]
         if _ABBREVIATIONS.search(before):
             following = text[gap.end() : gap.end() + 1]
-            ends = _ENDS_ON.search(before) and (
-                following.isupper() or "\uac00" <= following <= "\ud7a3"
-            )
+            ends = _ENDS_ON.search(before) and "A" <= following <= "Z"
             if not ends:
                 continue
         yield gap

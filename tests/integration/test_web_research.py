@@ -1922,3 +1922,78 @@ class TestSeedsAndSubpages:
         assert any(p.final_url == second for p in corpus.pages)  # the redirect ran
         urls = {p.url for p in corpus.pages}
         assert {f"{second}install", f"{second}api"} <= urls
+
+    def test_pages_a_query_selects_are_subpages(self) -> None:
+        wiki = "https://wiki.x.io/w/index.php"
+        researcher = _researcher(
+            {
+                f"{wiki}?title=Main": (
+                    200,
+                    "text/html",
+                    _page(
+                        "?title=Install", "?title=Architecture", "?title=Main&lang=ko"
+                    ),
+                ),
+                f"{wiki}?title=Install": (200, "text/html", _page()),
+                f"{wiki}?title=Architecture": (200, "text/html", _page()),
+            }
+        )
+        corpus = researcher.research([f"{wiki}?title=Main"])
+        assert [p.url for p in corpus.pages] == [
+            f"{wiki}?title=Main",
+            f"{wiki}?title=Install",
+            f"{wiki}?title=Architecture",
+        ]
+
+    def test_of_a_pages_variants_the_one_without_a_query_wins(self) -> None:
+        base = "https://docs.x.io/guide/"
+        researcher = _researcher(
+            {base: (200, "text/html", _page("api?lang=ko", "api"))}
+        )
+        page = researcher._fetch_page(base)
+        assert page is not None
+        assert researcher._select_subpages(page, base) == [f"{base}api"]
+
+    def test_an_indexed_page_and_its_variant_are_fetched_once(self) -> None:
+        index = "# Docs\n\n- [API](https://d.dev/a/api): the API\n"
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/llms.txt":
+                return httpx.Response(200, text=index)
+            return httpx.Response(
+                200, headers={"Content-Type": "text/html"}, text=_page("api?tab=x")
+            )
+
+        researcher = WebResearcher(
+            client=httpx.Client(transport=httpx.MockTransport(handler))
+        )
+        page = researcher._fetch_page("https://d.dev/a/")
+        assert page is not None
+        assert researcher._select_subpages(page, "https://d.dev/a/") == [
+            "https://d.dev/a/api"
+        ]
+
+    def test_a_seed_a_subpage_redirect_reached_is_kept_once(self) -> None:
+        root, kept, moved = (
+            "https://docs.x.io/a/",
+            "https://docs.x.io/a/x",
+            "https://docs.x.io/a/y",
+        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url == moved:
+                return httpx.Response(301, headers={"Location": kept})
+            links = ("x", "y") if url == root else ()
+            return httpx.Response(
+                200, headers={"Content-Type": "text/html"}, text=_page(*links)
+            )
+
+        researcher = WebResearcher(
+            client=httpx.Client(
+                transport=httpx.MockTransport(handler), follow_redirects=True
+            )
+        )
+        corpus = researcher.research([root, moved])
+        finals = [p.final_url or p.url for p in corpus.pages]
+        assert len(finals) == len(set(finals)) == 2

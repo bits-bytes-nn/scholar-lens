@@ -2095,6 +2095,45 @@ async def test_a_check_without_its_verdict_tags_is_asked_again_then_unchecked() 
     assert "unchecked" not in round_note and "순위 4 실험" in round_note
 
 
+async def test_an_unchecked_draft_is_still_revised_by_its_rule_slips() -> None:
+    """No verdict, but the loop's own table check still finds a slip: the
+    draft is revised by it, and the published body has no table error."""
+    calls = {"n": 0}
+
+    def write(payload: dict[str, Any]) -> str:
+        if TARGET in payload["section_brief"]:
+            calls["n"] += 1
+            return _with(payload, BAD_TABLE if calls["n"] == 1 else GOOD_TABLE)
+        return _writer(payload)
+
+    def check(payload: dict[str, Any]) -> dict[str, str]:
+        if "| 방법 |" not in payload["draft"]:
+            return {**_pass(payload), "must_fix": "none"}
+        return {"quality_score": "90", "missing_items": "none"}  # no must_fix
+
+    review = await _reviewer(writer=FakeChain(write), checker=RawChain(check)).run()
+    assert calls["n"] == 2
+    assert body_errors(review.body) == []
+    assert sum("the section is unchecked" in n for n in review.notes) == 1
+
+
+async def test_a_checked_draft_kept_over_an_unchecked_one_is_noted() -> None:
+    answers = iter(
+        [{"quality_score": "70", "missing_items": "- 순위 4 실험", "must_fix": "none"}]
+        + [{"quality_score": "50", "missing_items": "- 순위 4 실험\n- 표 2"}] * 2
+    )
+
+    def check(payload: dict[str, Any]) -> dict[str, str]:
+        if TARGET not in payload["section_brief"]:
+            return {**_pass(payload), "must_fix": "none"}
+        return next(answers)
+
+    reviewer = _reviewer(checker=RawChain(check), max_synthesis_attempts=2)
+    await reviewer.run()
+    assert sum("an earlier, checked draft is kept" in n for n in reviewer.notes) == 1
+    assert not any("the section is unchecked" in n for n in reviewer.notes)
+
+
 async def test_a_check_that_answers_on_the_second_ask_counts() -> None:
     answers = iter(
         [{"quality_score": "88"}]

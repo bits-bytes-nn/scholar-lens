@@ -23,16 +23,25 @@ _TRACKING_PARAMS = frozenset(
 )
 
 
-def _is_tracking(name: str) -> bool:
+# Query parameters that pick a variant of the same page (its language or
+# tab), not another page; a query that selects the page itself
+# (``index.php?title=Install``, ``viewpage.action?pageId=1``) is kept.
+_VARIANT_PARAMS = frozenset({"lang", "language", "hl", "locale", "tab", "tabs"})
+
+
+def _ignored(name: str) -> bool:
     name = name.lower()
-    return name.startswith("utm_") or name in _TRACKING_PARAMS
+    return (
+        name.startswith("utm_") or name in _TRACKING_PARAMS or name in _VARIANT_PARAMS
+    )
 
 
 def canonical_query(query: str) -> str:
-    """``query`` with its tracking parameters (``utm_*``, ``fbclid`` …) and
+    """``query`` with its tracking parameters (``utm_*``, ``fbclid`` …), the
+    ones that only pick a variant of the page (``lang``, ``tabs`` …) and
     empty parts left out and the rest sorted, each part as written: what
-    selects the page (``?id=A``), whatever the order or the campaign."""
-    parts = [p for p in query.split("&") if p and not _is_tracking(p.split("=")[0])]
+    selects the page (``?id=A``), whatever the order, campaign or language."""
+    parts = [p for p in query.split("&") if p and not _ignored(p.split("=")[0])]
     return "&".join(sorted(parts))
 
 

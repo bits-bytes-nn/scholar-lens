@@ -95,3 +95,18 @@ def test_default_ports_and_user_info_are_no_part_of_the_key(a: str, b: str) -> N
 
     assert normalize_url(a) == normalize_url(b)
     assert normalize_url("https://example.com:8443/x") != normalize_url(b)
+
+
+@pytest.mark.parametrize(
+    ("url", "key"),
+    [
+        ("https://x.io/api?lang=ko", "https://x.io/api"),
+        ("https://x.io/api?tabs=python&id=2", "https://x.io/api?id=2"),
+        (
+            "https://x.io/w/index.php?title=Install",
+            "https://x.io/w/index.php?title=Install",
+        ),
+    ],
+)
+def test_a_variant_query_is_no_part_of_the_key(url: str, key: str) -> None:
+    assert normalize_url(url) == key

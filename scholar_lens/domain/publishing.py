@@ -423,7 +423,7 @@ def _shown(items: Sequence[str]) -> list[str]:
 _MENTION = re.compile(
     r"(?<![\w@./])@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:[./][\w.-]*\w)?"
 )
-_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(?:(?!\1).)+?(?<!`)\1(?!`)")
+_BACKTICK_RUN = re.compile(r"`+")
 _BARE_BACKTICK = re.compile(r"(?<!\\)`")
 
 
@@ -437,12 +437,32 @@ def _quiet_mentions(text: str) -> str:
         return _MENTION.sub(lambda m: f"`{m.group(0)}`", plain)
 
     out, end = [], 0
-    for span in _CODE_SPAN.finditer(text):
-        out.append(quiet(text[end : span.start()]))
-        out.append(span.group(0))
-        end = span.end()
+    for start, stop in _code_spans(text):
+        out.append(quiet(text[end:start]))
+        out.append(text[start:stop])
+        end = stop
     out.append(quiet(text[end:]))
     return "".join(out)
+
+
+def _code_spans(text: str) -> list[tuple[int, int]]:
+    """(start, end) of each CommonMark code span of ``text``: a backtick run
+    up to the next run of the same length (across shorter or longer runs and
+    line breaks); a run with no such closer is a literal."""
+    runs = list(_BACKTICK_RUN.finditer(text))
+    spans, i = [], 0
+    while i < len(runs):
+        width = len(runs[i].group(0))
+        close = next(
+            (j for j in range(i + 1, len(runs)) if len(runs[j].group(0)) == width),
+            None,
+        )
+        if close is None:
+            i += 1
+            continue
+        spans.append((runs[i].start(), runs[close].end()))
+        i = close + 1
+    return spans
 
 
 def is_post_file(path: str) -> bool:

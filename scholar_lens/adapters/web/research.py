@@ -25,7 +25,7 @@ import re
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection
-from urllib.parse import ParseResult, urlparse
+from urllib.parse import urlparse
 
 import httpx
 from bs4 import BeautifulSoup, Tag, UnicodeDammit
@@ -610,7 +610,11 @@ class WebResearcher:
             if page.final_url:
                 landed = page_key(page.final_url)
                 if not seed and landed in visited and landed != key:
-                    return None  # a redirect to a page already kept
+                    # A redirect to a page already reached: a later seed of
+                    # this URL is that page, not a second copy of it.
+                    if landed in read:
+                        read[key] = read[landed]
+                    return None
                 visited.add(landed)
                 read[landed] = page
             read[key] = page
@@ -1206,18 +1210,16 @@ class WebResearcher:
         base = urlparse(base_url)
         scope = _scope_prefix(base.path)
         indexed = self._llms_index(base_url)
-        selected = self._indexed_under(indexed, base_url, scope)
-        selected += [
-            u for u in self._links_under(page, base_url, scope) if u not in selected
-        ]
+        selected = _merged(
+            self._indexed_under(indexed, base_url, scope),
+            self._links_under(page, base_url, scope),
+        )
         parent = scope.rstrip("/").rsplit("/", 1)[0] + "/"
         if not selected and _is_topic_directory(parent):
-            selected = self._indexed_under(indexed, base_url, parent)
-            selected += [
-                u
-                for u in self._links_under(page, base_url, parent)
-                if u not in selected
-            ]
+            selected = _merged(
+                self._indexed_under(indexed, base_url, parent),
+                self._links_under(page, base_url, parent),
+            )
         return selected[: self.max_subpages]
 
     def _llms_index(self, base_url: str) -> list[tuple[str, str]]:
@@ -1252,48 +1254,51 @@ class WebResearcher:
     ) -> list[str]:
         base = urlparse(base_url)
         found: list[tuple[int, int, int, int, str]] = []
-        seen = {_page_path(base)}
         for order, (url, label) in enumerate(indexed):
             parsed = urlparse(url)
-            norm = _page_path(parsed)
-            if (
-                parsed.netloc != base.netloc
-                or not (parsed.path.rstrip("/") + "/").startswith(scope)
-                or norm in seen
-            ):
+            if parsed.netloc != base.netloc or not (
+                parsed.path.rstrip("/") + "/"
+            ).startswith(scope):
                 continue
-            seen.add(norm)
             depth = parsed.path[len(scope) :].strip("/").count("/")
             # Pages right under the scope first (the tool's own architecture
             # page before a sub-product's), by tier, then the rest.
             found.append((min(depth, 1), _index_rank(label), depth, order, url))
-        return [entry[-1] for entry in sorted(found)]
+        return _one_per_page([entry[-1] for entry in sorted(found)], base_url)
 
     def _links_under(self, page: PageContent, base_url: str, scope: str) -> list[str]:
         base = urlparse(base_url)
-        selected: list[str] = []
-        seen = {_page_path(base)}
+        in_scope = []
         for link in page.links:
             parsed = urlparse(link)
-            if parsed.netloc != base.netloc:
-                continue
-            if not (parsed.path.rstrip("/") + "/").startswith(scope):
-                continue
-            norm = _page_path(parsed)
-            if norm in seen:
-                continue
-            seen.add(norm)
-            selected.append(link)
-            if len(selected) >= self.max_subpages:
-                break
-        return selected
+            if parsed.netloc == base.netloc and (
+                parsed.path.rstrip("/") + "/"
+            ).startswith(scope):
+                in_scope.append(link)
+        return _one_per_page(in_scope, base_url)[: self.max_subpages]
 
 
-def _page_path(parsed: ParseResult) -> str:
-    """A docs sub-page candidate as its host and path: links that differ
-    only in their query ("?lang=ko", "?tabs=python": the same page in
-    another language or tab) are one candidate, and the page itself none."""
-    return parsed.netloc.lower() + (parsed.path.rstrip("/") or "/")
+def _one_per_page(urls: list[str], base_url: str) -> list[str]:
+    """``urls`` one per page (:func:`page_key`: "?lang=ko" and "?tabs=python"
+    pick a variant of a page, not another; "?title=Install" another page), in order, without the page at
+    ``base_url``; of a page's variants, the one without a query (the page
+    as it is meant to be read) wins, at the first variant's place."""
+    seen: dict[str, int] = {page_key(base_url): -1}
+    kept: list[str] = []
+    for url in urls:
+        key = page_key(url)
+        if key not in seen:
+            seen[key] = len(kept)
+            kept.append(url)
+        elif (at := seen[key]) >= 0 and "?" in kept[at] and "?" not in url:
+            kept[at] = url
+    return kept
+
+
+def _merged(first: list[str], then: list[str]) -> list[str]:
+    """``first``, then the pages of ``then`` it lacks, one per page."""
+    keys = {page_key(u) for u in first}
+    return first + [u for u in then if page_key(u) not in keys]
 
 
 # Page metadata that dates a page: Open Graph article and common meta names.

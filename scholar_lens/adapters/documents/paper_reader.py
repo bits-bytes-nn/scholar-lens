@@ -125,6 +125,10 @@ async def prepare_paper_data(
         context, source, parse_pdf, callbacks
     )
     logger.info("Parsed the paper from %s", "PDF" if is_pdf_parsed else "HTML")
+    if source.title_is_fallback:
+        # A PDF-URL source reads its title off the downloaded PDF: asked again
+        # (free, no API call) now that the download has run.
+        metadata = source.fetch_metadata()
     content.text = attach_figure_context(
         content.text, figures, is_pdf_parsed=is_pdf_parsed
     )

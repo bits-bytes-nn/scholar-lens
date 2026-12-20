@@ -133,9 +133,10 @@ class ArxivMetadata(BaseModel):
 
 def _transient_arxiv_error(exc: BaseException) -> bool:
     """Whether a wrapped arXiv failure may succeed when retried: a 429 or
-    5xx, an empty page or an id lookup answered with no entries (arXiv's
-    API returns them under load), or a transient transport error. A 4xx or
-    a malformed record is final."""
+    5xx, an empty page or a lookup answered with no entries (arXiv's API
+    returns them under load; :meth:`ArxivHandler._retrying` may ask again
+    after fewer of these), or a transient transport error. A 4xx or a
+    malformed record is final."""
     if isinstance(exc, _EmptyAnswerError):
         return True
     if not isinstance(exc, ArxivPaperError) or isinstance(exc, ArxivNotFoundError):
@@ -148,16 +149,25 @@ def _transient_arxiv_error(exc: BaseException) -> bool:
     return cause is not None and is_transient_error(cause)
 
 
-def _retry_arxiv(state: tenacity.RetryCallState) -> bool:
+def _retry_arxiv(
+    empty_retries: int | None,
+) -> Callable[[tenacity.RetryCallState], bool]:
     """Whether a failed arXiv call is asked again: a transient error up to
-    the attempt limit, an empty answer once (it is mostly an id that does
-    not exist; under load arXiv answers a known one on the next ask)."""
-    error = state.outcome.exception() if state.outcome else None
-    if error is None:
-        return False
-    if isinstance(error, _EmptyAnswerError):
-        return state.attempt_number < 2
-    return _transient_arxiv_error(error)
+    the attempt limit, an empty answer at most ``empty_retries`` times
+    (None: like a transient error). The other errors do not use them up."""
+    empties = 0
+
+    def retry(state: tenacity.RetryCallState) -> bool:
+        nonlocal empties
+        error = state.outcome.exception() if state.outcome else None
+        if error is None:
+            return False
+        if isinstance(error, _EmptyAnswerError) and empty_retries is not None:
+            empties += 1
+            return empties <= empty_retries
+        return _transient_arxiv_error(error)
+
+    return retry
 
 
 class ArxivHandler:
@@ -338,7 +348,10 @@ class ArxivHandler:
         """The paper's record; an id arXiv still answers with no entries
         after the retries is :class:`ArxivNotFoundError`."""
         try:
-            return self._retrying(f"'{arxiv_id}'")(
+            # One id answered with no entries is mostly an id that does not
+            # exist (under load arXiv answers a known one on the next ask):
+            # asked once more. A whole batch's empty feed is load.
+            return self._retrying(f"'{arxiv_id}'", empty_retries=1)(
                 self._fetch_single_paper_once, arxiv_id
             )
         except _EmptyAnswerError as e:
@@ -346,7 +359,9 @@ class ArxivHandler:
                 f"Paper not found for arXiv ID: '{arxiv_id}'"
             ) from e
 
-    def _retrying(self, label: str) -> tenacity.Retrying:
+    def _retrying(
+        self, label: str, *, empty_retries: int | None = None
+    ) -> tenacity.Retrying:
         # Retry transient API errors (HTTP 429 etc.) with jittered backoff, but
         # never retry a genuine "not found" — that is terminal.
         return tenacity.Retrying(
@@ -356,7 +371,7 @@ class ArxivHandler:
             stop=tenacity.stop_after_attempt(self._max_attempts),
             # Retry transient API errors but NOT a genuine "not found"
             # (ArxivNotFoundError subclasses ArxivPaperError, so exclude it).
-            retry=_retry_arxiv,
+            retry=_retry_arxiv(empty_retries),
             before_sleep=lambda s: logger.warning(
                 "arXiv fetch for %s failed (attempt %d); retrying...",
                 label,
