@@ -2081,3 +2081,35 @@ def test_an_ask_for_a_missing_number_says_what_a_number_is() -> None:
 
     assert "never a figure it cites" in _number_hint(["method", "number"])
     assert _number_hint(["limitation"]) == ""
+
+
+def test_a_double_backtick_span_hides_its_double_dollar() -> None:
+    from scholar_lens.domain.evidence_draft import block_lines, prose_sentences
+
+    md = "셸에서 ``echo `$$` `` 를 실행합니다.\n\n그다음 값을 읽습니다."
+    assert block_lines(md) == ["prose", "prose", "prose"]
+    assert prose_sentences(md) == [
+        "셸에서 ``echo `$$` `` 를 실행합니다.",
+        "그다음 값을 읽습니다.",
+    ]
+
+
+def test_an_abbreviation_ends_no_sentence() -> None:
+    from scholar_lens.domain.evidence_draft import prose_sentences
+
+    assert prose_sentences("88.6 vs. 86.4 on MMLU [[E2]]. 다음 문장입니다.") == [
+        "88.6 vs. 86.4 on MMLU [[E2]].",
+        "다음 문장입니다.",
+    ]
+    md = "## A\n\nRafailov et al. (2023)이 DPO를 제안했습니다. 남는 문장입니다.\n"
+    sentence = "Rafailov et al. (2023)이 DPO를 제안했습니다."
+    assert sentence in prose_sentences(md)
+    assert drop_sentences(md, [sentence]) == "## A\n\n남는 문장입니다.\n"
+
+
+def test_a_one_dash_delimiter_row_makes_a_table() -> None:
+    from scholar_lens.domain.evidence_draft import claim_units, table_rows
+
+    md = "| 모델 | MMLU |\n|:--|--:|\n| A | 88.6 |\n| B | 86.4 |\n\n---\n"
+    assert table_rows(md) == ["| A | 88.6 |", "| B | 86.4 |"]
+    assert claim_units(md)[-2:] == ["| A | 88.6 |", "| B | 86.4 |"]

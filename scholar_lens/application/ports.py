@@ -83,6 +83,9 @@ def was_cut(text: str) -> bool:
 
 @dataclass(frozen=True)
 class AgentLimits:
+    """One agent run's bounds: its turns and the tokens it may use (per
+    ``run_agent`` call: a follow-up call gets its own)."""
+
     turns: int
     total_tokens: int | None = None
 

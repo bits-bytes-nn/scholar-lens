@@ -50,6 +50,24 @@ class TestPythonFiles:
             "pkg/model.py"
         ]
 
+    def test_a_virtualenv_is_told_by_its_pyvenv_cfg_not_its_name(
+        self, tmp_path
+    ) -> None:
+        # Regression: any env/ directory was skipped as a virtualenv, so an
+        # RL paper's environment package was never indexed.
+        from scholar_lens.adapters.code.retriever import python_files
+
+        repo = tmp_path / "repo"
+        (repo / "env").mkdir(parents=True)
+        (repo / "env" / "grid.py").write_text("x = 1")
+        (repo / "py311" / "bin").mkdir(parents=True)
+        (repo / "py311" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+        (repo / "py311" / "bin" / "tool.py").write_text("y = 2")
+
+        assert [p.relative_to(repo).as_posix() for p in python_files(repo)] == [
+            "env/grid.py"
+        ]
+
     def test_lora_like_repo_is_bounded_and_ranked(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         """microsoft/LoRA vendors a whole transformers copy under examples/;
         only the repo's own code should be indexed, README-mentioned first."""

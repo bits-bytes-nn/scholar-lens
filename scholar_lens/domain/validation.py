@@ -35,7 +35,6 @@ from scholar_lens.domain.markdown.lint import (
     BLOG_HTML_ELEMENTS,
     BLOG_NEEDS_ATTRIBUTES,
     ENVELOPE_TAG,
-    TABLE_DELIMITER,
     insecure_links,
     style_hits,
 )
@@ -57,6 +56,7 @@ from scholar_lens.domain.markdown.math import (
     image_sources,
     indented_code_lines,
 )
+from scholar_lens.domain.markdown.tables import TABLE_DELIMITER
 from scholar_lens.domain.post_names import post_slug, same_post
 from scholar_lens.domain.tags import tag_problem
 
@@ -139,7 +139,6 @@ def _blog_lines(body: str) -> Lines:
 _LINT_TAG = re.compile(r"(?<!\\)<(/?)([a-zA-Z][\w-]*)(\s[^<>]*)?/?>")
 _LINT_RAW = re.compile(r"(\{%-?\s*(?:end)?raw\s*-?%\})")
 _LINT_FENCE_INFO = re.compile(r"\A(`{3,}|~{3,})\s*\S+\s+\S")
-_LINT_TABLE_RULE = re.compile(r"\A\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\Z")
 _DESCRIPTION_MARKUP = re.compile(r"\$\$|\*\S[^*]*\*|`|\]\(|<[a-zA-Z/]|\{[{%]")
 # A description's length: the blog's <meta name="description"> keeps 160
 # characters (post_description.rb META_LIMIT); the hand-written ones on the
@@ -291,7 +290,7 @@ def _check_blog_markup(front: dict[str, Any], body: str, offset: int, add: Add) 
         starts_table = (
             line.lstrip().startswith("|")
             and i + 1 < len(lines)
-            and _LINT_TABLE_RULE.match(lines[i + 1].strip())
+            and TABLE_DELIMITER.match(lines[i + 1].strip())
             and (i == 0 or not lines[i - 1].lstrip().startswith("|"))
         )
         if starts_table:
@@ -1200,9 +1199,9 @@ def _check_tables(lines: Lines, offset: int, add: Add) -> None:
     while index < len(lines):
         i, line = lines[index]
         nxt = lines[index + 1][1] if index + 1 < len(lines) else ""
-        # The blog lint's separator row (lint-posts.rb): one dash a
-        # cell is enough, as kramdown reads it ("|--|" under a header).
-        if line.lstrip().startswith("|") and _LINT_TABLE_RULE.match(nxt.strip()):
+        # One dash a cell is enough, as kramdown and the blog lint
+        # (lint-posts.rb) read it ("|--|" under a header).
+        if line.lstrip().startswith("|") and TABLE_DELIMITER.match(nxt.strip()):
             header = _split_cells(line)
             width = len(header)
             block = [(i, line)]
@@ -1343,9 +1342,14 @@ def unsourced_table_numbers(markdown: str, source_text: str) -> list[str]:
 # closed set (천 10^3, 만 10^4, 백만 10^6, 천만 10^7, 억 10^8, 조 10^12), and so
 # are the English ones a paper writes (K, M, B, T and the words). A letter
 # right before the number makes it part of a name ("H800", "Qwen3"); a
-# letter right after a unit letter makes it a word ("4MB").
+# letter right after a unit letter makes it a word ("4MB"). An exponent of up
+# to three digits is part of the value ("3e-4" is 0.0003, as in
+# :data:`_NUMBER`), also before a period or a Korean particle ("3e-4로");
+# "4e8812345" or "4e88a" (an id) is not one.
 _SCALED_NUMBER = re.compile(
-    r"(?<![A-Za-z0-9.])(?P<value>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+    r"(?<![A-Za-z0-9.])"
+    r"(?P<value>(?P<mantissa>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+    r"(?:[eE](?P<sign>[-+]?)(?P<exponent>\d{1,3})(?![0-9A-Za-z_]|\.\d))?)"
     r"(?:(?P<letter>[KkMBT])(?![A-Za-z])"
     r"|\s?(?P<word>thousand|million|billion|trillion)\b"
     r"|(?P<korean>천만|백만|천|만|억|조))?"
@@ -1367,6 +1371,10 @@ class _Number:
     # ("5만 사용"): the number is sourced as either.
     either: bool = False
     start: int = 0  # where it starts in the text read
+    # An exponent number's mantissa, whether its exponent is negative, and
+    # the exponent ("3e-4": "3", True, "4"), for a source that writes it
+    # another way (:func:`_states_exponent`).
+    parts: tuple[str, bool, str] | None = None
 
 
 # The next part of a combined Korean number ("12만 8천", "1억 2000만").
@@ -1400,10 +1408,37 @@ def _numbers(text: str) -> list[_Number]:
                 bool(unit),
                 either=unit == "만" and end == m.end(),
                 start=m.start(),
+                parts=(
+                    (
+                        _plain(Decimal(m.group("mantissa").replace(",", ""))),
+                        m.group("sign") == "-",
+                        str(int(m.group("exponent"))),
+                    )
+                    if m.group("exponent")
+                    else None
+                ),
             )
         )
         pos = max(end, m.start() + 1)
     return found
+
+
+def _plain(number: Decimal) -> str:
+    """``number`` without trailing zeros or an exponent ("10", not "1E+1")."""
+    return format(number.normalize(), "f")
+
+
+def _states_exponent(source: str, mantissa: str, negative: bool, exponent: str) -> bool:
+    """Whether ``source`` writes mantissa × 10^±exponent in another form:
+    "3e−4" (a Unicode minus), "3 \\times 10^{-4}", "3 × 10-4". The sign
+    must match: "3e4" is not "3e-4"."""
+    sign = r"[-−–]\s*" if negative else r"\+?\s*"
+    form = (
+        rf"(?<![\d.]){re.escape(mantissa)}(?:\.0+)?\s*"
+        r"(?:[eE]|(?:\\times|\\cdot|[×x*·])\s*10\s*\^?\s*\{?)"
+        rf"\s*{sign}0*{re.escape(exponent)}(?!\d)"
+    )
+    return re.search(form, source) is not None
 
 
 def unsourced_numbers(text: str, source: str) -> list[str]:
@@ -1415,7 +1450,9 @@ def unsourced_numbers(text: str, source: str) -> list[str]:
     source, so 70억 matches 7B or 7 billion and 7억 does not (a combined
     Korean number is one quantity: 12만 8천 matches 128K); a bare number
     matches the same digits anywhere in the source ("87.3" in "87.3%"). A
-    lone 만 is also the particle "only", so 5만 matches 5 or 50,000.
+    lone 만 is also the particle "only", so 5만 matches 5 or 50,000. An
+    exponent is part of its number: 3e-4 matches 0.0003, and a source
+    that writes its mantissa and exponent apart (3 × 10^{-4}).
     """
     known = _numbers(source)
     values = {n.value for n in known}
@@ -1423,8 +1460,10 @@ def unsourced_numbers(text: str, source: str) -> list[str]:
     missing: list[str] = []
     for number in _numbers(text):
         found = (
-            number.absolute in quantities if number.scaled else number.value in values
-        ) or (number.either and number.value in values)
+            (number.absolute in quantities if number.scaled else number.value in values)
+            or (number.either and number.value in values)
+            or (number.parts is not None and _states_exponent(source, *number.parts))
+        )
         if not found and number.text not in missing:
             missing.append(number.text)
     return missing

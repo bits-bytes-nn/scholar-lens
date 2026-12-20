@@ -32,16 +32,30 @@ class Clock:
     def sleep(self, seconds: float) -> None:
         self.now += seconds
 
+    async def async_sleep(self, seconds: float) -> None:
+        self.now += seconds
+
 
 class CountingLimiter(RateLimiter):
     def __init__(self, clock: Clock) -> None:
-        super().__init__(1.0, 3.0, name="arxiv", monotonic=clock, sleep=clock.sleep)
+        super().__init__(
+            1.0,
+            3.0,
+            name="arxiv",
+            monotonic=clock,
+            sleep=clock.sleep,
+            async_sleep=clock.async_sleep,
+        )
         self.acquired = 0
         self.holds: list[float] = []
 
     def acquire(self) -> None:
         self.acquired += 1
         super().acquire()
+
+    async def acquire_async(self) -> None:
+        self.acquired += 1
+        await super().acquire_async()
 
     def penalize(self, retry_after_seconds: float) -> None:
         self.holds.append(retry_after_seconds)

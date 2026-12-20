@@ -126,11 +126,17 @@ class TestLongContextBeta:
             BedrockLanguageModelFactory.ANTHROPIC_1M_BETA
         ]
 
-    def test_beta_absent_when_not_requested(self) -> None:
+    def test_beta_is_on_unless_turned_off(self) -> None:
+        # effective_context_window sizes inputs for 1M on such a model, so a
+        # call that does not ask for the beta still gets it.
         fields = _config(LanguageModelId.CLAUDE_V5_5_OPUS)[
             "additional_model_request_fields"
         ]
-        assert "anthropic_beta" not in fields
+        assert "anthropic_beta" in fields
+        off = _config(
+            LanguageModelId.CLAUDE_V5_5_OPUS, supports_1m_context_window=False
+        )
+        assert "anthropic_beta" not in off.get("additional_model_request_fields", {})
 
     def test_beta_absent_for_unsupported_model(self) -> None:
         config = _config(
@@ -404,7 +410,8 @@ class TestGetModel:
         assert llm.model_id == f"global.{model.value}"
         assert llm.temperature is None
         assert llm.additional_model_request_fields == {
-            "output_config": {"effort": "low"}
+            "output_config": {"effort": "low"},
+            "anthropic_beta": ["context-1m-2025-08-07"],
         }
 
 

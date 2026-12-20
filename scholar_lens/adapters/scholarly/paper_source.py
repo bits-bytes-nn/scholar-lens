@@ -25,7 +25,7 @@ from abc import ABC, abstractmethod
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urljoin, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import requests
 from pydantic import HttpUrl
@@ -36,6 +36,7 @@ from scholar_lens.adapters.http.rate_limit import (
     ARXIV_RETRIES,
     RateLimiter,
     arxiv_retry_hold,
+    is_retryable_status,
 )
 from scholar_lens.adapters.http.url_guard import (
     UnsafeUrlError,
@@ -52,6 +53,7 @@ from scholar_lens.adapters.scholarly.pdf import (
     save_pdf,
 )
 from scholar_lens.domain.ids import arxiv_id_from_url, is_arxiv_host, normalize_arxiv_id
+from scholar_lens.domain.urls import join_url
 
 logger = logging.getLogger(__name__)
 
@@ -81,16 +83,13 @@ class PaperSource(ABC):
     """A resolvable paper source.
 
     The ``source_id`` is a filesystem- and S3-safe slug used for directory
-    naming; ``pdf_url`` is the canonical link shown in references.
+    naming; the metadata's ``pdf_url`` is the canonical link shown in
+    references.
     """
 
     @property
     @abstractmethod
     def source_id(self) -> str: ...
-
-    @property
-    @abstractmethod
-    def pdf_url(self) -> HttpUrl: ...
 
     @property
     def arxiv_html_id(self) -> str | None:
@@ -124,6 +123,8 @@ class ArxivSource(PaperSource):
     def __init__(self, arxiv_id: str, handler: ArxivHandler | None = None) -> None:
         self._arxiv_id = arxiv_id
         self._handler = handler or ArxivHandler()
+        # The last fetched metadata: its PDF link saves the download a lookup.
+        self._metadata: ArxivMetadata | None = None
 
     @property
     def source_id(self) -> str:
@@ -134,21 +135,15 @@ class ArxivSource(PaperSource):
         """The raw arXiv identifier (with dots), as accepted by the arXiv API."""
         return self._arxiv_id
 
-    @property
-    def pdf_url(self) -> HttpUrl:
-        metadata = self.fetch_metadata()
-        if metadata.pdf_url is None:
-            raise PaperSourceError(f"arXiv paper '{self._arxiv_id}' has no PDF URL.")
-        return metadata.pdf_url
-
     def fetch_metadata(self) -> ArxivMetadata:
-        return self._handler.fetch_metadata(self._arxiv_id)
+        self._metadata = self._handler.fetch_metadata(self._arxiv_id)
+        return self._metadata
 
     def download_pdf(self, papers_dir: Path) -> Path:
         # Into this source's own folder (an unversioned id would otherwise land
         # in "<id>vN/" while the rest of the paper lives in "<id>/").
         return self._handler.download_paper(
-            self._arxiv_id, papers_dir, folder=self.source_id
+            self._arxiv_id, papers_dir, folder=self.source_id, metadata=self._metadata
         )
 
 
@@ -218,10 +213,6 @@ class PdfUrlSource(PaperSource):
         return paper_ids[0] if paper_ids else Path(unquote(parsed.path)).stem
 
     @property
-    def pdf_url(self) -> HttpUrl:
-        return self._url
-
-    @property
     def title_is_fallback(self) -> bool:
         # Embedded PDF titles are often junk ("Microsoft Word - draft.docx") and
         # the URL stem is a guess; the title read from the first page wins.
@@ -257,7 +248,9 @@ class PdfUrlSource(PaperSource):
         DNS-resolved and checked (``assert_url_is_public``) before we connect to
         it — closing both the follow-a-3xx-to-internal-host hole and the
         validate-then-reconnect (TOCTOU) window a plain ``requests`` session
-        leaves open. ``stream`` is forced on; callers read/close the response.
+        leaves open. A 3xx without a target it can follow (no, an empty or a
+        malformed ``Location``) is :class:`PaperSourceError`. ``stream`` is
+        forced on; callers read/close the response.
         """
         kwargs.pop("allow_redirects", None)
         current = url
@@ -288,12 +281,25 @@ class PdfUrlSource(PaperSource):
                 if is_temporary_dns_failure(e):
                     raise PaperFetchError(str(e)) from e
                 raise PaperSourceError(str(e)) from e
-            if response.is_redirect and response.next is not None:
-                location = response.headers.get("Location", "")
+            except ValueError as e:
+                if isinstance(e, requests.RequestException):
+                    raise
+                # requests parses a 3xx's Location even when not following it.
+                raise PaperSourceError(
+                    f"'{current}' answered with a redirect target it cannot "
+                    f"parse: {e}"
+                ) from e
+            if 300 <= response.status_code < 400:
+                location = response.headers.get("Location", "").strip()
+                status = response.status_code
                 response.close()
-                if not location:
-                    raise PaperSourceError(f"Redirect from '{current}' had no target.")
-                current = urljoin(current, location)
+                target = join_url(current, location) if location else None
+                if not target:
+                    raise PaperSourceError(
+                        f"'{current}' answered HTTP {status} without a redirect "
+                        "target it can follow."
+                    )
+                current = target
                 continue
             return response
         raise PaperSourceError(
@@ -325,7 +331,7 @@ class PdfUrlSource(PaperSource):
                 "GET", self._raw_url, timeout=_PDF_DOWNLOAD_TIMEOUT_SECONDS
             ) as response:
                 status = response.status_code
-                if status == 429 or status >= 500:
+                if is_retryable_status(status):
                     final_url = str(response.url or self._raw_url)
                     if is_arxiv_host(final_url):
                         hold = arxiv_retry_hold(
@@ -342,7 +348,7 @@ class PdfUrlSource(PaperSource):
                     raise PaperFetchError(
                         f"'{self._raw_url}' is unavailable right now (HTTP {status})."
                     )
-                if not response.ok:
+                if not 200 <= status < 300:
                     raise PaperSourceError(
                         f"'{self._raw_url}' returned HTTP {status}, not a PDF."
                     )

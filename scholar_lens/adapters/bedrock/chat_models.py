@@ -513,8 +513,11 @@ class BedrockLanguageModelFactory(
                     "type": "enabled",
                     "budget_tokens": self.DEFAULT_THINKING_BUDGET_TOKENS,
                 }
+        # On unless a caller turns it off: effective_context_window sizes
+        # every input for the 1M window, so a call without the beta would be
+        # refused above 200k (the citation summarizer and section checker).
         if (
-            kwargs.get("supports_1m_context_window")
+            kwargs.get("supports_1m_context_window", True)
             and model_info.supports_1m_context_window
         ):
             request_fields["anthropic_beta"] = [self.ANTHROPIC_1M_BETA]

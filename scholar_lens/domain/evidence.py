@@ -17,6 +17,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from scholar_lens.domain.markdown.math import fence_roles, open_fence_line
+from scholar_lens.domain.markdown.tables import TABLE_DELIMITER
 from scholar_lens.domain.survey.post import equation_in_source
 from scholar_lens.domain.validation import unsourced_numbers
 
@@ -333,10 +334,6 @@ def _squash(text: str) -> str:
     return _SPACE.sub(" ", text).strip().casefold()
 
 
-# A Markdown table's delimiter row: "| --- | :---: |" or "--- | ---".
-_TABLE_DELIMITER = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$")
-
-
 def _table_line(line: str) -> bool:
     return "|" in line and bool(line.strip())
 
@@ -358,7 +355,7 @@ def table_header(text: str, quote: str) -> str:
             start -= 1
         for n in range(start + 1, at):
             # The delimiter follows the header; the quoted row is below it.
-            if _TABLE_DELIMITER.match(lines[n]):
+            if TABLE_DELIMITER.match(lines[n]):
                 return lines[n - 1].strip()
     return ""
 

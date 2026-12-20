@@ -109,6 +109,8 @@ class GuideSettings:
     # depth, search results for what they add.
     read_turns_primary: int = 24
     read_turns_other: int = 10
+    # Per reading call: the follow-up read that asks for missing kinds gets
+    # the same again.
     read_tokens_per_source: int = 400_000
     # Pages read (the docs and the user's material first).
     max_sources: int = 40

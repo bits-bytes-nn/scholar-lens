@@ -25,6 +25,7 @@ from scholar_lens.domain.prompts.rules import (
     TERMINOLOGY_RULES,
     VISUAL_RULES,
     korean_only,
+    template_literal,
 )
 
 
@@ -245,7 +246,7 @@ class PaperSectionPrompt(BasePrompt):
         + """
     Math:
     """
-        + MATH_RULES
+        + template_literal(MATH_RULES)
         + """
     Style:
     """
@@ -558,7 +559,7 @@ class PaperEditPrompt(BasePrompt):
     nothing needs fixing, output no <edit> blocks. Write new text in {language}
     under the article's rules:
     """
-        + MATH_RULES
+        + template_literal(MATH_RULES)
         + STYLE_RULES
         + """
     Output exactly (repeat the <edit> block per edit; no JSON, no escaping):
@@ -684,7 +685,7 @@ class PaperFinalizationPrompt(BasePrompt):
     """
         + NUMBER_RULES
         + STYLE_RULES
-        + MATH_RULES
+        + template_literal(MATH_RULES)
         + """
     Output exactly:
     <subtitle>...</subtitle>

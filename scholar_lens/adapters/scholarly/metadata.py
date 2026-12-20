@@ -28,7 +28,11 @@ from typing import Any
 import httpx
 from bs4 import BeautifulSoup
 
-from scholar_lens.adapters.http.rate_limit import MAX_RETRY_AFTER_SECONDS, RateLimiter
+from scholar_lens.adapters.http.rate_limit import (
+    MAX_RETRY_AFTER_SECONDS,
+    RateLimiter,
+    parse_retry_after,
+)
 from scholar_lens.domain.constants import EnvVars
 from scholar_lens.domain.ids import (
     arxiv_id_from_doi,
@@ -120,11 +124,9 @@ class ProviderAuthError(ProviderUnavailableError):
 
 
 def _retry_after(response: httpx.Response) -> float:
-    try:
-        seconds = float(response.headers.get("Retry-After", ""))
-    except ValueError:
+    seconds = parse_retry_after(response.headers.get("Retry-After"))
+    if seconds is None:
         seconds = _DEFAULT_RETRY_AFTER
-    seconds = max(seconds, 0.0)
     if seconds > _MAX_RETRY_AFTER:
         raise QuotaExhaustedError(
             f"{response.url.host} asks to retry in {seconds:.0f}s"

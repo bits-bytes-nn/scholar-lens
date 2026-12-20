@@ -2,7 +2,6 @@ import logging
 import re
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup, NavigableString, Tag
 from bs4.element import PreformattedString
@@ -10,6 +9,7 @@ from bs4.element import PreformattedString
 from scholar_lens.domain.markdown.tables import (
     escape_cell_pipes,
 )
+from scholar_lens.domain.urls import join_url
 
 logger = logging.getLogger(__name__)
 
@@ -518,7 +518,8 @@ def extract_text_from_html(
                 tag.decompose()
 
     def resolve(src: str) -> str:
-        return urljoin(base_url, src) if base_url and src else src
+        # A target urllib cannot parse stays as written.
+        return (join_url(base_url, src) or src) if base_url and src else src
 
     def children(element: Tag) -> str:
         return "".join(parse(child) for child in element.children)

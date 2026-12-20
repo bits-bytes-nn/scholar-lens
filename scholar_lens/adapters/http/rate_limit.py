@@ -13,11 +13,12 @@ primitive is the right tool and composes with concurrent callers.
 from __future__ import annotations
 
 import asyncio
+import email.utils
 import logging
 import math
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,22 @@ class RateLimiter:
         name: str = "api",
         monotonic: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        async_sleep: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
+        """No token is taken until :meth:`acquire` is called.
+
+        Args:
+            rate: Requests allowed per ``per`` seconds.
+            per: The window, in seconds.
+            name: The limiter's name in logs.
+            monotonic: The clock.
+            sleep: Waits in :meth:`acquire`.
+            async_sleep: Waits in :meth:`acquire_async` (default:
+                ``asyncio.sleep``).
+
+        Raises:
+            ValueError: ``rate`` or ``per`` is not positive.
+        """
         if rate <= 0 or per <= 0:
             raise ValueError("rate and per must be positive")
         self.rate = rate
@@ -44,6 +60,7 @@ class RateLimiter:
         self._lock = threading.Lock()
         self._monotonic = monotonic
         self._sleep = sleep
+        self._async_sleep = async_sleep
         self._last_refill = self._monotonic()
         # Absolute monotonic time before which no request may proceed (set by a
         # server Retry-After). 0 means "no penalty in effect".
@@ -71,7 +88,7 @@ class RateLimiter:
                 if wait <= 0:
                     self._tokens -= 1
                     return
-            await asyncio.sleep(min(wait, self.per))
+            await (self._async_sleep or asyncio.sleep)(min(wait, self.per))
 
     def penalize(self, retry_after_seconds: float) -> None:
         """Honour a server ``Retry-After``: block all callers until it elapses."""
@@ -130,20 +147,56 @@ _ARXIV_429_FALLBACK_RETRY_SECONDS: float = 30.0
 MAX_RETRY_AFTER_SECONDS: float = 60.0
 
 
-def arxiv_retry_after_seconds(error: Exception) -> float:
-    """Best-effort extraction of a Retry-After hint from an arXiv/HTTP error,
-    capped at :data:`MAX_RETRY_AFTER_SECONDS`."""
+def parse_retry_after(raw: str | None, *, now: float | None = None) -> float | None:
+    """The wait a ``Retry-After`` header asks for, in seconds: its
+    delay-seconds or the time until its HTTP-date (RFC 9110 10.2.3, 0 for a
+    date already past); None when it is absent or neither form.
+
+    Args:
+        raw: The header's value.
+        now: The current POSIX time (default: the clock).
+
+    Returns:
+        The seconds to wait (0 or more), or None.
+    """
+    if not raw or not raw.strip():
+        return None
+    try:
+        seconds = float(raw)
+    except ValueError:
+        try:
+            when = email.utils.parsedate_to_datetime(raw.strip())
+        except (TypeError, ValueError):
+            return None
+        if when.tzinfo is None:
+            return None
+        seconds = when.timestamp() - (time.time() if now is None else now)
+    if not math.isfinite(seconds):
+        return None
+    return max(seconds, 0.0)
+
+
+def retry_after_seconds(error: Exception) -> float | None:
+    """The wait an HTTP error's ``Retry-After`` asks for (any host), capped
+    at :data:`MAX_RETRY_AFTER_SECONDS`; 0 for an unreadable value, None
+    when the response has no such header."""
     response = getattr(error, "response", None)
     headers = getattr(response, "headers", None) or {}
     raw = headers.get("Retry-After") or headers.get("retry-after")
-    if raw:
-        try:
-            seconds = float(raw)
-        except (TypeError, ValueError):
-            return 0.0
-        if not math.isfinite(seconds):
-            return 0.0
-        return min(seconds, MAX_RETRY_AFTER_SECONDS)
+    if not raw:
+        return None
+    seconds = parse_retry_after(raw)
+    return 0.0 if seconds is None else min(seconds, MAX_RETRY_AFTER_SECONDS)
+
+
+def arxiv_retry_after_seconds(error: Exception) -> float:
+    """How long an arXiv error holds later arXiv requests: its
+    :func:`retry_after_seconds`, else a default for a 429 (arXiv rarely
+    sends the header), else 0."""
+    hinted = retry_after_seconds(error)
+    if hinted is not None:
+        return hinted
+    response = getattr(error, "response", None)
     # arXiv 429s rarely include Retry-After; apply a conservative default.
     # The status comes from the HTTP response (httpx, requests) or the arxiv
     # client's own HTTPError, never from the message: "2405.04291" holds 429.

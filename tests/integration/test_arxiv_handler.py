@@ -278,6 +278,92 @@ class TestFetchMetadataBatch:
             handler.fetch_metadata_batch(["1706.03762"])
         assert handler.client.results.call_count == calls
 
+    def test_an_empty_answer_is_asked_again(self) -> None:
+        # Regression: arXiv's empty feed under load dropped every id of the
+        # page as unknown.
+        waits: list[float] = []
+        handler = _handler_with(MagicMock(), max_attempts=3, sleep=waits.append)
+        handler.client.results = MagicMock(
+            side_effect=[
+                iter([]),
+                iter([self._paper("1706.03762v7", "Attention", ["A. Vaswani"])]),
+            ]
+        )
+        assert list(handler.fetch_metadata_batch(["1706.03762"])) == ["1706.03762"]
+        assert handler.client.results.call_count == 2 and len(waits) == 1
+
+    def test_an_empty_page_is_retried_up_to_the_attempt_limit(self) -> None:
+        handler = _handler_with(MagicMock(), max_attempts=4, sleep=lambda _s: None)
+        handler.client.results = MagicMock(side_effect=lambda _s: iter([]))
+        with pytest.raises(arxiv_handler.ArxivPaperError, match="no entries"):
+            handler.fetch_metadata_batch(["1706.03762"])
+        assert handler.client.results.call_count == 4
+
+    def test_a_page_still_empty_after_the_retries_raises(self) -> None:
+        handler = _handler_with(MagicMock(), max_attempts=2, sleep=lambda _s: None)
+        handler.client.results = MagicMock(side_effect=lambda _s: iter([]))
+        with pytest.raises(arxiv_handler.ArxivPaperError, match="no entries"):
+            handler.fetch_metadata_batch(["1706.03762"])
+        assert handler.client.results.call_count == 2
+
+
+class TestFetchSinglePaper:
+    def test_an_empty_answer_is_asked_again(self) -> None:
+        paper = TestFetchMetadataBatch._paper("2106.09685v2", "LoRA", ["E. Hu"])
+        handler = _handler_with(MagicMock(), max_attempts=3, sleep=lambda _s: None)
+        handler.client.results = MagicMock(side_effect=[iter([]), iter([paper])])
+        assert handler.fetch_metadata("2106.09685").title == "LoRA"
+        assert handler.client.results.call_count == 2
+
+    def test_an_id_still_unanswered_after_the_retries_is_not_found(self) -> None:
+        # An empty answer is asked again once, whatever the attempt limit (a
+        # mistyped id should not wait through every backoff).
+        handler = _handler_with(MagicMock(), max_attempts=4, sleep=lambda _s: None)
+        handler.client.results = MagicMock(side_effect=lambda _s: iter([]))
+        with pytest.raises(arxiv_handler.ArxivNotFoundError, match="2106.09685"):
+            handler.fetch_metadata("2106.09685")
+        assert handler.client.results.call_count == 2
+
+    def test_a_transient_error_does_not_use_up_the_empty_answer_retry(self) -> None:
+        import arxiv
+
+        handler = _handler_with(MagicMock(), max_attempts=4, sleep=lambda _s: None)
+        handler.client.results = MagicMock(
+            side_effect=[
+                arxiv.HTTPError("https://export.arxiv.org", 0, 429),
+                iter([]),
+                iter(
+                    [TestFetchMetadataBatch._paper("2106.09685v2", "LoRA", ["E. Hu"])]
+                ),
+            ]
+        )
+        assert handler.fetch_metadata("2106.09685").title == "LoRA"
+        assert handler.client.results.call_count == 3
+
+    def test_a_download_after_the_metadata_looks_the_paper_up_once(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        from types import SimpleNamespace
+
+        from scholar_lens.adapters.scholarly.paper_source import ArxivSource
+
+        paper = SimpleNamespace(
+            **vars(TestFetchMetadataBatch._paper("2106.09685v2", "LoRA", ["E. Hu"]))
+        )
+        paper.pdf_url = "https://arxiv.org/pdf/2106.09685v2"
+        handler = _handler_with(MagicMock())
+        handler.client.results = MagicMock(side_effect=lambda _s: iter([paper]))
+        fetched: list[str] = []
+        monkeypatch.setattr(
+            handler, "_download", lambda url, path: (fetched.append(url), path.touch())
+        )
+        source = ArxivSource("2106.09685", handler=handler)
+        source.fetch_metadata()
+        path = source.download_pdf(tmp_path)
+        assert path == tmp_path / "2106_09685" / "2106_09685.pdf"
+        assert fetched == ["https://arxiv.org/pdf/2106.09685v2"]
+        assert handler.client.results.call_count == 1
+
 
 class _Response:
     def __init__(self, status: int, body: bytes = b"") -> None:

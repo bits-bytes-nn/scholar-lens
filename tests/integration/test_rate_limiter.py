@@ -21,9 +21,17 @@ class _FakeClock:
     def sleep(self, seconds: float) -> None:
         self.now += seconds
 
+    async def async_sleep(self, seconds: float) -> None:
+        self.now += seconds
+
 
 def _limiter_with_clock(clock: _FakeClock, **kwargs: Any) -> RateLimiter:
-    return RateLimiter(**kwargs, monotonic=clock.monotonic, sleep=clock.sleep)
+    return RateLimiter(
+        **kwargs,
+        monotonic=clock.monotonic,
+        sleep=clock.sleep,
+        async_sleep=clock.async_sleep,
+    )
 
 
 def test_rate_limiter_rejects_nonpositive_args() -> None:
@@ -175,7 +183,8 @@ async def test_acquire_async_waits_on_the_loop(monkeypatch: pytest.MonkeyPatch) 
     import asyncio
 
     clock = _FakeClock()
-    limiter = _limiter_with_clock(clock, rate=1.0, per=2.0, name="t")
+    # No async_sleep given: the event loop's sleep.
+    limiter = RateLimiter(rate=1.0, per=2.0, name="t", monotonic=clock.monotonic)
     waits: list[float] = []
 
     async def fake_sleep(seconds: float) -> None:
@@ -216,7 +225,7 @@ async def test_the_last_html_5xx_holds_later_arxiv_requests() -> None:
     holds: list[float] = []
 
     class Limiter:
-        def acquire(self) -> None: ...
+        async def acquire_async(self) -> None: ...
 
         def penalize(self, seconds: float) -> None:
             holds.append(seconds)
@@ -243,3 +252,44 @@ def test_githubs_retry_after_wait_is_capped() -> None:
     retry = _CappedGithubRetry(total=3, max_rate_limit_wait=120)
     response = SimpleNamespace(headers={"Retry-After": "3600"})
     assert retry.get_retry_after(response) == _GITHUB_MAX_RATE_LIMIT_WAIT_SECONDS  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("raw", "seconds"),
+    [
+        ("7", 7.0),
+        ("0.5", 0.5),
+        ("-3", 0.0),
+        ("Sun, 20 Dec 2026 00:00:30 GMT", 30.0),
+        ("Sat, 19 Dec 2026 23:00:00 GMT", 0.0),
+        ("soon", None),
+        ("", None),
+        (None, None),
+        ("inf", None),
+    ],
+)
+def test_retry_after_reads_seconds_and_http_dates(
+    raw: str | None, seconds: float | None
+) -> None:
+    from datetime import UTC, datetime
+
+    from scholar_lens.adapters.http.rate_limit import parse_retry_after
+
+    now = datetime(2026, 12, 20, tzinfo=UTC).timestamp()
+    assert parse_retry_after(raw, now=now) == seconds
+
+
+def test_a_hint_of_any_host_is_read_without_the_arxiv_default() -> None:
+    import httpx
+
+    from scholar_lens.adapters.http.rate_limit import retry_after_seconds
+
+    def error(status: int, headers: dict[str, str]) -> httpx.HTTPStatusError:
+        request = httpx.Request("GET", "https://docs.x.dev/a")
+        response = httpx.Response(status, headers=headers, request=request)
+        return httpx.HTTPStatusError("x", request=request, response=response)
+
+    assert retry_after_seconds(error(429, {})) is None  # no arXiv 30 s default
+    assert retry_after_seconds(error(503, {"Retry-After": "7"})) == 7.0
+    assert retry_after_seconds(error(503, {"Retry-After": "soon"})) == 0.0
+    assert retry_after_seconds(error(429, {"Retry-After": "9999"})) == 60.0

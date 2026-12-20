@@ -19,7 +19,6 @@ from scholar_lens.adapters.web.research import (
 )
 from scholar_lens.domain.prompt_safety import neutralize_prompt_tags
 from scholar_lens.domain.research import PageContent, ResearchCorpus, SearchResult
-from scholar_lens.domain.sources import normalize_url
 
 DOCS_HTML = """
 <html><head><title>FastAPI Docs</title></head>
@@ -80,19 +79,6 @@ def _api(answer: Any) -> httpx.Client:
 def _researcher(routes: dict[str, tuple[int, str, str]], **kwargs) -> WebResearcher:
     client = httpx.Client(transport=_transport(routes))
     return WebResearcher(client=client, **kwargs)
-
-
-class TestNormalizeUrl:
-    def test_lowercases_scheme_and_host_only(self) -> None:
-        assert normalize_url("HTTPS://Ex.com/Path/") == "https://ex.com/Path"
-
-    def test_paths_differing_in_case_are_distinct_pages(self) -> None:
-        assert normalize_url("https://x.com/guide/Sub") != normalize_url(
-            "https://x.com/guide/sub"
-        )
-
-    def test_drops_query_and_fragment(self) -> None:
-        assert normalize_url("https://x.com/a?b=1#c") == "https://x.com/a"
 
 
 class TestNullSearchProvider:
@@ -1703,3 +1689,311 @@ def test_the_default_client_pins_every_connection() -> None:
         assert isinstance(researcher.client._transport, PinnedHTTPTransport)
     finally:
         researcher.close()
+
+
+MALFORMED = "http://[your-host]:8000/v1"
+
+
+def test_a_malformed_link_image_or_refresh_is_skipped_not_fatal() -> None:
+    # Regression: urljoin's ValueError on a bracketed non-IP host ended the
+    # whole gather.
+    base = "https://docs.x.dev/guide/"
+    html = (
+        "<html><head><title>Guide</title></head><body><main><h1>Guide</h1>"
+        f'<p>Point the client at <a href="{MALFORMED}">your server</a>.</p>'
+        f'<img src="{MALFORMED}/logo.png"><img src="/guide/arch.png">'
+        '<a href="/guide/next">next</a></main></body></html>'
+    )
+    researcher = _researcher(
+        {
+            base: (200, "text/html", html),
+            "https://docs.x.dev/guide/next": (200, "text/html", "<p>next</p>"),
+        }
+    )
+    with patch("scholar_lens.adapters.web.research.is_url_public", lambda u: True):
+        corpus = researcher.research([base])
+    page = corpus.pages[0]
+    assert page.links == ["https://docs.x.dev/guide/next"]
+    assert page.image_urls == ["https://docs.x.dev/guide/arch.png"]
+    assert MALFORMED in page.text  # the link text keeps the target as written
+    assert [p.url for p in corpus.pages] == [base, "https://docs.x.dev/guide/next"]
+
+    from scholar_lens.adapters.web.research import _meta_refresh_target
+
+    stub = f'<meta http-equiv="refresh" content="0; url={MALFORMED}">'
+    assert _meta_refresh_target(stub, base) is None
+
+
+def test_markdown_with_a_malformed_target_or_base_is_kept_as_written() -> None:
+    text = f"[server]({MALFORMED}) and [img](../a.png)"
+    assert absolute_markdown_links(text, "https://d.dev/x/y") == (
+        f"[server]({MALFORMED}) and [img](https://d.dev/a.png)"
+    )
+    assert absolute_markdown_links("[a](b.html)", MALFORMED) == "[a](b.html)"
+
+
+def test_a_tavily_result_with_a_malformed_url_is_no_crash() -> None:
+    client = _api(
+        {
+            "results": [
+                {"title": "bad", "url": MALFORMED, "raw_content": "[a](b.html)"},
+                {"title": "ok", "url": "https://d.dev/p", "raw_content": "body"},
+            ]
+        }
+    )
+    results = TavilySearchProvider(api_key="k", client=client).search("q")
+    assert [r.content for r in results] == ["[a](b.html)", "body"]
+    # The researcher leaves a result without a readable host out.
+    researcher = WebResearcher(
+        search_provider=TavilySearchProvider(api_key="k", client=client)
+    )
+    corpus = ResearchCorpus()
+    researcher.run_searches(corpus, ["q"], fetch_top=2)
+    assert [r.url for r in corpus.search_results] == ["https://d.dev/p"]
+    assert [p.url for p in corpus.pages] == ["https://d.dev/p"]
+
+
+def test_a_seed_already_read_as_a_sub_page_is_fetched_once() -> None:
+    # Regression: the seed loop never checked the visited set, so a seed
+    # under an earlier seed was fetched and kept twice.
+    calls: list[str] = []
+    root, sub = "https://docs.x.dev/guide/", "https://docs.x.dev/guide/install"
+    deep = sub + "/linux"
+    pages = {
+        root: f'<html><body><main><a href="{sub}">install</a></main></body></html>',
+        sub: f'<html><body><main><a href="{deep}">Linux</a></main></body></html>',
+        deep: "<html><body><main><p>apt install x</p></main></body></html>",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        body = pages.get(str(request.url))
+        if body is None:
+            return httpx.Response(404)
+        return httpx.Response(200, headers={"Content-Type": "text/html"}, text=body)
+
+    researcher = WebResearcher(
+        client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    with patch("scholar_lens.adapters.web.research.is_url_public", lambda u: True):
+        corpus = researcher.research([root, sub + "/"])
+    # The second seed's own sub-pages are still discovered.
+    assert [p.url for p in corpus.pages] == [root, sub, deep]
+    assert calls.count(sub) == 1
+
+
+def test_a_sub_page_redirecting_to_a_page_already_kept_is_left_out() -> None:
+    root, alias = "https://docs.x.dev/guide/", "https://docs.x.dev/guide/old"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == alias:
+            return httpx.Response(301, headers={"Location": root})
+        if str(request.url) == root:
+            body = f'<html><body><main><a href="{alias}">old</a></main></body></html>'
+            return httpx.Response(200, headers={"Content-Type": "text/html"}, text=body)
+        return httpx.Response(404)
+
+    researcher = WebResearcher(
+        client=httpx.Client(
+            transport=httpx.MockTransport(handler), follow_redirects=True
+        )
+    )
+    with patch("scholar_lens.adapters.web.research.is_url_public", lambda u: True):
+        corpus = researcher.research([root])
+    assert [p.url for p in corpus.pages] == [root]
+
+
+def test_pages_told_apart_by_their_query_are_both_read() -> None:
+    # Regression: the page key dropped the query, so ?id=B was skipped as
+    # the page ?id=A already read.
+    from scholar_lens.adapters.scholarly.candidates import read_references
+
+    a = "https://openreview.net/forum?id=A"
+    b = "https://openreview.net/forum?id=B"
+    researcher = _researcher(
+        {
+            a: (200, "text/html", "<html><body><main><p>A</p></main></body></html>"),
+            b: (200, "text/html", "<html><body><main><p>B</p></main></body></html>"),
+        }
+    )
+    with patch("scholar_lens.adapters.web.research.is_url_public", lambda u: True):
+        read = read_references([a, b, a + "&utm_source=x"], researcher)
+    assert [(r.url, r.page.text if r.page else None) for r in read] == [
+        (a, "A"),
+        (b, "B"),
+    ]
+
+
+def test_a_large_llms_txt_is_no_index() -> None:
+    # The index is read like a page: under its size cap.
+    import scholar_lens.adapters.web.research as wr
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/llms.txt":
+            line = "- [Arch](https://d.dev/serve/arch.html): how it works\n"
+            return httpx.Response(200, text="# Docs\n" + line * 200)
+        return httpx.Response(404)
+
+    researcher = WebResearcher(
+        client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    with patch.object(wr, "MAX_PAGE_BYTES", 1000):
+        assert researcher._llms_index("https://d.dev/serve/") == []
+    researcher._llms_cache.clear()
+    assert (
+        researcher._llms_index("https://d.dev/serve/")
+        == [("https://d.dev/serve/arch.html", "Arch how it works")] * 200
+    )
+
+
+def test_an_arxiv_llms_txt_waits_for_the_arxiv_limiter() -> None:
+    acquired: list[str] = []
+
+    class Limiter:
+        def acquire(self) -> None:
+            acquired.append("acquire")
+
+        def penalize(self, seconds: float) -> None: ...
+
+    researcher = WebResearcher(
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda r: httpx.Response(404))
+        ),
+        arxiv_limiter=Limiter(),  # type: ignore[arg-type]
+    )
+    assert researcher._llms_index("https://arxiv.org/html/2401.00001") == []
+    assert acquired == ["acquire"]
+
+
+def _page(*links: str) -> str:
+    anchors = "".join(f'<a href="{link}">link</a>' for link in links)
+    return (
+        "<html><head><title>Guide</title></head><body><main>"
+        + "<p>This page explains how the tool works in some detail.</p>" * 5
+        + anchors
+        + "</main></body></html>"
+    )
+
+
+class TestSeedsAndSubpages:
+    def test_a_query_variant_of_the_page_is_no_subpage(self) -> None:
+        base = "https://docs.x.io/guide/"
+        install = "https://docs.x.io/guide/install"
+        researcher = _researcher(
+            {
+                base: (200, "text/html", _page("?lang=ko", "?tabs=python", "install")),
+                f"{base}?lang=ko": (200, "text/html", _page()),
+                f"{base}?tabs=python": (200, "text/html", _page()),
+                install: (200, "text/html", _page()),
+            },
+            max_subpages=2,
+        )
+        urls = [
+            p.url for p in researcher.research([base], discover_subpages=True).pages
+        ]
+        assert urls == [base, install]
+
+    def test_a_seed_an_earlier_redirect_reached_is_still_crawled(self) -> None:
+        first, latest = "https://docs.x.io/a/", "https://docs.x.io/a/latest"
+        second = "https://docs.x.io/a/en/latest/"
+        pages = {
+            first: _page("latest"),
+            second: _page("install", "api"),
+            f"{second}install": _page(),
+            f"{second}api": _page(),
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url == latest:
+                return httpx.Response(301, headers={"Location": second})
+            if url in pages:
+                return httpx.Response(
+                    200, headers={"Content-Type": "text/html"}, text=pages[url]
+                )
+            return httpx.Response(404, text="not found")
+
+        researcher = WebResearcher(
+            client=httpx.Client(
+                transport=httpx.MockTransport(handler), follow_redirects=True
+            )
+        )
+        corpus = researcher.research([first, second])
+        assert any(p.final_url == second for p in corpus.pages)  # the redirect ran
+        urls = {p.url for p in corpus.pages}
+        assert {f"{second}install", f"{second}api"} <= urls
+
+    def test_pages_a_query_selects_are_subpages(self) -> None:
+        wiki = "https://wiki.x.io/w/index.php"
+        researcher = _researcher(
+            {
+                f"{wiki}?title=Main": (
+                    200,
+                    "text/html",
+                    _page(
+                        "?title=Install", "?title=Architecture", "?title=Main&lang=ko"
+                    ),
+                ),
+                f"{wiki}?title=Install": (200, "text/html", _page()),
+                f"{wiki}?title=Architecture": (200, "text/html", _page()),
+            }
+        )
+        corpus = researcher.research([f"{wiki}?title=Main"])
+        assert [p.url for p in corpus.pages] == [
+            f"{wiki}?title=Main",
+            f"{wiki}?title=Install",
+            f"{wiki}?title=Architecture",
+        ]
+
+    def test_of_a_pages_variants_the_one_without_a_query_wins(self) -> None:
+        base = "https://docs.x.io/guide/"
+        researcher = _researcher(
+            {base: (200, "text/html", _page("api?lang=ko", "api"))}
+        )
+        page = researcher._fetch_page(base)
+        assert page is not None
+        assert researcher._select_subpages(page, base) == [f"{base}api"]
+
+    def test_an_indexed_page_and_its_variant_are_fetched_once(self) -> None:
+        index = "# Docs\n\n- [API](https://d.dev/a/api): the API\n"
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/llms.txt":
+                return httpx.Response(200, text=index)
+            return httpx.Response(
+                200, headers={"Content-Type": "text/html"}, text=_page("api?tab=x")
+            )
+
+        researcher = WebResearcher(
+            client=httpx.Client(transport=httpx.MockTransport(handler))
+        )
+        page = researcher._fetch_page("https://d.dev/a/")
+        assert page is not None
+        assert researcher._select_subpages(page, "https://d.dev/a/") == [
+            "https://d.dev/a/api"
+        ]
+
+    def test_a_seed_a_subpage_redirect_reached_is_kept_once(self) -> None:
+        root, kept, moved = (
+            "https://docs.x.io/a/",
+            "https://docs.x.io/a/x",
+            "https://docs.x.io/a/y",
+        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url == moved:
+                return httpx.Response(301, headers={"Location": kept})
+            links = ("x", "y") if url == root else ()
+            return httpx.Response(
+                200, headers={"Content-Type": "text/html"}, text=_page(*links)
+            )
+
+        researcher = WebResearcher(
+            client=httpx.Client(
+                transport=httpx.MockTransport(handler), follow_redirects=True
+            )
+        )
+        corpus = researcher.research([root, moved])
+        finals = [p.final_url or p.url for p in corpus.pages]
+        assert len(finals) == len(set(finals)) == 2

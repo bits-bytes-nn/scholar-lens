@@ -15,6 +15,7 @@ from scholar_lens.domain.prompts.rules import (
     SUPPLEMENTARY_CONTEXT_RULES,
     TABLE_RULES,
     VISUAL_RULES,
+    template_literal,
 )
 
 
@@ -87,7 +88,7 @@ class PaperSummaryPrompt(BasePrompt):
         + TABLE_RULES
         + PAPER_TABLE_RULES
         + IMAGE_PATH_RULES
-        + MATH_RULES
+        + template_literal(MATH_RULES)
         + STYLE_RULES
         + EXCLUDED_CONTENT_RULES
         + """
@@ -172,7 +173,7 @@ class PaperSummaryFixPrompt(BasePrompt):
     Keep the {language} language, register and Markdown. New or rewritten
     text follows these rules:
     """
-        + MATH_RULES
+        + template_literal(MATH_RULES)
         + KOREAN_STYLE
         + """
     Output exactly:

@@ -3,19 +3,50 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from typing import Any
 
-_ABBREVIATIONS = re.compile(r"\b(?:e\.g|i\.e|et al|vs|cf|etc)\.$", re.IGNORECASE)
+# Abbreviations that a sentence goes on after ("vs. 86.4", "e.g. LoRA", "Hu
+# et al. show"); "etc." ends one when a Latin capital follows ("… etc. The
+# next"): a Korean sentence never ends on it, and a capital after "et al." is
+# most often a name ("Hu et al. LoRA").
+_ABBREVIATIONS = re.compile(r"(?<![\w.])(?:[eE]\.g|[iI]\.e|et al|[vV]s|[cC]f|etc)\.$")
+_ENDS_ON = re.compile(r"(?<![\w.])etc\.$")
+_SENTENCE_GAP = re.compile(r"(?<=[.!?。])\s+")
+# Long enough for the longest abbreviation before a gap.
+_LOOKBACK = 8
+
+
+def split_sentences(text: str) -> list[str]:
+    """``text`` split at each sentence end (``.!?。`` before whitespace, the
+    whitespace dropped), not after an abbreviation such as "vs.", "e.g." or
+    "et al.": the one sentence rule of the prose checks. Pieces are as
+    written; ``[text]`` when it has no sentence end."""
+    pieces, start = [], 0
+    for gap in _sentence_ends(text):
+        pieces.append(text[start : gap.start()])
+        start = gap.end()
+    pieces.append(text[start:])
+    return pieces
+
+
+def _sentence_ends(text: str) -> Iterator[re.Match[str]]:
+    """The whitespace runs that end a sentence of ``text``, in order."""
+    for gap in _SENTENCE_GAP.finditer(text):
+        before = text[max(0, gap.start() - _LOOKBACK) : gap.start()]
+        if _ABBREVIATIONS.search(before):
+            following = text[gap.end() : gap.end() + 1]
+            ends = _ENDS_ON.search(before) and "A" <= following <= "Z"
+            if not ends:
+                continue
+        yield gap
 
 
 def first_sentence(text: str) -> str:
-    """``text`` up to its first sentence end (``.!?。`` before whitespace),
-    not counting abbreviations such as "e.g." or "et al."; all of ``text``
-    when it has none."""
-    for match in re.finditer(r"[.!?。](?=\s)", text):
-        if not _ABBREVIATIONS.search(text[: match.end()]):
-            return text[: match.end()]
-    return text
+    """``text`` up to its first sentence end (:func:`split_sentences`); all
+    of ``text`` when it has none."""
+    gap = next(_sentence_ends(text), None)
+    return text if gap is None else text[: gap.start()]
 
 
 # The yes/no and missing-value answers the prompts ask for.

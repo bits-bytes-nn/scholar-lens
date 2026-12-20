@@ -24,8 +24,8 @@ from collections.abc import Collection, Sequence
 
 from pydantic import BaseModel, field_validator
 
+from scholar_lens.domain.markdown.math import fenced_blocks
 from scholar_lens.domain.program import (
-    _ANY_FENCE,
     _session_code,
     is_excerpt,
     python_blocks,
@@ -228,9 +228,7 @@ def post_installs(markdown: str) -> list[Requirement]:
     # Fences are paired as the static check pairs them (a block's closing
     # fence never opens another).
     shell = [
-        m.group(4)
-        for m in _ANY_FENCE.finditer(markdown)
-        if m.group(3).lower() in _SHELL_INFO
+        body for info, body in fenced_blocks(markdown) if info.lower() in _SHELL_INFO
     ]
     # A notebook cell's %pip / !pip lines install too.
     shell += [

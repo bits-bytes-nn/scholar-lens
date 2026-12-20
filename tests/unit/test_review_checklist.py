@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from scholar_lens.domain.publishing import (
     CHECKLIST_ITEM_MAX_CHARS,
     PR_BODY_BEGIN,
@@ -138,3 +140,64 @@ def test_a_cut_inside_a_code_block_closes_it() -> None:
     body = KeptPrText.of(f"{PR_BODY_BEGIN}\nold\n{PR_BODY_END}\n\n{code}").body("new")
     assert len(body) <= PR_BODY_MAX_CHARS
     assert body.count("```") % 2 == 0
+
+
+@pytest.mark.parametrize(
+    ("item", "shown"),
+    [
+        ("uses @app.get here", "uses `@app.get` here"),
+        ("install @types/node", "install `@types/node`"),
+        ("already `@app.get` quoted", "already `@app.get` quoted"),
+        ("mail me at a@b.io", "mail me at a@b.io"),
+        ("ask @octo-org/team", "ask `@octo-org/team`"),
+    ],
+)
+def test_checklist_items_notify_no_one(item: str, shown: str) -> None:
+    from scholar_lens.domain.publishing import with_review_checklist
+
+    assert f"- [ ] {shown}" in with_review_checklist("body", [item])
+
+
+def test_a_cut_inside_inline_code_still_quiets_its_mentions() -> None:
+    from scholar_lens.domain.publishing import with_review_checklist
+
+    item = (
+        "word " * 54
+        + "see `@router.get('/items') async def handler(item_id: int)` here"
+    )
+    body = with_review_checklist("body", [item])
+    line = next(row for row in body.splitlines() if row.startswith("- [ ]"))
+    assert len(line) < len(item)  # the cut fell inside the code span
+    assert "`@router.get`" in line
+    assert "\\`" in line  # the unpaired backtick opens no span
+
+
+def test_a_double_backtick_span_stays_code() -> None:
+    from scholar_lens.domain.publishing import with_review_checklist
+
+    body = with_review_checklist("body", ["use `` a`b `` here @foo"])
+    assert "- [ ] use `` a`b `` here `@foo`" in body
+
+
+@pytest.mark.parametrize(
+    ("item", "shown"),
+    [
+        ("see `foo\n@bar` here", "see `foo\n@bar` here"),
+        ("``a```b`` @x", "``a```b`` `@x`"),
+        ("`` a`b `` @x", "`` a`b `` `@x`"),
+    ],
+)
+def test_a_code_span_is_kept_whatever_it_holds(item: str, shown: str) -> None:
+    from scholar_lens.domain.publishing import _quiet_mentions
+
+    assert _quiet_mentions(item) == shown
+
+
+def test_unclosed_backtick_runs_take_linear_time() -> None:
+    import time
+
+    from scholar_lens.domain.publishing import _quiet_mentions
+
+    start = time.process_time()
+    _quiet_mentions("`a" + "``" * 40 + "b @x")
+    assert time.process_time() - start < 0.5

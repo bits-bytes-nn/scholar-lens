@@ -552,3 +552,27 @@ def test_prompt_modules_name_no_eval_item(module: Path) -> None:
         if _mentions(_words(line), n)
     ]
     assert not hits, hits
+
+
+@pytest.mark.parametrize("prompt", WRITERS + [PaperEditPrompt])
+def test_a_langchain_prompt_renders_the_math_rules_with_single_braces(
+    prompt: type[BasePrompt],
+) -> None:
+    text = _render(prompt)
+    assert r"$$\mathcal{L}$$" in text
+    assert r"\begin{aligned}" in text
+    assert "{{" not in text
+
+
+def test_guide_and_survey_prompts_send_the_math_rules_as_written() -> None:
+    from scholar_lens.domain.prompts import guide_evidence, survey_evidence
+
+    for system in (
+        guide_evidence.WRITER_SYSTEM,
+        guide_evidence.FIX_SYSTEM,
+        survey_evidence.WRITER_SYSTEM,
+        survey_evidence.FIX_SYSTEM,
+    ):
+        assert MATH_RULES in system
+        assert r"\text{Model}^{L}" in system
+        assert "{{" not in MATH_RULES

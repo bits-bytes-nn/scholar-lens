@@ -174,9 +174,9 @@ class PinnedRequestsAdapter(HTTPAdapter):
         }
         url = upgrade_to_https(request.url or "")
         request.url = url
+        pinned_ip = resolve_validated_ip(url)  # raises UnsafeUrlError if not public
         parts = urlsplit(url)
         host = parts.hostname or ""
-        pinned_ip = resolve_validated_ip(url)  # raises UnsafeUrlError if not public
         if pinned_ip is None:
             return super().send(request, **kwargs)  # IP literal — connect as-is
         # The Host header routes by hostname. Set for this hop and removed

@@ -1033,6 +1033,10 @@ class PostEngine[OutlineT: PostOutline, SectionT: PostSection, ResultT](Evidence
                 judgement,
                 self.free,
             )
+            # The claim check's earlier-evidence split a fresh run would have
+            # made here, so a resumed run's later checks share its cache
+            # entries (no model call).
+            self._earlier_part(earlier)
             return saved
 
         saved = await self.staged(

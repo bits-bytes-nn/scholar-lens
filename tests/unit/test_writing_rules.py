@@ -95,6 +95,7 @@ class TestWritingIssues:
             ("요청은 swap-in되어 돌아옵니다.", "'swap-in되어'"),
             ("첫 step에 일부만 prefill되고 끝납니다.", "'prefill되고'"),
             ("같은 접두사를 prefill하므로 느립니다.", "'prefill하므로'"),
+            ("응답을 tune한 개선 효과입니다.", "'tune한'"),
         ],
     )
     def test_more_slips_are_caught(self, text: str, needle: str) -> None:
@@ -109,6 +110,8 @@ class TestWritingIssues:
             "[문서](https://docs.vllm.ai/prefill하면)를 봅니다.",
             "<https://example.com/a하는> 링크입니다.",
             "행렬을 SVD하면 됩니다.",
+            "Python한 줄로 끝납니다.",
+            "API한 번에 두 값을 받습니다.",
         ],
     )
     def test_stem_check_leaves_proper_usage_alone(self, text: str) -> None:

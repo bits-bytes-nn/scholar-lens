@@ -62,3 +62,23 @@ def test_a_fix_that_leaves_the_same_fault_in_a_rewritten_block_adds_none() -> No
     after = _section(BROKEN[0].replace("agent: Agent", "agent: Agent, limit: int"))
     assert checks.added(before, after) == []
     assert checks.added(before, before + _section(BROKEN[2]))
+
+
+def test_blocks_pair_their_fences_as_commonmark_does() -> None:
+    from scholar_lens.domain.program import python_blocks
+
+    # A list item's block closed at column 0 ends there; the next is its own.
+    listed = (
+        "1. 설치합니다.\n\n   ```python\n   x = 1\n```\n\n본문입니다.\n\n"
+        "```python\ny = 2\n```\n"
+    )
+    assert python_blocks(listed) == ["x = 1", "y = 2"]
+    assert syntax_problems(listed) == []
+    # A longer closer closes the block, which is then checked.
+    longer = "```python\ndef f(:\n````\n"
+    assert python_blocks(longer) == ["def f(:"]
+    assert [p.kind for p in syntax_problems(longer)] == [SYNTAX_PROBLEM]
+    # A block in a quote is read without its quote marks.
+    quoted = "> ```python\n> def f(:\n> ```\n"
+    assert python_blocks(quoted) == ["def f(:"]
+    assert [p.kind for p in syntax_problems(quoted)] == [SYNTAX_PROBLEM]

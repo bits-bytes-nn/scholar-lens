@@ -2,7 +2,9 @@
 and DOIs, as the blog, the indexes and the publisher compare them."""
 
 import re
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote
+
+from scholar_lens.domain.urls import split_url, url_host
 
 # arXiv identifiers: modern "2401.06066" and legacy "hep-th/9901001" /
 # "math.GT/0309136", each with an optional version suffix ("v2").
@@ -27,8 +29,8 @@ def arxiv_id_from_url(url: str | None) -> str | None:
     like :func:`normalize_arxiv_id`; None for any other URL."""
     if not url:
         return None
-    parsed = urlparse(url.strip())
-    if not _ARXIV_HOST.search(parsed.hostname or ""):
+    parsed = split_url(url.strip())
+    if parsed is None or not _ARXIV_HOST.search(parsed.hostname or ""):
         return None
     match = _ARXIV_URL_PATH.search(parsed.path)
     return normalize_arxiv_id(match.group(1)) if match else None
@@ -68,7 +70,7 @@ def is_arxiv_host(url: str) -> bool:
     """Whether ``url`` is served by arXiv itself (arxiv.org or a subdomain
     such as export.arxiv.org and ar5iv.labs.arxiv.org), whose rate limit
     every request there shares."""
-    host = (urlparse(url).hostname or "").lower()
+    host = url_host(url)
     return host == "arxiv.org" or host.endswith(".arxiv.org")
 
 
@@ -127,8 +129,8 @@ _DOI_HOST = re.compile(r"^(?:(?:dx|www)\.)?doi\.org$", re.IGNORECASE)
 def doi_from_link(url: str | None) -> str | None:
     """The DOI a ``doi.org`` (or ``dx.doi.org``) link names, lower-cased
     (DOIs ignore case), percent-encoding decoded; None for any other link."""
-    parsed = urlparse(unquote((url or "").strip()))
-    if not _DOI_HOST.match(parsed.hostname or ""):
+    parsed = split_url(unquote((url or "").strip()))
+    if parsed is None or not _DOI_HOST.match(parsed.hostname or ""):
         return None
     doi = bare_doi(parsed.path.lstrip("/"))
     return doi.lower() if doi else None

@@ -219,20 +219,28 @@ PAPER_TABLE_RULES: str = (
 )
 
 
+# The math rules as a model reads them (single braces). A LangChain template
+# (the sections engine) takes them through :func:`template_literal`.
 MATH_RULES: str = r"""
 - Write all math, inline and display, between $$ and $$ (never a single $):
-  inline "the loss $$\mathcal{{L}}$$ decreases"; display on its own line with
+  inline "the loss $$\mathcal{L}$$ decreases"; display on its own line with
   a blank line before and after it, in lists and quotes too.
 - Never put Korean (or other non-Latin) text inside math; keep words outside
-  or in English inside \text{{...}}. No bare | in inline math: \mid
+  or in English inside \text{...}. No bare | in inline math: \mid
   (conditional), \lvert x \rvert (length), \lVert x \rVert (norm, KL).
-- Use \begin{{aligned}} inside $$...$$ for multi-line equations and
-  \begin{{array}} or bmatrix for matrices; never standalone align/equation/
-  gather environments. Use \boldsymbol, not \bm; \text{{...}}, not \rm.
+- Use \begin{aligned} inside $$...$$ for multi-line equations and
+  \begin{array} or bmatrix for matrices; never standalone align/equation/
+  gather environments. Use \boldsymbol, not \bm; \text{...}, not \rm.
 - A dollar amount in prose stays plain text ("$5 per hour"), never math.
 - Superscripts and subscripts exist only inside math: write
-  $$\text{{Model}}^{{L}}$$, never "Model^L" in prose.
+  $$\text{Model}^{L}$$, never "Model^L" in prose.
 """
+
+
+def template_literal(text: str) -> str:
+    """``text`` for a LangChain f-string template, which reads ``{`` and
+    ``}`` as variables: each brace doubled, so the model reads ``text``."""
+    return text.replace("{", "{{").replace("}", "}}")
 
 
 # Term rendering; the planner's glossary and every writer, checker and editor
