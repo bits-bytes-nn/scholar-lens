@@ -1147,3 +1147,21 @@ def test_a_still_has_note_found_again_unchanged_is_one_note() -> None:
     md = _whole_post_fix(writer, md)[0][1]
     assert len([n for n in writer.notes if "still has" in n]) == 2
     assert len([n for n in writer.final_notes(md) if "still has" in n]) == 1
+
+
+class _BracketedEvidenceCheck(_PartialEvidenceCheck):
+    """Writes each verdict's id as the prompt shows it ("[E2]"), or lower."""
+
+    async def structured(self, *, schema: Any, prompt: str, **kwargs: Any) -> Any:
+        answer = await super().structured(schema=schema, prompt=prompt, **kwargs)
+        if schema is EvidenceCheck:
+            for n, v in enumerate(answer.verdicts):
+                v.id = f"[{v.id}]" if n % 2 else v.id.lower()
+        return answer
+
+
+def test_an_evidence_verdict_id_as_the_prompt_shows_it_counts() -> None:
+    model = _BracketedEvidenceCheck(lambda call, ids: ids, wrong={"E2"})
+    writer = _writer(model)
+    assert asyncio.run(writer.wrong_evidence(_items(3))) == {"E2": "틀림"}
+    assert not writer.blocking and len(model.asked) == 1

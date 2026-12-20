@@ -2084,11 +2084,15 @@ async def test_an_unlocated_sentence_is_logged(
 async def test_a_check_without_its_verdict_tags_is_asked_again_then_unchecked() -> None:
     """An answer with no must_fix tag is no "none": asked once more, the
     section then stays below the bar, named unchecked."""
-    checker = RawChain({"quality_score": "88", "missing_items": "none"})
-    reviewer = _reviewer(checker=checker, max_synthesis_attempts=1)
+    checker = RawChain({"quality_score": "95", "missing_items": "- 순위 4 실험"})
+    reviewer = _reviewer(checker=checker)  # 3 attempts allowed
     await reviewer.run()
-    assert len(checker.calls) == 2 * 3  # each of 3 sections asked twice
-    assert any("the section is unchecked" in n for n in reviewer.notes)
+    # Each of 3 sections asked twice, then not revised (no verdict to revise by).
+    assert len(checker.calls) == 2 * 3
+    assert len(reviewer.writer.calls) == 3  # type: ignore[attr-defined]
+    assert sum("the section is unchecked" in n for n in reviewer.notes) == 3
+    round_note = reviewer.editor.calls[0]["round_note"]  # type: ignore[attr-defined]
+    assert "unchecked" not in round_note and "순위 4 실험" in round_note
 
 
 async def test_a_check_that_answers_on_the_second_ask_counts() -> None:

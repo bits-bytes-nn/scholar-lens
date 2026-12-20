@@ -176,8 +176,18 @@ class SectionCheck:
     # publisher's own fixes: a draft with any can never be published.
     blockers: list[str] = field(default_factory=list)
 
+    # The check gave no complete answer (a verdict tag missing even when
+    # asked again): the section never passes, and there is no verdict to
+    # revise by.
+    unchecked: bool = False
+
     def passes(self, min_score: int) -> bool:
-        return self.score >= min_score and not self.missing and not self.must_fix
+        return (
+            self.score >= min_score
+            and not self.missing
+            and not self.must_fix
+            and not self.unchecked
+        )
 
     def better_than(self, other: SectionCheck | None, min_score: int) -> bool:
         if other is None:
@@ -664,6 +674,7 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
         # missing must_fix is not "none"): asked once more, then the section
         # stays below the bar, unchecked.
         result: dict[str, str] = {}
+        unchecked = False
         for _ in range(2):
             result = await self._call(self.checker, payload)
             lacking = [t for t in _CHECK_TAGS if t not in result]
@@ -671,13 +682,7 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 break
             logger.warning("The section check answered without %s.", ", ".join(lacking))
         else:
-            return SectionCheck(
-                score=parse_quality_score(result.get("quality_score")),
-                must_fix=[
-                    "The section check gave no complete answer, even when asked "
-                    f"again (no {', '.join(lacking)}): the section is unchecked."
-                ],
-            )
+            unchecked = True
         return SectionCheck(
             score=parse_quality_score(result.get("quality_score")),
             missing=parse_lines(result.get("missing_items")),
@@ -687,6 +692,7 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
                 for item in parse_lines(result.get("must_fix"))
                 if not withdraws_itself(item)
             ],
+            unchecked=unchecked,
         )
 
     async def _section(
@@ -761,6 +767,20 @@ class PaperReviewer(RetryableBase, TokenBudgetGuard):
             # still has blocking defects.
             if check.passes(self.min_quality_score):
                 best_draft, best_check, best_lacking = draft, check, missing_source
+                break
+            if check.unchecked:
+                # No verdict to revise by: keep this draft (or a better one
+                # already kept) and say so once.
+                if best_check is None or check.better_than(
+                    best_check, self.min_quality_score
+                ):
+                    best_draft, best_check, best_lacking = draft, check, missing_source
+                if best_check.unchecked:
+                    self.notes.append(
+                        f"Section '{section.title}': the section check gave no "
+                        "complete answer, even when asked again: the section is "
+                        "unchecked."
+                    )
                 break
             worse = best_check is not None and not check.better_than(
                 best_check, self.min_quality_score

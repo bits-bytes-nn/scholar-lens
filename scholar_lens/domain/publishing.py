@@ -423,7 +423,7 @@ def _shown(items: Sequence[str]) -> list[str]:
 _MENTION = re.compile(
     r"(?<![\w@./])@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:[./][\w.-]*\w)?"
 )
-_CODE_SPAN = re.compile(r"(`+)[^`]*?\1")
+_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(?:(?!\1).)+?(?<!`)\1(?!`)")
 _BARE_BACKTICK = re.compile(r"(?<!\\)`")
 
 

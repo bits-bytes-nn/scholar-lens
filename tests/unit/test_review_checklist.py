@@ -170,3 +170,10 @@ def test_a_cut_inside_inline_code_still_quiets_its_mentions() -> None:
     assert len(line) < len(item)  # the cut fell inside the code span
     assert "`@router.get`" in line
     assert "\\`" in line  # the unpaired backtick opens no span
+
+
+def test_a_double_backtick_span_stays_code() -> None:
+    from scholar_lens.domain.publishing import with_review_checklist
+
+    body = with_review_checklist("body", ["use `` a`b `` here @foo"])
+    assert "- [ ] use `` a`b `` here `@foo`" in body

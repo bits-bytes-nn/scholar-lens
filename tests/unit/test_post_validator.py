@@ -468,6 +468,12 @@ class TestUnsourcedNumbers:
             ("1억 2000만 사용", "120M parameters", []),
             ("학습률 3e-4", "learning rate 0.0003", []),
             ("학습률 3e-4", "learning rate 3 and 4 epochs", ["3e-4"]),
+            # The paper writes the exponent another way.
+            ("학습률 3e-4", r"learning rate $3 \times 10^{-4}$", []),
+            ("학습률 1e-5", "learning rate 1e−5 (a Unicode minus)", []),
+            ("학습률 2.5e-5", "learning rate 2.5 × 10-5", []),
+            # An id shaped like an exponent is no number to overflow on.
+            ("commit 4e8812345a를 고쳤다", "x", ["4"]),
         ],
     )
     def test_man_is_sourced_as_either_reading(

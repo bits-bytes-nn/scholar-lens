@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from typing import Any
 
-_ABBREVIATIONS = re.compile(r"\b(?:e\.g|i\.e|et al|vs|cf|etc)\.$", re.IGNORECASE)
+# Abbreviations that a sentence goes on after ("vs. 86.4", "e.g. LoRA"); "et
+# al." and "etc." end one when a capital or Hangul follows (see below).
+_ABBREVIATIONS = re.compile(r"(?<![\w.])(?:[eE]\.g|[iI]\.e|et al|[vV]s|cf|etc)\.$")
+_ENDS_ON = re.compile(r"(?<![\w.])(?:et al|etc)\.$")
 _SENTENCE_GAP = re.compile(r"(?<=[.!?。])\s+")
+# Long enough for the longest abbreviation before a gap.
+_LOOKBACK = 8
 
 
 def split_sentences(text: str) -> list[str]:
@@ -15,18 +21,32 @@ def split_sentences(text: str) -> list[str]:
     "et al.": the one sentence rule of the prose checks. Pieces are as
     written; ``[text]`` when it has no sentence end."""
     pieces, start = [], 0
-    for gap in _SENTENCE_GAP.finditer(text):
-        if not _ABBREVIATIONS.search(text[: gap.start()]):
-            pieces.append(text[start : gap.start()])
-            start = gap.end()
+    for gap in _sentence_ends(text):
+        pieces.append(text[start : gap.start()])
+        start = gap.end()
     pieces.append(text[start:])
     return pieces
+
+
+def _sentence_ends(text: str) -> Iterator[re.Match[str]]:
+    """The whitespace runs that end a sentence of ``text``, in order."""
+    for gap in _SENTENCE_GAP.finditer(text):
+        before = text[max(0, gap.start() - _LOOKBACK) : gap.start()]
+        if _ABBREVIATIONS.search(before):
+            following = text[gap.end() : gap.end() + 1]
+            ends = _ENDS_ON.search(before) and (
+                following.isupper() or "\uac00" <= following <= "\ud7a3"
+            )
+            if not ends:
+                continue
+        yield gap
 
 
 def first_sentence(text: str) -> str:
     """``text`` up to its first sentence end (:func:`split_sentences`); all
     of ``text`` when it has none."""
-    return split_sentences(text)[0]
+    gap = next(_sentence_ends(text), None)
+    return text if gap is None else text[: gap.start()]
 
 
 # The yes/no and missing-value answers the prompts ask for.
