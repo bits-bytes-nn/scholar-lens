@@ -243,3 +243,28 @@ def test_githubs_retry_after_wait_is_capped() -> None:
     retry = _CappedGithubRetry(total=3, max_rate_limit_wait=120)
     response = SimpleNamespace(headers={"Retry-After": "3600"})
     assert retry.get_retry_after(response) == _GITHUB_MAX_RATE_LIMIT_WAIT_SECONDS  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("raw", "seconds"),
+    [
+        ("7", 7.0),
+        ("0.5", 0.5),
+        ("-3", 0.0),
+        ("Sun, 20 Dec 2026 00:00:30 GMT", 30.0),
+        ("Sat, 19 Dec 2026 23:00:00 GMT", 0.0),
+        ("soon", None),
+        ("", None),
+        (None, None),
+        ("inf", None),
+    ],
+)
+def test_retry_after_reads_seconds_and_http_dates(
+    raw: str | None, seconds: float | None
+) -> None:
+    from datetime import UTC, datetime
+
+    from scholar_lens.adapters.http.rate_limit import parse_retry_after
+
+    now = datetime(2026, 12, 20, tzinfo=UTC).timestamp()
+    assert parse_retry_after(raw, now=now) == seconds

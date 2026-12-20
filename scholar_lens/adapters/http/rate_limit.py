@@ -13,6 +13,7 @@ primitive is the right tool and composes with concurrent callers.
 from __future__ import annotations
 
 import asyncio
+import email.utils
 import logging
 import math
 import threading
@@ -130,6 +131,35 @@ _ARXIV_429_FALLBACK_RETRY_SECONDS: float = 30.0
 MAX_RETRY_AFTER_SECONDS: float = 60.0
 
 
+def parse_retry_after(raw: str | None, *, now: float | None = None) -> float | None:
+    """The wait a ``Retry-After`` header asks for, in seconds: its
+    delay-seconds or the time until its HTTP-date (RFC 9110 10.2.3, 0 for a
+    date already past); None when it is absent or neither form.
+
+    Args:
+        raw: The header's value.
+        now: The current POSIX time (default: the clock).
+
+    Returns:
+        The seconds to wait (0 or more), or None.
+    """
+    if not raw or not raw.strip():
+        return None
+    try:
+        seconds = float(raw)
+    except ValueError:
+        try:
+            when = email.utils.parsedate_to_datetime(raw.strip())
+        except (TypeError, ValueError):
+            return None
+        if when.tzinfo is None:
+            return None
+        seconds = when.timestamp() - (time.time() if now is None else now)
+    if not math.isfinite(seconds):
+        return None
+    return max(seconds, 0.0)
+
+
 def arxiv_retry_after_seconds(error: Exception) -> float:
     """Best-effort extraction of a Retry-After hint from an arXiv/HTTP error,
     capped at :data:`MAX_RETRY_AFTER_SECONDS`."""
@@ -137,13 +167,8 @@ def arxiv_retry_after_seconds(error: Exception) -> float:
     headers = getattr(response, "headers", None) or {}
     raw = headers.get("Retry-After") or headers.get("retry-after")
     if raw:
-        try:
-            seconds = float(raw)
-        except (TypeError, ValueError):
-            return 0.0
-        if not math.isfinite(seconds):
-            return 0.0
-        return min(seconds, MAX_RETRY_AFTER_SECONDS)
+        seconds = parse_retry_after(raw)
+        return 0.0 if seconds is None else min(seconds, MAX_RETRY_AFTER_SECONDS)
     # arXiv 429s rarely include Retry-After; apply a conservative default.
     # The status comes from the HTTP response (httpx, requests) or the arxiv
     # client's own HTTPError, never from the message: "2405.04291" holds 429.

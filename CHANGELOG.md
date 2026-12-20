@@ -2,6 +2,7 @@
 
 Notable changes, newest first. Undated entries predate November 2026. Design decisions are recorded in [docs/adr/](./docs/adr/) and measurement results in [eval/RESULTS.md](./eval/RESULTS.md).
 
+- 2026-12-20: one `Retry-After` parser (`adapters/http/rate_limit.py::parse_retry_after`) for arXiv, the metadata APIs and the PDF parser, which reads an HTTP-date too (each read only seconds, so a date fell back to the default wait); an `@name` quoted in a PR checklist item is put in inline code so GitHub notifies no one.
 - 2026-12-20: a section's "still has" note that a later check run notes again unchanged is one note; eval/RESULTS.md section 22 compares a guide rerun after the review rounds (112 → 91 checklist items, $37.4).
 - 2026-12-20: "Secret scan" is a required check on main; the fold timing test measures CPU time (it failed on a loaded machine).
 - 2026-12-20: whole-repository review, round 2.

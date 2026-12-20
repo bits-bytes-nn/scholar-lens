@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from scholar_lens.domain.publishing import (
     CHECKLIST_ITEM_MAX_CHARS,
     PR_BODY_BEGIN,
@@ -138,3 +140,19 @@ def test_a_cut_inside_a_code_block_closes_it() -> None:
     body = KeptPrText.of(f"{PR_BODY_BEGIN}\nold\n{PR_BODY_END}\n\n{code}").body("new")
     assert len(body) <= PR_BODY_MAX_CHARS
     assert body.count("```") % 2 == 0
+
+
+@pytest.mark.parametrize(
+    ("item", "shown"),
+    [
+        ("uses @app.get here", "uses `@app.get` here"),
+        ("install @types/node", "install `@types/node`"),
+        ("already `@app.get` quoted", "already `@app.get` quoted"),
+        ("mail me at a@b.io", "mail me at a@b.io"),
+        ("ask @octo-org/team", "ask `@octo-org/team`"),
+    ],
+)
+def test_checklist_items_notify_no_one(item: str, shown: str) -> None:
+    from scholar_lens.domain.publishing import with_review_checklist
+
+    assert f"- [ ] {shown}" in with_review_checklist("body", [item])

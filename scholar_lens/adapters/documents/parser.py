@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 import logging
-import math
 import os
 import re
 from collections.abc import Coroutine, Sequence
@@ -40,6 +39,7 @@ from scholar_lens.adapters.http.rate_limit import (
     arxiv_retry_after_seconds,
     arxiv_retry_hold,
     is_retryable_status,
+    parse_retry_after,
 )
 from scholar_lens.adapters.http.url_guard import UnsafeUrlError
 from scholar_lens.adapters.retry import (
@@ -620,12 +620,8 @@ def _parse_retry_wait(state: tenacity.RetryCallState) -> float:
     it sends one, else a jittered exponential wait."""
     error = state.outcome.exception() if state.outcome else None
     if isinstance(error, httpx.HTTPStatusError):
-        raw = error.response.headers.get("Retry-After")
-        try:
-            seconds = float(raw) if raw else None
-        except ValueError:
-            seconds = None
-        if seconds is not None and math.isfinite(seconds) and seconds >= 0:
+        seconds = parse_retry_after(error.response.headers.get("Retry-After"))
+        if seconds is not None:
             return min(seconds, MAX_RETRY_AFTER_SECONDS)
     return _PARSE_BACKOFF(state)
 

@@ -409,8 +409,31 @@ POST_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9](?:[a-z0-9-]|\.(?=[a-z0-9]))
 
 def _shown(items: Sequence[str]) -> list[str]:
     """``items`` as a checklist shows them: each cut to
-    :data:`CHECKLIST_ITEM_MAX_CHARS`, then each once."""
-    return list(dict.fromkeys(clip(i, CHECKLIST_ITEM_MAX_CHARS) for i in items))
+    :data:`CHECKLIST_ITEM_MAX_CHARS`, its @-names quieted, then each once."""
+    return list(
+        dict.fromkeys(_quiet_mentions(clip(i, CHECKLIST_ITEM_MAX_CHARS)) for i in items)
+    )
+
+
+# "@name" or "@org/team" outside inline code: GitHub notifies that account
+# or team when the PR body is saved (a quoted decorator "@app.get", a
+# package "@types/node"). An e-mail address ("a@b.io") is no mention.
+_MENTION = re.compile(
+    r"(?<![\w@.`/])@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:[./][\w.-]*\w)?"
+)
+_CODE_SPAN = re.compile(r"(`+)[^`]*?\1")
+
+
+def _quiet_mentions(text: str) -> str:
+    """``text`` with each @-name outside inline code put in inline code,
+    where GitHub notifies no one."""
+    out, end = [], 0
+    for span in _CODE_SPAN.finditer(text):
+        out.append(_MENTION.sub(lambda m: f"`{m.group(0)}`", text[end : span.start()]))
+        out.append(span.group(0))
+        end = span.end()
+    out.append(_MENTION.sub(lambda m: f"`{m.group(0)}`", text[end:]))
+    return "".join(out)
 
 
 def is_post_file(path: str) -> bool:
